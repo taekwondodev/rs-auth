@@ -18,7 +18,7 @@ use crate::{
         crypto::{generate_recovery_codes, generate_salt, hash_code},
     },
     security_audit::ClientContext,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
+    test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 
 fn test_webauthn() -> webauthn_rs::Webauthn {
@@ -47,12 +47,13 @@ fn state_with_code(code: &str) -> RecoveryState {
 
 fn setup() -> (
     Arc<InMemoryRepo>,
-    AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore>,
+    AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore, FakeErasureLedger>,
 ) {
     let repo = Arc::new(InMemoryRepo::default());
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
-    let svc = AuthService::new(test_webauthn(), Arc::clone(&repo), signer, sessions);
+    let ledger = Arc::new(FakeErasureLedger::default());
+    let svc = AuthService::new(test_webauthn(), Arc::clone(&repo), signer, sessions, ledger);
     (repo, svc)
 }
 
@@ -389,11 +390,13 @@ async fn finish_recovery_enrolls_passkey_invalidates_batch_and_revokes_active_se
     let repo = Arc::new(InMemoryRepo::default());
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let svc = AuthService::new(
         test_webauthn(),
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        ledger,
     );
 
     let user = repo.seed_user("alice", true);

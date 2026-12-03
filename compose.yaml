@@ -21,6 +21,8 @@ services:
       - "${SERVER_PORT}:${SERVER_PORT}"
     env_file:
       - .env
+    volumes:
+      - backup-data:/var/backups/rs-auth
     logging:
       driver: "json-file"
       options:
@@ -93,3 +95,4 @@ volumes:
   db-data:
   redis-data:
   prometheus-data:
+  backup-data:

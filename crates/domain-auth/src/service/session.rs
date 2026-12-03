@@ -3,16 +3,17 @@ use crate::{
     error::DomainError,
     model::SessionAudience,
     security_audit::{ClientContext, SecurityEvent},
-    traits::{AuthRepository, RotateSessionParams, SessionStore, TokenSigner},
+    traits::{AuthRepository, ErasureLedger, RotateSessionParams, SessionStore, TokenSigner},
 };
 
 use super::AuthService;
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     /// Rotates a central SSO refresh token in 2 network round-trips (1 Postgres
     /// active-user check + 1 atomic Redis `rotate_session` Lua call).

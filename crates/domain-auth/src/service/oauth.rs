@@ -19,18 +19,22 @@ use crate::{
         verify_pkce_s256,
     },
     security_audit::{ClientContext, SecurityEvent},
-    traits::{AuthRepository, OAuthTokenParams, RotateSessionParams, SessionStore, TokenSigner},
+    traits::{
+        AuthRepository, ErasureLedger, OAuthTokenParams, RotateSessionParams, SessionStore,
+        TokenSigner,
+    },
 };
 
 use super::AuthService;
 
 const MAX_OAUTH_PARAM_LEN: usize = 512;
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     /// Validates an OAuth 2.1 authorization request (`GET /oauth/authorize`),
     /// authenticates the central SSO browser session without rotating it,

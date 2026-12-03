@@ -10,7 +10,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use domain_auth::{
     AccessMode, AuthService, ClientType,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
+    test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 use tower::Service;
 use url::Url;
@@ -131,11 +131,13 @@ fn build_ui_app(
         None,
     );
 
+    let ledger = Arc::new(FakeErasureLedger::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        ledger,
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 

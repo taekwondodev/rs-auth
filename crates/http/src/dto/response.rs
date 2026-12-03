@@ -149,7 +149,7 @@ pub struct HealthResponse {
     pub checks: HealthChecks,
 }
 
-/// Fixed two-field shape on purpose: the `/healthz` wire contract is
+/// Fixed three-field shape on purpose: the `/healthz` wire contract is
 /// deliberately explicit rather than mirroring `HealthReport`'s open
 /// `BTreeMap` — external monitors want a stable schema, not one that grows a
 /// field silently whenever a new `HealthIndicator` is registered. Adding an
@@ -172,12 +172,14 @@ impl HealthResponse {
 
         let database = r.checks.remove("database").unwrap_or_else(missing);
         let redis = r.checks.remove("redis").unwrap_or_else(missing);
+        let erasure_ledger = r.checks.remove("erasure_ledger").unwrap_or_else(missing);
 
         Self {
             timestamp: chrono::Utc::now().to_rfc3339(),
             checks: HealthChecks {
                 database: database.into(),
                 redis: redis.into(),
+                erasure_ledger: erasure_ledger.into(),
             },
         }
     }
@@ -194,6 +196,7 @@ impl IntoResponse for HealthResponse {
 pub struct HealthChecks {
     pub database: ServiceHealth,
     pub redis: ServiceHealth,
+    pub erasure_ledger: ServiceHealth,
 }
 
 #[derive(Debug, Serialize)]
@@ -478,4 +481,83 @@ pub struct OAuthErrorResponse {
     pub error: &'static str,
     #[cfg_attr(feature = "openapi", schema(example = "Invalid or expired grant"))]
     pub error_description: Cow<'static, str>,
+}
+
+/// User profile section of `GET /v1/auth/account/export` (GDPR Art. 15 / 20).
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct AccountExportUserResponse {
+    pub id: uuid::Uuid,
+    pub username: String,
+    pub status: String,
+    pub is_active: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Recovery-code status summary in `GET /v1/auth/account/export`. Never exposes
+/// salted hashes or plaintext codes.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct RecoveryExportSummaryResponse {
+    pub configured: bool,
+    pub remaining_count: usize,
+    pub total_count: usize,
+    pub last_rotated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Connected OAuth application entry in `GET /v1/auth/account/export`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct ConnectedAppExportResponse {
+    pub client_id: String,
+    pub client_name: String,
+    pub granted_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Machine-readable personal-data export returned by `GET /v1/auth/account/export`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct AccountExportResponse {
+    pub user: AccountExportUserResponse,
+    pub credentials: Vec<CredentialResponse>,
+    pub recovery_codes: RecoveryExportSummaryResponse,
+    pub connected_apps: Vec<ConnectedAppExportResponse>,
+    pub exported_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<domain_auth::AccountExport> for AccountExportResponse {
+    fn from(export: domain_auth::AccountExport) -> Self {
+        Self {
+            user: AccountExportUserResponse {
+                id: export.user.id.into_inner(),
+                username: export.user.username,
+                status: export.user.status,
+                is_active: export.user.is_active,
+                created_at: export.user.created_at,
+                updated_at: export.user.updated_at,
+            },
+            credentials: export
+                .credentials
+                .into_iter()
+                .map(CredentialResponse::from)
+                .collect(),
+            recovery_codes: RecoveryExportSummaryResponse {
+                configured: export.recovery_codes.configured,
+                remaining_count: export.recovery_codes.remaining_count,
+                total_count: export.recovery_codes.total_count,
+                last_rotated_at: export.recovery_codes.last_rotated_at,
+            },
+            connected_apps: export
+                .connected_apps
+                .into_iter()
+                .map(|app| ConnectedAppExportResponse {
+                    client_id: app.client_id,
+                    client_name: app.client_name,
+                    granted_at: app.granted_at,
+                })
+                .collect(),
+            exported_at: export.exported_at,
+        }
+    }
 }

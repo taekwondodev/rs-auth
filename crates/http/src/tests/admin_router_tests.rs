@@ -8,7 +8,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use chrono::Utc;
 use domain_auth::{
     AuthService, OAuthClientStore, User, UserId, UserStore, admin_scopes,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
+    test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 use tower::Service;
 use uuid::Uuid;
@@ -29,6 +29,7 @@ fn build_routers(
     axum::Router,
     Arc<InMemoryRepo>,
     Arc<InMemorySessionStore>,
+    Arc<FakeErasureLedger>,
 ) {
     let auth_host =
         Arc::new(AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap());
@@ -53,11 +54,13 @@ fn build_routers(
 
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        Arc::clone(&ledger),
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
@@ -72,7 +75,7 @@ fn build_routers(
 
     let public_router = create_router(state.clone());
     let internal_router = create_internal_router(state);
-    (public_router, internal_router, repo, sessions)
+    (public_router, internal_router, repo, sessions, ledger)
 }
 
 async fn send(router: &mut axum::Router, req: Request<Body>) -> axum::response::Response {
@@ -92,7 +95,7 @@ async fn body_json(resp: axum::response::Response) -> serde_json::Value {
 #[tokio::test]
 async fn admin_routes_are_never_reachable_on_public_router() {
     let user_id = UserId::new(Uuid::new_v4());
-    let (mut public_router, mut internal_router, _, _) = build_routers(user_id);
+    let (mut public_router, mut internal_router, _, _, _) = build_routers(user_id);
 
     let public_req = Request::builder()
         .method(Method::GET)
@@ -116,7 +119,7 @@ async fn admin_routes_are_never_reachable_on_public_router() {
 #[tokio::test]
 async fn owasp_admin_auth_rejects_missing_malformed_unknown_and_revoked_keys_uniformly() {
     let user_id = UserId::new(Uuid::new_v4());
-    let (_public, mut internal, _, _) = build_routers(user_id);
+    let (_public, mut internal, _, _, _) = build_routers(user_id);
 
     let cases: Vec<Option<String>> = vec![
         None,
@@ -167,7 +170,7 @@ async fn owasp_admin_auth_rejects_missing_malformed_unknown_and_revoked_keys_uni
 #[tokio::test]
 async fn admin_client_crud_and_redirect_uri_validation() {
     let user_id = UserId::new(Uuid::new_v4());
-    let (_public, mut internal, _, _) = build_routers(user_id);
+    let (_public, mut internal, _, _, _) = build_routers(user_id);
 
     let create_req = Request::builder()
         .method(Method::POST)
@@ -358,7 +361,7 @@ async fn admin_client_crud_and_redirect_uri_validation() {
 #[tokio::test]
 async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
     let user_id = UserId::new(Uuid::new_v4());
-    let (_public, mut internal, repo, jwt) = build_routers(user_id);
+    let (_public, mut internal, repo, jwt, _) = build_routers(user_id);
 
     let create_req = Request::builder()
         .method(Method::POST)
@@ -477,5 +480,70 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
         send(&mut internal, bad_uuid_req).await.status(),
         StatusCode::BAD_REQUEST,
         "invalid user UUID must return 400"
+    );
+}
+
+#[tokio::test]
+async fn admin_delete_user_enforces_scope_erases_data_and_records_ledger() {
+    let user_id = UserId::new(Uuid::new_v4());
+    let (mut public, mut internal, repo, sessions, ledger) = build_routers(user_id);
+
+    let public_req = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/v1/admin/users/{user_id}"))
+        .header(header::AUTHORIZATION, format!("Bearer {VALID_ADMIN_KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        send(&mut public, public_req).await.status(),
+        StatusCode::NOT_FOUND,
+        "admin delete route must never be exposed on the public router"
+    );
+
+    let forbidden_req = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/v1/admin/users/{user_id}"))
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {READ_ONLY_ADMIN_KEY}"),
+        )
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        send(&mut internal, forbidden_req).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let missing_id = UserId::new(Uuid::new_v4());
+    let missing_req = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/v1/admin/users/{missing_id}"))
+        .header(header::AUTHORIZATION, format!("Bearer {VALID_ADMIN_KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        send(&mut internal, missing_req).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        ledger.recorded_user_ids().is_empty(),
+        "404 delete must not append to erasure ledger"
+    );
+
+    let delete_req = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/v1/admin/users/{user_id}"))
+        .header(header::AUTHORIZATION, format!("Bearer {VALID_ADMIN_KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        send(&mut internal, delete_req).await.status(),
+        StatusCode::OK
+    );
+    assert!(repo.get_user_by_id(user_id).await.unwrap().is_none());
+    assert_eq!(ledger.recorded_user_ids(), vec![user_id]);
+    assert_eq!(
+        sessions.revoked_users.lock().unwrap().as_slice(),
+        &[user_id]
     );
 }

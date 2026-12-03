@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use domain_auth::{AuthRepository, AuthService, SessionStore, TokenSigner};
+use domain_auth::{AuthRepository, AuthService, ErasureLedger, SessionStore, TokenSigner};
 use rs_repository_utils::HealthIndicator;
 
 use crate::{
@@ -19,32 +19,34 @@ use crate::{
 /// `/.well-known/openid-configuration`) are serialized once in [`AppState::new`]
 /// into ref-counted [`Bytes`] so serving them performs zero JSON serialization
 /// or heap allocation per request.
-pub struct AppState<R, T, S>
+pub struct AppState<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
-    pub auth_service: Arc<AuthService<R, T, S>>,
+    pub auth_service: Arc<AuthService<R, T, S, E>>,
     pub token_signer: Arc<T>,
     pub cookie_service: Arc<CookieService>,
     pub auth_host: Arc<AuthHostConfig>,
     pub ui_branding: Arc<UiBrandingConfig>,
     /// Open-ended set of checkable dependencies for `/healthz` — not tied to
-    /// `R`/`T`/`S` on purpose (ADR-0001).
+    /// `R`/`T`/`S`/`E` on purpose (ADR-0001).
     pub health_indicators: Vec<Arc<dyn HealthIndicator>>,
     pub(crate) jwks_json: Bytes,
     pub(crate) openid_config_json: Bytes,
 }
 
-impl<R, T, S> AppState<R, T, S>
+impl<R, T, S, E> AppState<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     pub fn new(
-        auth_service: Arc<AuthService<R, T, S>>,
+        auth_service: Arc<AuthService<R, T, S, E>>,
         token_signer: Arc<T>,
         cookie_service: Arc<CookieService>,
         auth_host: Arc<AuthHostConfig>,
@@ -84,11 +86,12 @@ where
     }
 }
 
-impl<R, T, S> Clone for AppState<R, T, S>
+impl<R, T, S, E> Clone for AppState<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     fn clone(&self) -> Self {
         Self {

@@ -10,16 +10,17 @@ use crate::{
     error::DomainError,
     model::{Credential, RegistrationOutcome, SessionAudience},
     security_audit::SecurityEvent,
-    traits::{AuthRepository, SessionStore, TokenSigner},
+    traits::{AuthRepository, ErasureLedger, SessionStore, TokenSigner},
 };
 
 use super::AuthService;
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     pub async fn begin_register(
         &self,

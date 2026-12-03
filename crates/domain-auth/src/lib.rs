@@ -18,8 +18,9 @@ pub use domain_shared::UserId;
 pub use claims::{AccessTokenClaims, IdTokenClaims, RefreshTokenClaims};
 pub use commands::{
     AddCredentialCommand, BeginCommand, CreateOAuthClientCommand, ExchangeAuthorizationCodeCommand,
-    FinishAddCredentialCommand, FinishCommand, ManageRecoveryCodesCommand, OAuthAuthorizeCommand,
-    OAuthLogoutCommand, RefreshOAuthTokenCommand, RemoveCredentialCommand, RevokeOAuthTokenCommand,
+    FinishAddCredentialCommand, FinishCommand, FinishDeleteAccountCommand,
+    ManageRecoveryCodesCommand, OAuthAuthorizeCommand, OAuthLogoutCommand,
+    RefreshOAuthTokenCommand, RemoveCredentialCommand, RevokeOAuthTokenCommand,
     SeedOAuthClientCommand, UpdateOAuthClientCommand, VerifyRecoveryCodeCommand,
 };
 pub use dto::{
@@ -28,16 +29,18 @@ pub use dto::{
 };
 pub use error::DomainError;
 pub use model::{
-    AccessMode, AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientType,
-    Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthRefreshContext, PublicJwk,
-    RegistrationOutcome, SessionAudience, SigningAlg, User, WebAuthnChallenge, admin_scopes,
+    AccessMode, AccountExport, AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord,
+    ClientType, ConnectedApp, Credential, NewOAuthClient, OAuthClient, OAuthClientPatch,
+    OAuthRefreshContext, PublicJwk, RecoveryExportSummary, RegistrationOutcome, SessionAudience,
+    SigningAlg, User, WebAuthnChallenge, admin_scopes,
 };
 pub use recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState};
 pub use security_audit::{ClientContext, SecurityEvent};
 pub use service::AuthService;
 pub use traits::{
-    AdminKeyStore, AuthRepository, OAuthClientStore, OAuthTokenParams, OAuthTokenSet,
-    RotateSessionParams, SessionStore, TokenPair, TokenSigner, UserStore, VerifySessionParams,
+    AdminKeyStore, AuthRepository, ErasureLedger, OAuthClientStore, OAuthTokenParams,
+    OAuthTokenSet, RotateSessionParams, SessionStore, TokenPair, TokenSigner, UserStore,
+    VerifySessionParams,
 };
 
 #[cfg(test)]

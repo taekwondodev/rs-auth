@@ -9,6 +9,9 @@ pub mod users {
     pub const LOCK_BY_ID: &str = include_str!("sql/users_lock_by_id.sql");
     pub const SELECT_BY_ID: &str = include_str!("sql/users_select_by_id.sql");
     pub const SET_ACTIVE: &str = include_str!("sql/users_set_active.sql");
+    /// Hard-deletes a user row; foreign-key `ON DELETE CASCADE` removes all
+    /// owned credentials, recovery codes/state, and per-app access grants.
+    pub const DELETE_BY_ID: &str = include_str!("sql/users_delete_by_id.sql");
 }
 
 pub mod credentials {
@@ -31,6 +34,10 @@ pub mod recovery_codes {
     pub const INSERT: &str = include_str!("sql/recovery_codes_insert.sql");
     pub const SELECT_BY_USER: &str = include_str!("sql/recovery_codes_select_by_user.sql");
     pub const CLEAR_BY_USER: &str = include_str!("sql/recovery_codes_clear_by_user.sql");
+    /// Aggregates recovery-code counts and last rotation timestamp for GDPR
+    /// Art. 15/20 export without ever selecting salted hashes.
+    pub const EXPORT_SUMMARY_BY_USER: &str =
+        include_str!("sql/recovery_codes_export_summary_by_user.sql");
 }
 
 pub mod recovery_state {
@@ -60,6 +67,8 @@ pub mod user_app_access {
     pub const GRANT: &str = include_str!("sql/user_app_access_grant.sql");
     pub const REVOKE: &str = include_str!("sql/user_app_access_revoke.sql");
     pub const EXISTS: &str = include_str!("sql/user_app_access_exists.sql");
+    /// Lists applications explicitly granted to a user for GDPR data export.
+    pub const SELECT_BY_USER: &str = include_str!("sql/user_app_access_select_by_user.sql");
 }
 
 pub mod admin_api_keys {

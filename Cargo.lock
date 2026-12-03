@@ -1579,6 +1579,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "infra-backup"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "domain-auth",
+ "domain-shared",
+ "rs-repository-utils",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "infra-jwt"
 version = "2.0.0"
 dependencies = [
@@ -2885,11 +2901,13 @@ name = "rs-auth"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "chrono",
  "domain-auth",
  "http 2.0.0",
+ "infra-backup",
  "infra-jwt",
  "infra-postgres",
  "jsonwebtoken",
@@ -2899,6 +2917,7 @@ dependencies = [
  "rs-repository-utils",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tower",
  "tracing",

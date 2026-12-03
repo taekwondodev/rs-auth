@@ -6,9 +6,9 @@ use std::pin::Pin;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use domain_auth::{
-    AdminApiKey, AdminKeyStore, Credential, DomainError, NewOAuthClient, OAuthClient,
-    OAuthClientPatch, OAuthClientStore, OAuthRefreshContext, RecoveryCodeRecord, RecoveryLockout,
-    RecoveryState, RegistrationOutcome, User, UserId, UserStore,
+    AccountExport, AdminApiKey, AdminKeyStore, Credential, DomainError, NewOAuthClient,
+    OAuthClient, OAuthClientPatch, OAuthClientStore, OAuthRefreshContext, RecoveryCodeRecord,
+    RecoveryLockout, RecoveryState, RegistrationOutcome, User, UserId, UserStore,
 };
 use rs_repository_utils::{
     BaseRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
@@ -605,6 +605,66 @@ impl UserStore for Repository {
                     )
                     .await?;
                 Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn get_user_export(&self, user_id: UserId) -> Result<Option<AccountExport>, DomainError> {
+        let uid = user_id.into_inner();
+        self.base
+            .with_transaction("select", "users", |mut client| async move {
+                let tx = client.transaction().await?;
+
+                let Some(user_row) = tx.query_opt(queries::users::SELECT_BY_ID, &[&uid]).await?
+                else {
+                    return Ok::<_, anyhow::Error>(None);
+                };
+                let user = row::user_from_row(&user_row)?;
+
+                let cred_rows = tx
+                    .query(queries::credentials::SELECT_BY_USER, &[&uid])
+                    .await?;
+                let credentials = cred_rows
+                    .iter()
+                    .map(row::credential_from_row)
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+
+                let summary_row = tx
+                    .query_one(rc_queries::EXPORT_SUMMARY_BY_USER, &[&uid])
+                    .await?;
+                let recovery_codes = row::recovery_export_summary_from_row(&summary_row)?;
+
+                let app_rows = tx
+                    .query(queries::user_app_access::SELECT_BY_USER, &[&uid])
+                    .await?;
+                let connected_apps = app_rows
+                    .iter()
+                    .map(row::connected_app_from_row)
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+
+                tx.commit().await?;
+                Ok(Some(AccountExport {
+                    user,
+                    credentials,
+                    recovery_codes,
+                    connected_apps,
+                    exported_at: Utc::now(),
+                }))
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn delete_user(&self, user_id: UserId) -> Result<bool, DomainError> {
+        let uid = user_id.into_inner();
+        self.base
+            .execute_with_circuit_breaker("delete", "users", |db| async move {
+                let client = db.get().await?;
+                let affected = client
+                    .execute(queries::users::DELETE_BY_ID, &[&uid])
+                    .await?;
+                Ok::<_, anyhow::Error>(affected > 0)
             })
             .await
             .map_err(classify_repo_error)

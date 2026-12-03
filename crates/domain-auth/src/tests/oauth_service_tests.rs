@@ -21,7 +21,9 @@ use crate::{
         validate_code_challenge_s256, validate_code_verifier, verify_pkce_s256,
     },
     security_audit::ClientContext,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore, TestAuthService},
+    test_support::{
+        FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore, TestAuthService,
+    },
     traits::OAuthTokenParams,
 };
 
@@ -47,11 +49,13 @@ fn setup() -> (
     let repo = Arc::new(InMemoryRepo::default());
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let svc = AuthService::new(
         test_webauthn(),
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        ledger,
     );
     (repo, signer, sessions, svc)
 }
@@ -595,11 +599,7 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         None,
     );
 
-    async fn mint(
-        svc: &AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore>,
-        sso: &str,
-        state: &str,
-    ) -> String {
+    async fn mint(svc: &TestAuthService, sso: &str, state: &str) -> String {
         svc.authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
             client_id: "app-a".into(),

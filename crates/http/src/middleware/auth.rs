@@ -1,6 +1,7 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
 use domain_auth::{
-    AccessTokenClaims, AuthRepository, ClientContext, SecurityEvent, SessionStore, TokenSigner,
+    AccessTokenClaims, AuthRepository, ClientContext, ErasureLedger, SecurityEvent, SessionStore,
+    TokenSigner,
 };
 
 use crate::{error::HttpError, state::AppState};
@@ -8,17 +9,18 @@ use crate::{error::HttpError, state::AppState};
 const UNAUTHORIZED_MESSAGE: &str = "You are unauthorized";
 const BEARER_PREFIX: &str = "Bearer ";
 
-impl<R, T, S> FromRequestParts<AppState<R, T, S>> for AccessTokenClaims
+impl<R, T, S, E> FromRequestParts<AppState<R, T, S, E>> for AccessTokenClaims
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     type Rejection = HttpError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<R, T, S>,
+        state: &AppState<R, T, S, E>,
     ) -> Result<Self, Self::Rejection> {
         let client = ClientContext::from_request_parts(parts, state)
             .await

@@ -2,8 +2,8 @@
 //! integration tests. Eliminates duplicated 40+ method stubs across test files.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -12,17 +12,92 @@ use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::{
-    AccessMode, AccessTokenClaims, AdminApiKey, AdminKeyStore, AuthCodeConsumeOutcome, AuthService,
-    AuthorizationCodeRecord, ClientContext, ClientType, Credential, DomainError, IdTokenClaims,
-    NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthClientStore, OAuthRefreshContext,
-    OAuthTokenParams, OAuthTokenSet, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState,
-    RefreshTokenClaims, RegistrationOutcome, RotateSessionParams, SessionAudience, SessionStore,
-    SigningAlg, TokenPair, TokenSigner, User, UserStore, VerifySessionParams, WebAuthnChallenge,
+    AccessMode, AccessTokenClaims, AccountExport, AdminApiKey, AdminKeyStore,
+    AuthCodeConsumeOutcome, AuthService, AuthorizationCodeRecord, ClientContext, ClientType,
+    ConnectedApp, Credential, DomainError, ErasureLedger, IdTokenClaims, NewOAuthClient,
+    OAuthClient, OAuthClientPatch, OAuthClientStore, OAuthRefreshContext, OAuthTokenParams,
+    OAuthTokenSet, PublicJwk, RecoveryCodeRecord, RecoveryExportSummary, RecoveryLockout,
+    RecoveryState, RefreshTokenClaims, RegistrationOutcome, RotateSessionParams, SessionAudience,
+    SessionStore, SigningAlg, TokenPair, TokenSigner, User, UserStore, VerifySessionParams,
+    WebAuthnChallenge,
     admin_crypto::{hash_api_key, hash_client_secret},
 };
 
 /// Shorthand for an `AuthService` wired with the shared in-memory test fakes.
-pub type TestAuthService = AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore>;
+pub type TestAuthService =
+    AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore, FakeErasureLedger>;
+
+/// Shared operation log for asserting exact cross-port call ordering.
+#[derive(Default)]
+pub struct CallLog {
+    events: Mutex<Vec<&'static str>>,
+}
+
+impl CallLog {
+    pub fn push(&self, event: &'static str) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    pub fn snapshot(&self) -> Vec<&'static str> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+/// Recorded entry stored in [`FakeErasureLedger`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedErasure {
+    pub user_id: UserId,
+    pub deleted_at: DateTime<Utc>,
+}
+
+/// In-memory `ErasureLedger` fake supporting failure injection and cross-port
+/// call-order tracking.
+#[derive(Default)]
+pub struct FakeErasureLedger {
+    pub records: Mutex<Vec<RecordedErasure>>,
+    pub fail_writes: Mutex<bool>,
+    pub call_log: Option<Arc<CallLog>>,
+}
+
+impl FakeErasureLedger {
+    pub fn with_call_log(call_log: Arc<CallLog>) -> Self {
+        Self {
+            call_log: Some(call_log),
+            ..Self::default()
+        }
+    }
+
+    pub fn recorded_user_ids(&self) -> Vec<UserId> {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.user_id)
+            .collect()
+    }
+}
+
+impl ErasureLedger for FakeErasureLedger {
+    async fn record_erasure(
+        &self,
+        user_id: UserId,
+        deleted_at: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        if let Some(log) = &self.call_log {
+            log.push("record_erasure");
+        }
+        if *self.fail_writes.lock().unwrap() {
+            return Err(DomainError::Internal(anyhow::anyhow!(
+                "simulated erasure ledger write failure"
+            )));
+        }
+        self.records.lock().unwrap().push(RecordedErasure {
+            user_id,
+            deleted_at,
+        });
+        Ok(())
+    }
+}
 
 /// Faithful in-memory implementation of `UserStore` + `OAuthClientStore` +
 /// `AdminKeyStore` (`AuthRepository`) for fast unit and router tests.
@@ -30,14 +105,17 @@ pub type TestAuthService = AuthService<InMemoryRepo, FakeTokenSigner, InMemorySe
 pub struct InMemoryRepo {
     pub users: Mutex<HashMap<UserId, User>>,
     pub credentials: Mutex<HashMap<UserId, Vec<Credential>>>,
+    pub passkeys: Mutex<HashMap<UserId, Vec<Passkey>>>,
     pub recovery: Mutex<HashMap<UserId, RecoveryState>>,
     pub clients: Mutex<HashMap<String, OAuthClient>>,
     pub app_access: Mutex<HashSet<(UserId, String)>>,
+    pub app_access_granted_at: Mutex<HashMap<(UserId, String), DateTime<Utc>>>,
     pub admin_keys: Mutex<HashMap<Vec<u8>, AdminApiKey>>,
     pub get_user_by_id_calls: AtomicUsize,
     pub get_oauth_client_calls: AtomicUsize,
     pub has_user_app_access_calls: AtomicUsize,
     pub get_oauth_refresh_context_calls: AtomicUsize,
+    pub call_log: Option<Arc<CallLog>>,
 }
 
 impl InMemoryRepo {
@@ -142,9 +220,27 @@ impl UserStore for InMemoryRepo {
 
     async fn get_active_user_with_credential(
         &self,
-        _username: &str,
+        username: &str,
     ) -> Result<(User, Vec<Passkey>), DomainError> {
-        Err(DomainError::Unauthorized("user or credentials not found"))
+        let user = self
+            .users
+            .lock()
+            .unwrap()
+            .values()
+            .find(|u| u.username == username && u.is_active && u.status == "active")
+            .cloned()
+            .ok_or(DomainError::Unauthorized("user or credentials not found"))?;
+        let passkeys = self
+            .passkeys
+            .lock()
+            .unwrap()
+            .get(&user.id)
+            .cloned()
+            .unwrap_or_default();
+        if passkeys.is_empty() {
+            return Err(DomainError::Unauthorized("user or credentials not found"));
+        }
+        Ok((user, passkeys))
     }
 
     async fn get_active_user_by_username(
@@ -201,6 +297,12 @@ impl UserStore for InMemoryRepo {
                 created_at: Utc::now(),
                 last_used_at: None,
             });
+        self.passkeys
+            .lock()
+            .unwrap()
+            .entry(user_id)
+            .or_default()
+            .push(passkey.clone());
         Ok(())
     }
 
@@ -292,6 +394,88 @@ impl UserStore for InMemoryRepo {
             state.lockout = lockout.clone();
         }
         Ok(())
+    }
+
+    async fn get_user_export(&self, user_id: UserId) -> Result<Option<AccountExport>, DomainError> {
+        let Some(user) = self.users.lock().unwrap().get(&user_id).cloned() else {
+            return Ok(None);
+        };
+        let credentials = self
+            .credentials
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_default();
+        let recovery_codes = match self.recovery.lock().unwrap().get(&user_id) {
+            Some(state) => {
+                let total_count = state.codes.len();
+                let remaining_count = state.codes.iter().filter(|c| !c.used).count();
+                RecoveryExportSummary {
+                    configured: total_count > 0,
+                    remaining_count,
+                    total_count,
+                    last_rotated_at: state.last_rotated_at,
+                }
+            }
+            None => RecoveryExportSummary {
+                configured: false,
+                remaining_count: 0,
+                total_count: 0,
+                last_rotated_at: None,
+            },
+        };
+        let clients = self.clients.lock().unwrap();
+        let granted_at_map = self.app_access_granted_at.lock().unwrap();
+        let mut connected_apps: Vec<ConnectedApp> = self
+            .app_access
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(uid, _)| *uid == user_id)
+            .filter_map(|(_, cid)| {
+                let client = clients.get(cid)?;
+                let granted_at = granted_at_map
+                    .get(&(user_id, cid.clone()))
+                    .copied()
+                    .unwrap_or(user.created_at);
+                Some(ConnectedApp {
+                    client_id: client.client_id.clone(),
+                    client_name: client.name.clone(),
+                    granted_at,
+                })
+            })
+            .collect();
+        connected_apps.sort_by(|a, b| a.client_id.cmp(&b.client_id));
+
+        Ok(Some(AccountExport {
+            user,
+            credentials,
+            recovery_codes,
+            connected_apps,
+            exported_at: Utc::now(),
+        }))
+    }
+
+    async fn delete_user(&self, user_id: UserId) -> Result<bool, DomainError> {
+        if let Some(log) = &self.call_log {
+            log.push("delete_user");
+        }
+        let removed = self.users.lock().unwrap().remove(&user_id).is_some();
+        if removed {
+            self.credentials.lock().unwrap().remove(&user_id);
+            self.passkeys.lock().unwrap().remove(&user_id);
+            self.recovery.lock().unwrap().remove(&user_id);
+            self.app_access
+                .lock()
+                .unwrap()
+                .retain(|(uid, _)| *uid != user_id);
+            self.app_access_granted_at
+                .lock()
+                .unwrap()
+                .retain(|(uid, _), _| *uid != user_id);
+        }
+        Ok(removed)
     }
 }
 
@@ -401,10 +585,13 @@ impl OAuthClientStore for InMemoryRepo {
         user_id: UserId,
         client_id: &str,
     ) -> Result<(), DomainError> {
-        self.app_access
+        let key = (user_id, client_id.to_owned());
+        self.app_access.lock().unwrap().insert(key.clone());
+        self.app_access_granted_at
             .lock()
             .unwrap()
-            .insert((user_id, client_id.to_owned()));
+            .entry(key)
+            .or_insert_with(Utc::now);
         Ok(())
     }
 
@@ -413,10 +600,9 @@ impl OAuthClientStore for InMemoryRepo {
         user_id: UserId,
         client_id: &str,
     ) -> Result<(), DomainError> {
-        self.app_access
-            .lock()
-            .unwrap()
-            .remove(&(user_id, client_id.to_owned()));
+        let key = (user_id, client_id.to_owned());
+        self.app_access.lock().unwrap().remove(&key);
+        self.app_access_granted_at.lock().unwrap().remove(&key);
         Ok(())
     }
 
@@ -683,9 +869,17 @@ pub struct InMemorySessionStore {
     pub revoked_users: Mutex<Vec<UserId>>,
     pub verify_session_binding_calls: AtomicUsize,
     pub rotate_session_calls: AtomicUsize,
+    pub call_log: Option<Arc<CallLog>>,
 }
 
 impl InMemorySessionStore {
+    pub fn with_call_log(call_log: Arc<CallLog>) -> Self {
+        Self {
+            call_log: Some(call_log),
+            ..Self::default()
+        }
+    }
+
     fn binding_str(audience: SessionAudience<'_>) -> String {
         match audience {
             SessionAudience::CentralSso => "sso".into(),
@@ -920,6 +1114,9 @@ impl SessionStore for InMemorySessionStore {
     }
 
     async fn revoke_user_sessions(&self, user_id: UserId) -> Result<(), DomainError> {
+        if let Some(log) = &self.call_log {
+            log.push("revoke_user_sessions");
+        }
         self.revoked_users.lock().unwrap().push(user_id);
         self.user_revoked_before
             .lock()

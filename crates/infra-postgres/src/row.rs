@@ -1,8 +1,9 @@
 use std::str::FromStr;
 
 use domain_auth::{
-    AccessMode, AdminApiKey, ClientType, Credential, OAuthClient, OAuthRefreshContext,
-    RecoveryCodeRecord, RecoveryLockout, RecoveryState, SigningAlg, User,
+    AccessMode, AdminApiKey, ClientType, ConnectedApp, Credential, OAuthClient,
+    OAuthRefreshContext, RecoveryCodeRecord, RecoveryExportSummary, RecoveryLockout, RecoveryState,
+    SigningAlg, User,
 };
 use tokio_postgres::Row;
 use uuid::Uuid;
@@ -105,5 +106,24 @@ pub fn admin_api_key_from_row(row: &Row) -> anyhow::Result<AdminApiKey> {
         scopes: row.try_get("scopes")?,
         revoked_at: row.try_get("revoked_at")?,
         created_at: row.try_get("created_at")?,
+    })
+}
+
+pub fn recovery_export_summary_from_row(row: &Row) -> anyhow::Result<RecoveryExportSummary> {
+    let total_count = usize::try_from(row.try_get::<_, i64>("total_count")?)?;
+    let remaining_count = usize::try_from(row.try_get::<_, i64>("remaining_count")?)?;
+    Ok(RecoveryExportSummary {
+        configured: total_count > 0,
+        remaining_count,
+        total_count,
+        last_rotated_at: row.try_get("last_rotated_at")?,
+    })
+}
+
+pub fn connected_app_from_row(row: &Row) -> anyhow::Result<ConnectedApp> {
+    Ok(ConnectedApp {
+        client_id: row.try_get("client_id")?,
+        client_name: row.try_get("client_name")?,
+        granted_at: row.try_get("granted_at")?,
     })
 }

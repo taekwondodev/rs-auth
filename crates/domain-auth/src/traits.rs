@@ -9,9 +9,9 @@ use crate::{
     claims::{AccessTokenClaims, IdTokenClaims, RefreshTokenClaims},
     error::DomainError,
     model::{
-        AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, Credential, NewOAuthClient,
-        OAuthClient, OAuthClientPatch, OAuthRefreshContext, PublicJwk, RegistrationOutcome,
-        SessionAudience, SigningAlg, User, WebAuthnChallenge,
+        AccountExport, AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, Credential,
+        NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthRefreshContext, PublicJwk,
+        RegistrationOutcome, SessionAudience, SigningAlg, User, WebAuthnChallenge,
     },
     recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState},
     security_audit::ClientContext,
@@ -111,6 +111,31 @@ pub trait UserStore: Send + Sync {
         &self,
         user_id: UserId,
         lockout: &RecoveryLockout,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Loads the complete personal-data export for `user_id` (user profile,
+    /// passkey metadata, recovery summary, and connected OAuth apps).
+    fn get_user_export(
+        &self,
+        user_id: UserId,
+    ) -> impl Future<Output = Result<Option<AccountExport>, DomainError>> + Send;
+
+    /// Atomically hard-deletes the `users` row (cascading `credentials`,
+    /// `recovery_codes`, `recovery_state`, and `user_app_access`). Returns
+    /// `true` if a row was deleted, or `false` if the user did not exist.
+    fn delete_user(
+        &self,
+        user_id: UserId,
+    ) -> impl Future<Output = Result<bool, DomainError>> + Send;
+}
+
+/// Durable zero-PII erasure ledger stored outside PostgreSQL so restoring an
+/// older backup replays GDPR Art. 17 deletions without per-user DEKs.
+pub trait ErasureLedger: Send + Sync {
+    fn record_erasure(
+        &self,
+        user_id: UserId,
+        deleted_at: DateTime<Utc>,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 

@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use infra_backup::{ErasureLedgerConfig, FileErasureLedger};
 use infra_jwt::{JwtConfig, JwtCrypto, RedisConfig, RedisSessionStore};
 use infra_postgres::{DbConfig, Repository};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig, HealthIndicator};
@@ -86,6 +87,10 @@ async fn serve() {
         JwtCrypto::from_config(&jwt_config)
             .expect("Failed to initialize JWT key ring from JwtConfig"),
     );
+    let erasure_ledger_config =
+        ErasureLedgerConfig::from_env().expect("Invalid erasure ledger configuration");
+    let erasure_ledger = Arc::new(FileErasureLedger::from_config(&erasure_ledger_config));
+
     let session_store = Arc::new(RedisSessionStore::new(
         redis_manager,
         token_signer.refresh_token_duration(),
@@ -97,6 +102,7 @@ async fn serve() {
         Arc::clone(&auth_repo),
         Arc::clone(&token_signer),
         Arc::clone(&session_store),
+        Arc::clone(&erasure_ledger),
     ));
 
     let startup_seed =
@@ -110,6 +116,7 @@ async fn serve() {
     let health_indicators = metrics_refreshing_health_indicators(
         &auth_repo,
         &session_store,
+        &erasure_ledger,
         db_circuit_breaker,
         redis_circuit_breaker,
     );
@@ -135,6 +142,7 @@ async fn serve() {
 fn metrics_refreshing_health_indicators(
     auth_repo: &Arc<Repository>,
     session_store: &Arc<RedisSessionStore>,
+    erasure_ledger: &Arc<FileErasureLedger>,
     db_circuit_breaker: Arc<CircuitBreaker>,
     redis_circuit_breaker: Arc<CircuitBreaker>,
 ) -> Vec<Arc<dyn HealthIndicator>> {
@@ -154,5 +162,7 @@ fn metrics_refreshing_health_indicators(
             metrics::update_circuit_breaker_state("redis", redis_circuit_breaker.state());
         },
     ));
-    vec![db_indicator, redis_indicator]
+    let ledger_indicator: Arc<dyn HealthIndicator> =
+        Arc::<FileErasureLedger>::clone(erasure_ledger);
+    vec![db_indicator, redis_indicator, ledger_indicator]
 }

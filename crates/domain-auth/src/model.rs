@@ -104,6 +104,35 @@ pub struct Credential {
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
+/// An OAuth 2.1 application explicitly granted to a user in `user_app_access`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectedApp {
+    pub client_id: String,
+    pub client_name: String,
+    pub granted_at: DateTime<Utc>,
+}
+
+/// Safe metadata summary of a user's recovery-code batch for GDPR Art. 15/20
+/// export. Never holds salted hashes or secret code material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryExportSummary {
+    pub configured: bool,
+    pub remaining_count: usize,
+    pub total_count: usize,
+    pub last_rotated_at: Option<DateTime<Utc>>,
+}
+
+/// Complete personal-data export owned by `rs-auth` for a single user
+/// (GDPR Art. 15 right of access & Art. 20 data portability).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountExport {
+    pub user: User,
+    pub credentials: Vec<Credential>,
+    pub recovery_codes: RecoveryExportSummary,
+    pub connected_apps: Vec<ConnectedApp>,
+    pub exported_at: DateTime<Utc>,
+}
+
 /// Ephemeral single-use WebAuthn ceremony challenge persisted in Redis (60s TTL).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebAuthnChallenge {

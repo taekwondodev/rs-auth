@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/http", "crates/rs-auth-verifier"]
+members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/infra-backup", "crates/http", "crates/rs-auth-verifier"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -90,6 +90,7 @@ domain-shared = { path = "crates/domain-shared" }
 domain-auth = { path = "crates/domain-auth" }
 infra-postgres = { path = "crates/infra-postgres" }
 infra-jwt = { path = "crates/infra-jwt" }
+infra-backup = { path = "crates/infra-backup" }
 http = { path = "crates/http" }
 rs-auth-verifier = { path = "crates/rs-auth-verifier" }
 
@@ -117,9 +118,11 @@ rs-repository-utils = { workspace = true, features = ["health"] }
 domain-auth = { workspace = true }
 infra-postgres = { workspace = true }
 infra-jwt = { workspace = true }
+infra-backup = { workspace = true }
 http = { workspace = true }
 
 [dev-dependencies]
+aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 domain-auth = { workspace = true, features = ["test-utils"] }
@@ -127,6 +130,7 @@ jsonwebtoken = { workspace = true }
 ra-ap-rustc_lexer = { workspace = true }
 rs-auth-verifier = { workspace = true, features = ["axum"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tower = { workspace = true }
 uuid = { workspace = true }
 

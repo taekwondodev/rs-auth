@@ -10,16 +10,17 @@ use crate::{
         crypto::{generate_recovery_codes, generate_salt, hash_code, verify_code},
     },
     security_audit::SecurityEvent,
-    traits::{AuthRepository, SessionStore, TokenSigner},
+    traits::{AuthRepository, ErasureLedger, SessionStore, TokenSigner},
 };
 
 use super::AuthService;
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     /// First-time generation of a recovery-code batch. Refuses if a batch
     /// already exists for the user (`Conflict`). Returns plaintext codes once.

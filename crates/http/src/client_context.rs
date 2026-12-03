@@ -2,24 +2,25 @@ use std::convert::Infallible;
 
 use axum::extract::FromRequestParts;
 use axum::http::{header, request::Parts};
-use domain_auth::{AuthRepository, ClientContext, SessionStore, TokenSigner};
+use domain_auth::{AuthRepository, ClientContext, ErasureLedger, SessionStore, TokenSigner};
 
 use crate::state::AppState;
 
 /// Extracts client metadata (TCP peer address from `ConnectInfo` and
 /// `User-Agent` header) for security audit events. Untrusted forwarded IP
 /// headers (such as `x-real-ip`) are ignored.
-impl<R, T, S> FromRequestParts<AppState<R, T, S>> for ClientContext
+impl<R, T, S, E> FromRequestParts<AppState<R, T, S, E>> for ClientContext
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     type Rejection = Infallible;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        _state: &AppState<R, T, S>,
+        _state: &AppState<R, T, S, E>,
     ) -> Result<Self, Self::Rejection> {
         Ok(ClientContext {
             ip: extract_ip(parts),

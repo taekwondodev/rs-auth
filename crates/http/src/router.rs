@@ -4,7 +4,7 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
 };
-use domain_auth::{AuthRepository, SessionStore, TokenSigner};
+use domain_auth::{AuthRepository, ErasureLedger, SessionStore, TokenSigner};
 use tower::ServiceBuilder;
 #[cfg(feature = "openapi")]
 use utoipa::OpenApi;
@@ -37,6 +37,9 @@ use crate::{
         handler::finish_recovery,
         handler::refresh,
         handler::logout,
+        handler::export_account,
+        handler::begin_delete_account,
+        handler::finish_delete_account,
         handler::jwks,
         handler::openid_configuration,
         oauth_handler::authorize,
@@ -49,9 +52,14 @@ use crate::{
             crate::dto::BeginRequest,
             crate::dto::FinishRequest,
             crate::dto::FinishCredentialRequest,
+            crate::dto::FinishDeleteAccountRequest,
             crate::dto::RecoveryVerifyRequest,
             crate::dto::BeginResponse,
             crate::dto::CredentialResponse,
+            crate::dto::AccountExportResponse,
+            crate::dto::AccountExportUserResponse,
+            crate::dto::RecoveryExportSummaryResponse,
+            crate::dto::ConnectedAppExportResponse,
             crate::dto::RecoveryCodesResponse,
             crate::dto::MessageResponse,
             crate::dto::TokenResponse,
@@ -80,11 +88,12 @@ use crate::{
 )]
 struct ApiDoc;
 
-pub fn create_router<R, T, S>(state: AppState<R, T, S>) -> axum::Router
+pub fn create_router<R, T, S, E>(state: AppState<R, T, S, E>) -> axum::Router
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let ui_csp = ui_security::build_ui_csp(&state.ui_branding);
     let ui_router = axum::Router::new()
@@ -137,6 +146,15 @@ where
         )
         .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
         .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
+        .route("/v1/auth/account/export", get(handler::export_account))
+        .route(
+            "/v1/auth/account/delete/begin",
+            post(handler::begin_delete_account),
+        )
+        .route(
+            "/v1/auth/account/delete/finish",
+            post(handler::finish_delete_account),
+        )
         .route("/.well-known/jwks.json", get(handler::jwks))
         .route(
             "/.well-known/openid-configuration",
@@ -168,11 +186,12 @@ where
 /// No `PrometheusMetricLayer` here: that would make `/metrics` scrape requests
 /// show up in `/metrics`'s own output. `/v1/admin/*` gets an explicit body limit
 /// while `/healthz` and `/metrics` remain bodyless and unauthenticated.
-pub fn create_internal_router<R, T, S>(state: AppState<R, T, S>) -> axum::Router
+pub fn create_internal_router<R, T, S, E>(state: AppState<R, T, S, E>) -> axum::Router
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let admin_router = axum::Router::new()
         .route(
@@ -188,6 +207,10 @@ where
         .route(
             "/v1/admin/clients/{client_id}/users/{user_id}",
             put(admin_handler::grant_user_app_access).delete(admin_handler::revoke_user_app_access),
+        )
+        .route(
+            "/v1/admin/users/{user_id}",
+            delete(admin_handler::delete_user),
         )
         .route(
             "/v1/admin/users/{user_id}/disable",

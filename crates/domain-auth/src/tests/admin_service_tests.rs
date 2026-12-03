@@ -20,7 +20,9 @@ use crate::{
     error::DomainError,
     model::{AccessMode, ClientType, SigningAlg, User, WebAuthnChallenge, admin_scopes},
     security_audit::ClientContext,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore, TestAuthService},
+    test_support::{
+        FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore, TestAuthService,
+    },
 };
 
 const RFC7636_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -55,11 +57,13 @@ fn setup() -> (
     let repo = Arc::new(InMemoryRepo::default());
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let svc = AuthService::new(
         test_webauthn(),
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        ledger,
     );
     (repo, signer, sessions, svc)
 }

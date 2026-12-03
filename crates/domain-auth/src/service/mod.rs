@@ -13,9 +13,10 @@ use crate::{
     error::DomainError,
     model::{SessionAudience, User, WebAuthnChallenge},
     security_audit::{ClientContext, SecurityEvent},
-    traits::{AuthRepository, SessionStore, TokenSigner, VerifySessionParams},
+    traits::{AuthRepository, ErasureLedger, SessionStore, TokenSigner, VerifySessionParams},
 };
 
+mod account;
 mod admin;
 mod oauth;
 mod passkey;
@@ -24,35 +25,40 @@ mod session;
 
 pub(crate) const WEBAUTHN_CHALLENGE_TTL_SECS: u64 = 60;
 
-pub struct AuthService<R, T, S>
+pub struct AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     pub(crate) webauthn: Webauthn,
     pub(crate) auth_repo: Arc<R>,
     pub(crate) token_signer: Arc<T>,
     pub(crate) session_store: Arc<S>,
+    pub(crate) erasure_ledger: Arc<E>,
 }
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     pub fn new(
         webauthn: Webauthn,
         auth_repo: Arc<R>,
         token_signer: Arc<T>,
         session_store: Arc<S>,
+        erasure_ledger: Arc<E>,
     ) -> Self {
         Self {
             webauthn,
             auth_repo,
             token_signer,
             session_store,
+            erasure_ledger,
         }
     }
 

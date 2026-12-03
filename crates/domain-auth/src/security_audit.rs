@@ -129,6 +129,23 @@ pub enum SecurityEvent<'a> {
         user_id: UserId,
         client: &'a ClientContext,
     },
+    /// An authenticated user exported their personal data (GDPR Art. 15 / 20).
+    AccountExported {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    /// An authenticated user permanently deleted their account after passkey
+    /// step-up confirmation (GDPR Art. 17).
+    AccountDeleted {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    /// An operator permanently deleted a user via the private Admin API.
+    AdminUserDeleted {
+        admin_key_id: Uuid,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     OAuthCodeIssued {
         user_id: UserId,
         client_id: &'a str,
@@ -281,6 +298,19 @@ impl SecurityEvent<'_> {
                 client,
             } => {
                 tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_sessions_revoked");
+            }
+            Self::AccountExported { user_id, client } => {
+                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "account.exported");
+            }
+            Self::AccountDeleted { user_id, client } => {
+                tracing::warn!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "account.deleted");
+            }
+            Self::AdminUserDeleted {
+                admin_key_id,
+                user_id,
+                client,
+            } => {
+                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_deleted");
             }
             Self::OAuthCodeIssued {
                 user_id,

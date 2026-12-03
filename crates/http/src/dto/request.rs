@@ -156,6 +156,35 @@ impl Validatable for FinishCredentialRequest {
 
 impl_validated_json_request!(FinishCredentialRequest);
 
+/// Body of `POST /v1/auth/account/delete/finish`. Identity comes strictly from
+/// the authenticated Bearer access token; the body carries only the WebAuthn
+/// step-up assertion.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FinishDeleteAccountRequest {
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "550e8400-e29b-41d4-a716-446655440000")
+    )]
+    pub session_id: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = json!({"id": "AQIDBAUGBwgJCgsMDQ4PEA", "rawId": "AQIDBAUGBwgJCgsMDQ4PEA", "type": "public-key"}))
+    )]
+    pub credentials: serde_json::Value,
+}
+
+impl Validatable for FinishDeleteAccountRequest {
+    fn validate(&self) -> Result<(), crate::error::HttpError> {
+        validate_text(&self.session_id, "Session ID")?;
+        validate_json_credentials(&self.credentials)?;
+        Ok(())
+    }
+}
+
+impl_validated_json_request!(FinishDeleteAccountRequest);
+
 /// Body of `POST /v1/admin/clients`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

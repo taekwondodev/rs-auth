@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
-use domain_auth::test_support::{InMemoryRepo, InMemorySessionStore};
+use domain_auth::test_support::{FakeErasureLedger, InMemoryRepo, InMemorySessionStore};
 use domain_auth::{
     AccessMode, AccessTokenClaims, AuthService, ClientType, IdTokenClaims, OAuthClient,
     OAuthTokenParams, SessionAudience, SigningAlg, TokenSigner, User, UserId,
@@ -52,11 +52,13 @@ fn build_app_with_repo(
     .expect("valid JwtConfig");
     let signer = Arc::new(JwtCrypto::from_config(&cfg).expect("valid JwtCrypto"));
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
         Arc::clone(&signer),
         Arc::clone(&sessions),
+        ledger,
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 

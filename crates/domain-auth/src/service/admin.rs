@@ -10,16 +10,17 @@ use crate::{
     error::DomainError,
     model::{AdminApiKey, ClientType, NewOAuthClient, OAuthClient, OAuthClientPatch, admin_scopes},
     security_audit::{ClientContext, SecurityEvent},
-    traits::{AuthRepository, SessionStore, TokenSigner},
+    traits::{AuthRepository, ErasureLedger, SessionStore, TokenSigner},
 };
 
 use super::AuthService;
 
-impl<R, T, S> AuthService<R, T, S>
+impl<R, T, S, E> AuthService<R, T, S, E>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     /// Authenticates a presented private Admin API Bearer key in constant time
     /// and verifies it is active (not revoked) and carries `required_scope`.
@@ -346,6 +347,34 @@ where
 
         Ok(MessageResult {
             message: "User sessions revoked",
+        })
+    }
+
+    /// Permanently erases a user account on operator request (GDPR Art. 17
+    /// support fallback when a user has lost all passkeys and recovery codes).
+    /// Verifies user existence before touching Redis or the erasure ledger so
+    /// 404 probes cannot bloat the ledger.
+    pub async fn admin_delete_user(
+        &self,
+        admin_key_id: Uuid,
+        user_id: UserId,
+        client: &ClientContext,
+    ) -> Result<MessageResult, DomainError> {
+        if self.auth_repo.get_user_by_id(user_id).await?.is_none() {
+            return Err(DomainError::NotFound("User not found"));
+        }
+
+        self.erase_user_data(user_id).await?;
+
+        SecurityEvent::AdminUserDeleted {
+            admin_key_id,
+            user_id,
+            client,
+        }
+        .emit();
+
+        Ok(MessageResult {
+            message: "User deleted successfully",
         })
     }
 

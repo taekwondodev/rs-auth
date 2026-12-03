@@ -3,17 +3,17 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json};
 use axum_extra::extract::CookieJar;
 use domain_auth::{
-    AccessTokenClaims, AuthRepository, ClientContext, DomainError, RegistrationKind, SessionStore,
-    TokenSigner,
+    AccessTokenClaims, AuthRepository, ClientContext, DomainError, ErasureLedger, RegistrationKind,
+    SessionStore, TokenSigner,
 };
 
 #[cfg(feature = "openapi")]
 use crate::dto::{JwksResponse, OidcConfigurationResponse};
 use crate::{
     dto::{
-        BeginRequest, BeginResponse, CredentialResponse, FinishCredentialRequest, FinishRequest,
-        HealthResponse, MessageResponse, RecoveryCodesResponse, RecoveryVerifyRequest,
-        TokenResponse,
+        AccountExportResponse, BeginRequest, BeginResponse, CredentialResponse,
+        FinishCredentialRequest, FinishDeleteAccountRequest, FinishRequest, HealthResponse,
+        MessageResponse, RecoveryCodesResponse, RecoveryVerifyRequest, TokenResponse,
     },
     error::HttpError,
     middleware::metrics,
@@ -38,14 +38,15 @@ use crate::{
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_register<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn begin_register<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     request: BeginRequest,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     match state.auth_service.begin_register(request.into()).await {
         Ok((result, kind)) => {
@@ -82,9 +83,9 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_register<R, T, S>(
+pub async fn finish_register<R, T, S, E>(
     jar: CookieJar,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<(CookieJar, MessageResponse), HttpError>
@@ -92,6 +93,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -125,14 +127,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_login<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn begin_login<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     request: BeginRequest,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let response = state.auth_service.begin_login(request.into()).await;
     metrics::track_login_attempt(response.is_ok());
@@ -157,9 +160,9 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_login<R, T, S>(
+pub async fn finish_login<R, T, S, E>(
     jar: CookieJar,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<(CookieJar, TokenResponse), HttpError>
@@ -167,6 +170,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -200,14 +204,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_add_credential<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn begin_add_credential<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     claims: AccessTokenClaims,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let cmd = domain_auth::AddCredentialCommand {
         user_id: claims.sub,
@@ -236,8 +241,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_add_credential<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn finish_add_credential<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     claims: AccessTokenClaims,
     request: FinishCredentialRequest,
@@ -246,6 +251,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let cmd = domain_auth::FinishAddCredentialCommand {
         user_id: claims.sub,
@@ -275,14 +281,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn list_credentials<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn list_credentials<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     claims: AccessTokenClaims,
 ) -> Result<Json<Vec<CredentialResponse>>, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let response = state.auth_service.list_credentials(claims.sub).await;
     metrics::track_credential_operation("list", response.is_ok());
@@ -316,8 +323,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn remove_credential<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn remove_credential<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     claims: AccessTokenClaims,
     Path(encoded_id): Path<String>,
@@ -326,6 +333,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let cred_id = decode_credential_id(&encoded_id)?;
     let cmd = domain_auth::RemoveCredentialCommand {
@@ -355,14 +363,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn generate_recovery_codes<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn generate_recovery_codes<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     claims: AccessTokenClaims,
 ) -> Result<RecoveryCodesResponse, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let cmd = domain_auth::ManageRecoveryCodesCommand {
         user_id: claims.sub,
@@ -389,14 +398,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn rotate_recovery_codes<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn rotate_recovery_codes<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     claims: AccessTokenClaims,
 ) -> Result<RecoveryCodesResponse, HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let cmd = domain_auth::ManageRecoveryCodesCommand {
         user_id: claims.sub,
@@ -426,8 +436,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_recovery<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn begin_recovery<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     request: RecoveryVerifyRequest,
 ) -> Result<BeginResponse, HttpError>
@@ -435,6 +445,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let mut cmd: domain_auth::VerifyRecoveryCodeCommand = request.into();
     cmd.client = client;
@@ -462,8 +473,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_recovery<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn finish_recovery<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<MessageResponse, HttpError>
@@ -471,6 +482,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -494,15 +506,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn refresh<R, T, S>(
+pub async fn refresh<R, T, S, E>(
     jar: CookieJar,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
 ) -> Result<(CookieJar, TokenResponse), HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let refresh_token = state.cookie_service.get_refresh_token_from_jar(&jar)?;
     let result = state.auth_service.refresh(&refresh_token, &client).await;
@@ -531,15 +544,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn logout<R, T, S>(
+pub async fn logout<R, T, S, E>(
     jar: CookieJar,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
 ) -> Result<(CookieJar, MessageResponse), HttpError>
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let refresh_token = state
         .cookie_service
@@ -554,10 +568,126 @@ where
     Ok((updated_jar, response?.into()))
 }
 
+/// Export the authenticated user's personal data (GDPR Art. 15 / Art. 20).
+///
+/// Returns machine-readable JSON with `Cache-Control: no-store` so proxies and
+/// browsers never cache exported personal data.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    get,
+    path = "/v1/auth/account/export",
+    tag = "Authentication",
+    responses(
+        (status = 200, description = "Personal data export for the authenticated user", body = AccountExportResponse),
+        (status = 401, description = "Authentication failed", body = crate::error::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
+        (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
+    )
+))]
+pub async fn export_account<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
+    client: ClientContext,
+    claims: AccessTokenClaims,
+) -> Result<impl IntoResponse, HttpError>
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
+{
+    let export = state
+        .auth_service
+        .export_account(claims.sub, &client)
+        .await?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (header::PRAGMA, HeaderValue::from_static("no-cache")),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"rs-auth-account-export.json\""),
+            ),
+        ],
+        Json(AccountExportResponse::from(export)),
+    ))
+}
+
+/// Begin self-service account deletion with passkey step-up confirmation.
+///
+/// Issues a single-use 60-second WebAuthn authentication challenge scoped to
+/// the authenticated user (`purpose = "account_delete"`).
+#[cfg_attr(feature = "openapi", utoipa::path(
+    post,
+    path = "/v1/auth/account/delete/begin",
+    tag = "Authentication",
+    responses(
+        (status = 200, description = "Passkey step-up challenge for account deletion", body = BeginResponse),
+        (status = 401, description = "Authentication failed", body = crate::error::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
+        (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
+    )
+))]
+pub async fn begin_delete_account<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
+    claims: AccessTokenClaims,
+) -> Result<BeginResponse, HttpError>
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
+{
+    let response = state.auth_service.begin_delete_account(claims.sub).await?;
+    Ok(response.into())
+}
+
+/// Complete self-service account deletion after passkey step-up verification.
+///
+/// Revokes all active SSO and OAuth sessions, records the user ID in the
+/// durable erasure ledger, hard-deletes the account, and clears the SSO cookie.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    post,
+    path = "/v1/auth/account/delete/finish",
+    tag = "Authentication",
+    request_body = FinishDeleteAccountRequest,
+    responses(
+        (status = 200, description = "Account permanently deleted", body = MessageResponse),
+        (status = 400, description = "Invalid request data", body = crate::error::ErrorResponse),
+        (status = 401, description = "Authentication or passkey verification failed", body = crate::error::ErrorResponse),
+        (status = 404, description = "User or deletion challenge not found", body = crate::error::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
+        (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
+    )
+))]
+pub async fn finish_delete_account<R, T, S, E>(
+    jar: CookieJar,
+    State(state): State<AppState<R, T, S, E>>,
+    client: ClientContext,
+    claims: AccessTokenClaims,
+    request: FinishDeleteAccountRequest,
+) -> Result<(CookieJar, MessageResponse), HttpError>
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
+{
+    let cmd = domain_auth::FinishDeleteAccountCommand {
+        user_id: claims.sub,
+        session_id: request.session_id,
+        credentials: request.credentials,
+        client,
+    };
+    let response = state.auth_service.finish_delete_account(cmd).await?;
+    let clear_cookie = state.cookie_service.clear_refresh_token_cookie();
+    let updated_jar = jar.add(clear_cookie);
+    Ok((updated_jar, response.into()))
+}
+
 /// Comprehensive health check
 ///
-/// Checks the health of all critical services including database, Redis.
-/// Returns detailed status information and appropriate HTTP status codes.
+/// Checks the health of all critical services including database, Redis, and
+/// the GDPR erasure ledger. Returns detailed status information and
+/// appropriate HTTP status codes.
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
     path = "/healthz",
@@ -567,11 +697,12 @@ where
         (status = 503, description = "One or more services are unhealthy", body = HealthResponse),
     )
 ))]
-pub async fn healthz<R, T, S>(State(state): State<AppState<R, T, S>>) -> impl IntoResponse
+pub async fn healthz<R, T, S, E>(State(state): State<AppState<R, T, S, E>>) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let report = rs_repository_utils::check_all(&state.health_indicators).await;
     let healthy = report.is_healthy();
@@ -597,11 +728,12 @@ where
         (status = 200, description = "Active and retained public signing keys", body = JwksResponse),
     )
 ))]
-pub async fn jwks<R, T, S>(State(state): State<AppState<R, T, S>>) -> impl IntoResponse
+pub async fn jwks<R, T, S, E>(State(state): State<AppState<R, T, S, E>>) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     (
         [
@@ -630,13 +762,14 @@ where
         (status = 200, description = "OIDC provider discovery metadata", body = OidcConfigurationResponse),
     )
 ))]
-pub async fn openid_configuration<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn openid_configuration<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
 ) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     (
         [

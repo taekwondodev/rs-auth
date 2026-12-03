@@ -9,7 +9,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use domain_auth::{
-    AuthRepository, ClientContext, DomainError, ExchangeAuthorizationCodeCommand,
+    AuthRepository, ClientContext, DomainError, ErasureLedger, ExchangeAuthorizationCodeCommand,
     OAuthAuthorizeCommand, OAuthLogoutCommand, RefreshOAuthTokenCommand, RevokeOAuthTokenCommand,
     SessionStore, TokenSigner, oauth::ERR_INVALID_CLIENT,
 };
@@ -106,10 +106,10 @@ struct ResolvedClientCredentials {
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn authorize<R, T, S>(
+pub async fn authorize<R, T, S, E>(
     jar: CookieJar,
     headers: HeaderMap,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     query: Result<Query<OAuthAuthorizeQuery>, QueryRejection>,
 ) -> Result<Response, HttpError>
@@ -117,6 +117,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let Query(params) =
         query.map_err(|_| HttpError::bad_request("Malformed authorization query parameters"))?;
@@ -236,8 +237,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = OAuthErrorResponse)
     )
 ))]
-pub async fn token<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn token<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     req: Request,
 ) -> Response
@@ -245,6 +246,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let basic = match parse_optional_basic_auth(req.headers()) {
         Ok(creds) => creds,
@@ -396,8 +398,8 @@ where
         (status = 503, description = "Service temporarily unavailable", body = OAuthErrorResponse)
     )
 ))]
-pub async fn revoke<R, T, S>(
-    State(state): State<AppState<R, T, S>>,
+pub async fn revoke<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     req: Request,
 ) -> Response
@@ -405,6 +407,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let basic = match parse_optional_basic_auth(req.headers()) {
         Ok(creds) => creds,
@@ -504,9 +507,9 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn logout<R, T, S>(
+pub async fn logout<R, T, S, E>(
     jar: CookieJar,
-    State(state): State<AppState<R, T, S>>,
+    State(state): State<AppState<R, T, S, E>>,
     client: ClientContext,
     query: Result<Query<OAuthLogoutQuery>, QueryRejection>,
 ) -> Result<(CookieJar, Response), HttpError>
@@ -514,6 +517,7 @@ where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
     S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
 {
     let Query(params) =
         query.map_err(|_| HttpError::bad_request("Malformed logout query parameters"))?;

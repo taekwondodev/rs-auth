@@ -17,7 +17,7 @@ use crate::{
     error::DomainError,
     model::{Credential, User},
     security_audit::ClientContext,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
+    test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 
 fn test_webauthn() -> webauthn_rs::Webauthn {
@@ -44,12 +44,13 @@ fn credential(id: Vec<u8>, name: Option<&str>) -> Credential {
 
 fn setup() -> (
     Arc<InMemoryRepo>,
-    AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore>,
+    AuthService<InMemoryRepo, FakeTokenSigner, InMemorySessionStore, FakeErasureLedger>,
 ) {
     let repo = Arc::new(InMemoryRepo::default());
     let signer = Arc::new(FakeTokenSigner::default());
     let sessions = Arc::new(InMemorySessionStore::default());
-    let svc = AuthService::new(test_webauthn(), Arc::clone(&repo), signer, sessions);
+    let ledger = Arc::new(FakeErasureLedger::default());
+    let svc = AuthService::new(test_webauthn(), Arc::clone(&repo), signer, sessions, ledger);
     (repo, svc)
 }
 

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use domain_auth::{
-    AuthService, PublicJwk, SigningAlg,
-    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
+    AuthService, PublicJwk, SigningAlg, TokenSigner,
+    test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 use tower::Service;
 
@@ -48,11 +48,13 @@ fn test_router() -> axum::Router {
         ..FakeTokenSigner::default()
     });
     let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         repo,
         Arc::clone(&signer),
         sessions,
+        ledger,
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
@@ -474,6 +476,9 @@ async fn openapi_documents_v1_auth_paths_only() {
         "/v1/auth/recovery/finish",
         "/v1/auth/refresh",
         "/v1/auth/logout",
+        "/v1/auth/account/export",
+        "/v1/auth/account/delete/begin",
+        "/v1/auth/account/delete/finish",
         "/.well-known/jwks.json",
         "/.well-known/openid-configuration",
         "/oauth/authorize",
@@ -490,4 +495,105 @@ async fn openapi_documents_v1_auth_paths_only() {
             "legacy unversioned path leaked into OpenAPI: {key}"
         );
     }
+}
+
+#[tokio::test]
+async fn account_export_and_delete_endpoints_require_auth_and_export_sets_no_store_headers() {
+    let auth_host =
+        Arc::new(AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap());
+    let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
+        .unwrap()
+        .rp_name("rs-auth")
+        .build()
+        .unwrap();
+    let repo = Arc::new(InMemoryRepo::default());
+    let user = repo.seed_user("alice", true);
+    let signer = Arc::new(FakeTokenSigner::default());
+    let pair = signer.mint_sso_pair(user.id, &user.username, None);
+    let sessions = Arc::new(InMemorySessionStore::default());
+    let ledger = Arc::new(FakeErasureLedger::default());
+    let auth_service = Arc::new(AuthService::new(
+        webauthn,
+        Arc::clone(&repo),
+        Arc::clone(&signer),
+        sessions,
+        ledger,
+    ));
+    let cookie_service = Arc::new(CookieService::new(&auth_host));
+    let mut router = create_router(AppState::new(
+        auth_service,
+        signer,
+        cookie_service,
+        auth_host,
+        Arc::new(UiBrandingConfig::default()),
+        Vec::new(),
+    ));
+
+    let unauth_export = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/v1/auth/account/export")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unauth_export.status(), StatusCode::UNAUTHORIZED);
+
+    let export_resp = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/v1/auth/account/export")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", pair.access_token),
+            )
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(export_resp.status(), StatusCode::OK);
+    assert_eq!(
+        export_resp.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    assert!(
+        export_resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("rs-auth-account-export.json")
+    );
+    let bytes = axum::body::to_bytes(export_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["user"]["username"], "alice");
+    assert_eq!(doc["recovery_codes"]["configured"], false);
+    assert!(doc["exported_at"].is_string());
+
+    let bad_delete_finish = send(
+        &mut router,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/v1/auth/account/delete/finish")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", pair.access_token),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"session_id":"abc","credentials":{},"extra":1}"#,
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        bad_delete_finish.status(),
+        StatusCode::BAD_REQUEST,
+        "unknown fields on finish_delete_account must be rejected"
+    );
 }

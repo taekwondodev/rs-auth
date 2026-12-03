@@ -45,5 +45,6 @@ Load only the document that matches the branch of work you are in:
 - When changing Postgres or Redis adapters, `rs-repository-utils` integration, SQL queries, or Redis Lua scripts, read [docs/agents/infra-patterns.md](docs/agents/infra-patterns.md).
 - When designing structs, DTOs, parsers, validation, or crypto/hot-path helpers, read [docs/agents/rust-memory.md](docs/agents/rust-memory.md) for string and allocation rules.
 - When changing account recovery codes, read [ADR-0008](docs/adr/0008-recovery-codes.md).
+- When changing GDPR account export/erasure, the erasure ledger, or backup/restore flows, read [ADR-0010](docs/adr/0010-gdpr-erasure-ledger-over-crypto-shredding.md).
 - When reading or updating GitHub issues and tickets, read [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) and [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
 - Before choosing a delivery route or delivering changes, read [docs/agents/delivery.md](docs/agents/delivery.md).

@@ -51,6 +51,17 @@ pub struct RemoveCredentialCommand {
     pub client: ClientContext,
 }
 
+/// Step-up passkey confirmation for self-service account deletion
+/// (`POST /v1/auth/account/delete/finish`). Identity comes strictly from the
+/// authenticated SSO access-token claims.
+#[derive(Debug, Clone)]
+pub struct FinishDeleteAccountCommand {
+    pub user_id: UserId,
+    pub session_id: String,
+    pub credentials: serde_json::Value,
+    pub client: ClientContext,
+}
+
 /// Generate-or-rotate recovery codes. Identity comes from the authenticated
 /// access-token claims (`user_id`), never the request body. The same command
 /// serves first generation and rotation; the service distinguishes them by

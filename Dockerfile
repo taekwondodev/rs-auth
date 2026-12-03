@@ -43,7 +43,9 @@ RUN adduser \
 
 COPY --from=build /bin/server /bin/server
 
-RUN chmod +x /bin/server
+RUN chmod +x /bin/server && \
+    mkdir -p /var/backups/rs-auth && \
+    chown appuser:appuser /var/backups/rs-auth
 
 USER appuser
 
