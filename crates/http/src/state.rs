@@ -3,7 +3,7 @@ use std::sync::Arc;
 use domain_auth::{AuthRepository, AuthService, JwtService};
 use rs_repository_utils::HealthIndicator;
 
-use crate::cookie::CookieService;
+use crate::{config::AuthHostConfig, cookie::CookieService};
 
 /// Generic over the port implementations — `http` never names
 /// `infra_postgres::Repository` or `infra_jwt::Jwt` concretely. Only
@@ -25,6 +25,7 @@ where
     pub auth_service: Arc<AuthService<R, J>>,
     pub jwt_service: Arc<J>,
     pub cookie_service: Arc<CookieService>,
+    pub auth_host: Arc<AuthHostConfig>,
     /// Open-ended set of checkable dependencies for `/healthz` — not tied to
     /// `R`/`J` on purpose, so adding an indicator never touches this struct's
     /// generic shape. See `health::HealthIndicator` docs for why this is the
@@ -46,6 +47,7 @@ where
             auth_service: Arc::clone(&self.auth_service),
             jwt_service: Arc::clone(&self.jwt_service),
             cookie_service: Arc::clone(&self.cookie_service),
+            auth_host: Arc::clone(&self.auth_host),
             health_indicators: self.health_indicators.clone(),
         }
     }

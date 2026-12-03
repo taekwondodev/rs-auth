@@ -2674,15 +2674,20 @@ name = "rs-server"
 version = "1.0.0"
 dependencies = [
  "axum",
+ "chrono",
  "domain-auth",
  "http 1.0.0",
  "infra-jwt",
  "infra-postgres",
+ "jsonwebtoken",
  "rs-repository-utils",
+ "serde_json",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
  "webauthn-rs",
 ]
 

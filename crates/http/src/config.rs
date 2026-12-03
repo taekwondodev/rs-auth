@@ -89,6 +89,12 @@ impl AuthHostConfig {
         &self.public_url
     }
 
+    /// Canonical OIDC issuer URL derived from `AUTH_PUBLIC_URL` (origin without
+    /// trailing slash, e.g. `https://auth.example.com`).
+    pub fn issuer(&self) -> String {
+        self.public_url.origin().ascii_serialization()
+    }
+
     pub fn rp_id(&self) -> &str {
         &self.rp_id
     }

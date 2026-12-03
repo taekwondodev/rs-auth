@@ -70,3 +70,10 @@ domain-auth = { workspace = true }
 infra-postgres = { workspace = true }
 infra-jwt = { workspace = true }
 http = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }
+jsonwebtoken = { workspace = true }
+serde_json = { workspace = true }
+tower = { workspace = true }
+uuid = { workspace = true }

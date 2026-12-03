@@ -59,17 +59,17 @@ async fn serve() {
     let db = db_config.create_pool();
 
     // --- http: central auth host config (AUTH_PUBLIC_URL + WEBAUTHN_RP_ID) ---
-    let auth_host = http::AuthHostConfig::from_env();
+    let auth_host = Arc::new(http::AuthHostConfig::from_env());
     let cors_layer = auth_host.create_cors_layer();
 
     // --- Webauthn: wired here since it fits neither infra crate cleanly ---
     let webauthn_config = webauthn::WebAuthnConfig::from_env();
     let webauthn = webauthn_config.create_webauthn(auth_host.rp_id(), auth_host.rp_origin());
 
-    // --- infra-jwt: redis connection manager + jwt secret/issuer/audience ---
+    // --- infra-jwt: redis connection manager + jwt key ring (issuer derived from AUTH_PUBLIC_URL) ---
     let redis_config = RedisConfig::from_env();
     let redis_manager = redis_config.create_conn_manager().await;
-    let jwt_config = JwtConfig::from_env();
+    let jwt_config = JwtConfig::from_env(auth_host.issuer());
 
     let circuit_breaker_config = CircuitBreakerConfig::default();
     let db_circuit_breaker = Arc::new(CircuitBreaker::new("database", circuit_breaker_config));
@@ -96,6 +96,7 @@ async fn serve() {
         auth_service,
         jwt_service,
         cookie_service,
+        auth_host,
         health_indicators,
     };
 

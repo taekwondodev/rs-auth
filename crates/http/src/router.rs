@@ -31,6 +31,8 @@ use crate::{handler, http_trace_layer, middleware::metrics, state::AppState};
         handler::finish_recovery,
         handler::refresh,
         handler::logout,
+        handler::jwks,
+        handler::openid_configuration,
     ),
     components(
         schemas(
@@ -43,11 +45,15 @@ use crate::{handler, http_trace_layer, middleware::metrics, state::AppState};
             crate::dto::RecoveryCodesResponse,
             crate::dto::MessageResponse,
             crate::dto::TokenResponse,
+            crate::dto::JwksResponse,
+            crate::dto::JwkResponse,
+            crate::dto::OidcConfigurationResponse,
             crate::error::ErrorResponse,
         )
     ),
     tags(
         (name = "Authentication", description = "WebAuthn-based authentication endpoints"),
+        (name = "OIDC Discovery", description = "OpenID Connect provider metadata and JWKS endpoints"),
     ),
     info(
         title = "server API",
@@ -97,6 +103,11 @@ where
         .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
         .route("/v1/auth/refresh", post(handler::refresh))
         .route("/v1/auth/logout", post(handler::logout))
+        .route("/.well-known/jwks.json", get(handler::jwks))
+        .route(
+            "/.well-known/openid-configuration",
+            get(handler::openid_configuration),
+        )
         .with_state(state)
         .split_for_parts();
 
@@ -141,6 +152,11 @@ where
         .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
         .route("/v1/auth/refresh", post(handler::refresh))
         .route("/v1/auth/logout", post(handler::logout))
+        .route("/.well-known/jwks.json", get(handler::jwks))
+        .route(
+            "/.well-known/openid-configuration",
+            get(handler::openid_configuration),
+        )
         .with_state(state);
 
     finalize_router(router)

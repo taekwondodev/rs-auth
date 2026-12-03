@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json};
 use axum_extra::extract::CookieJar;
 use domain_auth::{
@@ -9,8 +9,8 @@ use domain_auth::{
 use crate::{
     dto::{
         BeginRequest, BeginResponse, CredentialResponse, FinishCredentialRequest, FinishRequest,
-        HealthResponse, MessageResponse, RecoveryCodesResponse, RecoveryVerifyRequest,
-        TokenResponse,
+        HealthResponse, JwkResponse, JwksResponse, MessageResponse, OidcConfigurationResponse,
+        RecoveryCodesResponse, RecoveryVerifyRequest, TokenResponse,
     },
     error::HttpError,
     middleware::metrics,
@@ -555,4 +555,66 @@ where
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status, HealthResponse::from_report(report))
+}
+
+/// JSON Web Key Set (`GET /.well-known/jwks.json`)
+///
+/// Publishes all active signing keys and retained previous verification keys
+/// so downstream resource servers can verify access tokens statelessly.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    get,
+    path = "/.well-known/jwks.json",
+    tag = "OIDC Discovery",
+    responses(
+        (status = 200, description = "Active and retained public signing keys", body = JwksResponse),
+    )
+))]
+pub async fn jwks<R, J>(State(state): State<AppState<R, J>>) -> impl IntoResponse
+where
+    R: AuthRepository + 'static,
+    J: JwtService + 'static,
+{
+    let keys = state
+        .jwt_service
+        .public_jwks()
+        .iter()
+        .map(JwkResponse::from)
+        .collect();
+    (
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300, stale-while-revalidate=60"),
+        )],
+        Json(JwksResponse { keys }),
+    )
+}
+
+/// OpenID Connect Discovery metadata (`GET /.well-known/openid-configuration`)
+///
+/// Publishes standard OIDC provider metadata derived from `AUTH_PUBLIC_URL`
+/// and the active signing algorithms configured in the JWT key ring.
+#[cfg_attr(feature = "openapi", utoipa::path(
+    get,
+    path = "/.well-known/openid-configuration",
+    tag = "OIDC Discovery",
+    responses(
+        (status = 200, description = "OIDC provider discovery metadata", body = OidcConfigurationResponse),
+    )
+))]
+pub async fn openid_configuration<R, J>(State(state): State<AppState<R, J>>) -> impl IntoResponse
+where
+    R: AuthRepository + 'static,
+    J: JwtService + 'static,
+{
+    let metadata = OidcConfigurationResponse::from_host_and_algs(
+        &state.auth_host,
+        state.jwt_service.supported_signing_algs(),
+    );
+    (
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=3600"),
+        )],
+        Json(metadata),
+    )
 }

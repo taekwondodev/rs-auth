@@ -18,7 +18,7 @@ pub use commands::{
 };
 pub use dto::{BeginResult, MessageResult, RecoveryCodesResult, RegistrationKind, TokenResult};
 pub use error::DomainError;
-pub use model::{Credential, RegistrationOutcome, User, WebAuthnSession};
+pub use model::{Credential, PublicJwk, RegistrationOutcome, SigningAlg, User, WebAuthnSession};
 pub use recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState};
 pub use security_audit::{ClientContext, SecurityEvent};
 pub use service::AuthService;

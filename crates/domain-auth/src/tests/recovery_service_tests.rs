@@ -323,6 +323,14 @@ impl JwtService for MockJwtService {
     async fn revoke_family(&self, _family_id: &str) -> Result<(), DomainError> {
         unimplemented!()
     }
+
+    fn public_jwks(&self) -> &[crate::PublicJwk] {
+        &[]
+    }
+
+    fn supported_signing_algs(&self) -> &[crate::SigningAlg] {
+        &[]
+    }
 }
 
 fn service(

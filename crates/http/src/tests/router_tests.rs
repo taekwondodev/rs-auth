@@ -7,8 +7,8 @@ use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, Utc};
 use domain_auth::{
     AccessTokenClaims, AuthRepository, AuthService, ClientContext, Credential, DomainError,
-    JwtService, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims,
-    RegistrationOutcome, TokenPair, User, UserId, WebAuthnSession,
+    JwtService, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims,
+    RegistrationOutcome, SigningAlg, TokenPair, User, UserId, WebAuthnSession,
 };
 use tower::Service;
 use uuid::Uuid;
@@ -150,7 +150,32 @@ impl AuthRepository for StubAuthRepository {
     }
 }
 
-struct StubJwtService;
+struct StubJwtService {
+    jwks: Vec<PublicJwk>,
+    algs: Vec<SigningAlg>,
+}
+
+impl Default for StubJwtService {
+    fn default() -> Self {
+        Self {
+            jwks: vec![
+                PublicJwk::Okp {
+                    kid: "active-kid".into(),
+                    alg: SigningAlg::EdDsa,
+                    crv: "Ed25519".into(),
+                    x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
+                },
+                PublicJwk::Okp {
+                    kid: "previous-kid".into(),
+                    alg: SigningAlg::EdDsa,
+                    crv: "Ed25519".into(),
+                    x: "22qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
+                },
+            ],
+            algs: vec![SigningAlg::EdDsa],
+        }
+    }
+}
 
 impl JwtService for StubJwtService {
     fn generate_token_pair(&self, _user_id: UserId, _username: &str) -> TokenPair {
@@ -198,17 +223,26 @@ impl JwtService for StubJwtService {
     async fn revoke_family(&self, _family_id: &str) -> Result<(), DomainError> {
         Ok(())
     }
+
+    fn public_jwks(&self) -> &[PublicJwk] {
+        &self.jwks
+    }
+
+    fn supported_signing_algs(&self) -> &[SigningAlg] {
+        &self.algs
+    }
 }
 
 fn test_router() -> axum::Router {
-    let auth_host = AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap();
+    let auth_host =
+        Arc::new(AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
         .unwrap()
         .rp_name("rs-server")
         .build()
         .unwrap();
     let repo = Arc::new(StubAuthRepository);
-    let jwt = Arc::new(StubJwtService);
+    let jwt = Arc::new(StubJwtService::default());
     let auth_service = Arc::new(AuthService::new(webauthn, repo, Arc::clone(&jwt)));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
@@ -216,6 +250,7 @@ fn test_router() -> axum::Router {
         auth_service,
         jwt_service: jwt,
         cookie_service,
+        auth_host,
         health_indicators: Vec::new(),
     })
 }
@@ -292,6 +327,111 @@ async fn v1_auth_logout_sets_host_only_secure_httponly_lax_clear_cookie() {
     assert!(!set_cookie.contains("Domain="), "cookie={set_cookie}");
 }
 
+#[tokio::test]
+async fn jwks_endpoint_returns_active_and_previous_okp_keys_with_cache_headers() {
+    let mut router = test_router();
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/.well-known/jwks.json")
+        .body(Body::empty())
+        .unwrap();
+    let resp = send(&mut router, req).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let cache_control = resp
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .expect("jwks sets Cache-Control")
+        .to_str()
+        .unwrap();
+    assert_eq!(
+        cache_control,
+        "public, max-age=300, stale-while-revalidate=60"
+    );
+
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let keys = body["keys"].as_array().expect("keys array");
+    assert_eq!(keys.len(), 2);
+
+    assert_eq!(keys[0]["kty"], "OKP");
+    assert_eq!(keys[0]["crv"], "Ed25519");
+    assert_eq!(keys[0]["use"], "sig");
+    assert_eq!(keys[0]["alg"], "EdDSA");
+    assert_eq!(keys[0]["kid"], "active-kid");
+    assert_eq!(keys[0]["x"], "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo");
+
+    assert_eq!(keys[1]["kty"], "OKP");
+    assert_eq!(keys[1]["kid"], "previous-kid");
+    assert_eq!(keys[1]["alg"], "EdDSA");
+}
+
+#[tokio::test]
+async fn openid_configuration_derives_metadata_from_auth_public_url() {
+    let mut router = test_router();
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/.well-known/openid-configuration")
+        .body(Body::empty())
+        .unwrap();
+    let resp = send(&mut router, req).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let cache_control = resp
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .expect("openid-configuration sets Cache-Control")
+        .to_str()
+        .unwrap();
+    assert_eq!(cache_control, "public, max-age=3600");
+
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+    assert_eq!(doc["issuer"], "https://auth.example.com");
+    assert_eq!(
+        doc["jwks_uri"],
+        "https://auth.example.com/.well-known/jwks.json"
+    );
+    assert_eq!(
+        doc["authorization_endpoint"],
+        "https://auth.example.com/oauth/authorize"
+    );
+    assert_eq!(
+        doc["token_endpoint"],
+        "https://auth.example.com/oauth/token"
+    );
+    assert_eq!(
+        doc["revocation_endpoint"],
+        "https://auth.example.com/oauth/revoke"
+    );
+    assert_eq!(
+        doc["end_session_endpoint"],
+        "https://auth.example.com/oauth/logout"
+    );
+    assert_eq!(doc["response_types_supported"], serde_json::json!(["code"]));
+    assert_eq!(
+        doc["grant_types_supported"],
+        serde_json::json!(["authorization_code", "refresh_token"])
+    );
+    assert_eq!(
+        doc["subject_types_supported"],
+        serde_json::json!(["public"])
+    );
+    assert_eq!(
+        doc["code_challenge_methods_supported"],
+        serde_json::json!(["S256"])
+    );
+    assert_eq!(
+        doc["id_token_signing_alg_values_supported"],
+        serde_json::json!(["EdDSA"])
+    );
+}
+
 #[cfg(feature = "openapi")]
 #[tokio::test]
 async fn openapi_documents_v1_auth_paths_only() {
@@ -325,6 +465,8 @@ async fn openapi_documents_v1_auth_paths_only() {
         "/v1/auth/recovery/finish",
         "/v1/auth/refresh",
         "/v1/auth/logout",
+        "/.well-known/jwks.json",
+        "/.well-known/openid-configuration",
     ];
     for path in expected_paths {
         assert!(paths.contains_key(path), "missing OpenAPI path {path}");

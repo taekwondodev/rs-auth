@@ -51,7 +51,7 @@ This template embodies **Type-Driven Design (TyDD)** principles:
 - **Body Size Limit**: 16 KB cap on all requests — prevents memory exhaustion from oversized payloads
 - **Information Hiding**: Internal error details (DB errors, JWT internals, stack context) are logged server-side only — HTTP responses return fixed generic strings
 - **PII-Free Logs**: Usernames and other personal identifiers are never written to logs — only the subject UUID (`user_id`) is retained for non-repudiation
-- **Secret Management**: HKDF derives independent access and refresh keys from a single `JWT_SECRET_KEY` — no separate secrets to rotate
+- **Secret Management & OIDC Discovery**: HKDF derives EdDSA access and HS256 refresh keys per secret generation (`JWT_SECRET_KEY` plus optional `JWT_PREVIOUS_SECRET_KEYS` for zero-downtime rotation), indexed by `(kid, alg)` with deterministic RFC 7638 JWK thumbprints, published at `/.well-known/jwks.json` alongside `/.well-known/openid-configuration` (with `iss` derived from `AUTH_PUBLIC_URL`)
 - **RFC 9068 Compliance**: Access tokens carry `iss` and `aud` claims, validated on every request to prevent cross-service relay attacks
 - **Token Family Reuse Detection**: Replaying a rotated refresh token immediately revokes the entire session chain
 - **Security Audit Trail**: Tamper-evident structured log of all authentication and authorization events
@@ -91,7 +91,7 @@ cp .env.example .env
 # Edit .env with your settings
 ```
 
-**⚠️ SECURITY WARNING**: The default `.env.example` contains placeholder passwords (`changeme_superuser_password`, `changeme_app_password`, and `changeme_redis_password`) that **MUST** be changed before deploying to any environment. Also set `AUTH_PUBLIC_URL`, `WEBAUTHN_RP_ID`, `JWT_ISSUER`, `JWT_AUDIENCE`, and generate a strong `JWT_SECRET_KEY` (minimum 32 bytes).
+**⚠️ SECURITY WARNING**: The default `.env.example` contains placeholder passwords (`changeme_superuser_password`, `changeme_app_password`, and `changeme_redis_password`) that **MUST** be changed before deploying to any environment. Also set `AUTH_PUBLIC_URL`, `WEBAUTHN_RP_ID`, `JWT_AUDIENCE`, and generate a strong `JWT_SECRET_KEY` (minimum 32 bytes).
 
 ### 2. Start Infrastructure & Run Migrations
 

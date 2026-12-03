@@ -7,7 +7,7 @@ use webauthn_rs::prelude::Passkey;
 use crate::{
     claims::{AccessTokenClaims, RefreshTokenClaims},
     error::DomainError,
-    model::{Credential, RegistrationOutcome, User, WebAuthnSession},
+    model::{Credential, PublicJwk, RegistrationOutcome, SigningAlg, User, WebAuthnSession},
     recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState},
     security_audit::ClientContext,
 };
@@ -166,6 +166,14 @@ pub trait JwtService: Send + Sync {
         &self,
         family_id: &str,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Public verification keys (active signing keys plus any retained previous
+    /// keys) published at `GET /.well-known/jwks.json`.
+    fn public_jwks(&self) -> &[PublicJwk];
+
+    /// Asymmetric signing algorithms currently active for minting new tokens,
+    /// advertised in `GET /.well-known/openid-configuration`.
+    fn supported_signing_algs(&self) -> &[SigningAlg];
 }
 
 /// Pure data — the pair of tokens produced by a login/refresh. Owned by

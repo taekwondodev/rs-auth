@@ -1,7 +1,59 @@
+use std::fmt;
+
 use chrono::{DateTime, Utc};
 use domain_shared::UserId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+/// Asymmetric signing algorithm for tokens minted by the key ring.
+/// Designed crypto-agile from day one so post-quantum algorithms (ML-DSA-44 /
+/// ML-DSA-65) can be added cleanly alongside `EdDSA`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SigningAlg {
+    #[default]
+    #[serde(rename = "EdDSA")]
+    EdDsa,
+}
+
+impl SigningAlg {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EdDsa => "EdDSA",
+        }
+    }
+}
+
+impl fmt::Display for SigningAlg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for SigningAlg {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "EdDSA" => Ok(Self::EdDsa),
+            _ => Err("invalid signing_alg"),
+        }
+    }
+}
+
+/// Pure-data public JSON Web Key exposed via `GET /.well-known/jwks.json`.
+///
+/// Keyed by JWK `kty` so future key types (such as RFC 9964 `AKP` for ML-DSA)
+/// carry only the parameters valid for their key type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublicJwk {
+    /// Octet Key Pair (RFC 8037) — e.g. `Ed25519` for `EdDSA`.
+    Okp {
+        kid: Box<str>,
+        alg: SigningAlg,
+        crv: Box<str>,
+        x: Box<str>,
+    },
+}
 
 /// Plain domain entity — no row-mapping concerns. See `infra_postgres::UserRow`
 /// for the persistence-layer shadow struct that maps into this type.

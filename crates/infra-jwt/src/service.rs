@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use domain_auth::{
-    AccessTokenClaims, ClientContext, DomainError, JwtService, RefreshTokenClaims, SecurityEvent,
-    TokenPair, UserId,
+    AccessTokenClaims, ClientContext, DomainError, JwtService, PublicJwk, RefreshTokenClaims,
+    SecurityEvent, SigningAlg, TokenPair, UserId,
 };
 use redis::aio::ConnectionManager;
 use rs_repository_utils::{
@@ -44,11 +44,8 @@ impl Jwt {
         circuit_breaker: Arc<CircuitBreaker>,
     ) -> Self {
         Self {
-            crypto: JwtCrypto::from_secret(
-                jwt_config.as_bytes(),
-                jwt_config.issuer(),
-                jwt_config.audience(),
-            ),
+            crypto: JwtCrypto::from_config(jwt_config)
+                .expect("Failed to initialize JWT key ring from JwtConfig"),
             base: BaseRedisRepository::new(
                 conn_manager,
                 circuit_breaker,
@@ -226,5 +223,13 @@ impl JwtService for Jwt {
             })
             .await
             .map_err(classify_repo_error)
+    }
+
+    fn public_jwks(&self) -> &[PublicJwk] {
+        self.crypto.public_jwks()
+    }
+
+    fn supported_signing_algs(&self) -> &[SigningAlg] {
+        self.crypto.supported_signing_algs()
     }
 }

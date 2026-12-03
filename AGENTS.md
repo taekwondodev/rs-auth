@@ -32,7 +32,7 @@ When running Docker builds or live container checks locally, use OrbStack (`orb 
 Load only the document that matches the branch of work you are in:
 
 - When touching domain concepts or terminology, read [GLOSSARY.md](GLOSSARY.md) and [docs/agents/domain.md](docs/agents/domain.md) for canonical vocabulary and ADR conflict rules.
-- When changing token strategy or session rotation, read [ADR-0003](docs/adr/0003-auth-token-strategy.md), [ADR-0004](docs/adr/0004-hkdf-single-secret.md), and [ADR-0005](docs/adr/0005-claims-data-behavior-split.md).
+- When changing token strategy, key rotation, JWKS, or session rotation, read [ADR-0003](docs/adr/0003-auth-token-strategy.md), [ADR-0004](docs/adr/0004-hkdf-single-secret.md), [ADR-0005](docs/adr/0005-claims-data-behavior-split.md), and [ADR-0009](docs/adr/0009-crypto-agile-jwt-keyring.md).
 - When changing passkey credential management or Postgres transactions, read [ADR-0006](docs/adr/0006-multiple-passkeys-per-user.md) and [ADR-0007](docs/adr/0007-with-transaction-is-by-value.md).
 - When changing account recovery codes, read [ADR-0008](docs/adr/0008-recovery-codes.md).
 - When reading or updating GitHub issues and tickets, read [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) and [docs/agents/triage-labels.md](docs/agents/triage-labels.md).

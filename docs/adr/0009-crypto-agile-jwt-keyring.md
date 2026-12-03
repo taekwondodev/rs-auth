@@ -1,0 +1,9 @@
+# Crypto-agile `(kid, alg)` JWT key ring, zero-downtime rotation, and OIDC discovery
+
+Extends [ADR-0004](0004-hkdf-single-secret.md) for standalone SSO deployments with zero-downtime key rotation and stateless downstream JWKS verification:
+
+- **Per-generation HKDF secrets**: `JWT_SECRET_KEY` remains the single active master secret (≥32 bytes) from which `infra-jwt` derives both asymmetric access signing keys (`EdDSA`) and symmetric refresh keys (`HS256`). Optional comma-separated `JWT_PREVIOUS_SECRET_KEYS` retain previous generations strictly for verification during rotation windows, never for minting new tokens.
+- **Deterministic `kid` across HA replicas**: Ed25519 `kid` values are computed as RFC 7638 / RFC 8037 SHA-256 JWK Thumbprints (`base64url(SHA-256({"crv":"Ed25519","kty":"OKP","x":"<x>"}))`), and refresh `kid` values via domain-separated HKDF (`b"refresh-token-kid"`). Stateless replicas agree on identical `kid` values without extra env vars.
+- **Strict `(kid, alg)` lookup**: Every minted JWT carries both `kid` and `alg` in its header. Incoming access tokens are verified strictly by looking up `(kid, alg)` in the key ring and pinning `Validation` to that algorithm; missing `kid`, unknown/retired `kid`, or mismatched `alg` fail before signature verification.
+- **Single issuer source of truth**: `JWT_ISSUER` is removed; JWT `iss` and `GET /.well-known/openid-configuration` both derive `issuer` from `AUTH_PUBLIC_URL` so discovery metadata and minted tokens cannot drift apart.
+- **Crypto-agility**: `domain_auth::SigningAlg` and `PublicJwk` (tagged by `kty`) live in `domain-auth` with zero crypto dependencies (preserving [ADR-0005](0005-claims-data-behavior-split.md)), so post-quantum algorithms (e.g. RFC 9964 `ML-DSA` / `kty: "AKP"`) extend the key ring and `GET /.well-known/jwks.json` without changing the port contract.

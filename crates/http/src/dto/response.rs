@@ -232,3 +232,126 @@ impl From<rs_repository_utils::HealthStatus> for HealthStatus {
         }
     }
 }
+
+/// JSON Web Key Set returned by `GET /.well-known/jwks.json`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct JwksResponse {
+    pub keys: Vec<JwkResponse>,
+}
+
+/// Public JWK entry serialized for `GET /.well-known/jwks.json`.
+///
+/// Internally tagged by `kty` so `OKP` (`Ed25519`) and future RFC 9964 `AKP`
+/// (`ML-DSA`) entries serialize with their exact RFC field sets.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+#[serde(tag = "kty")]
+pub enum JwkResponse {
+    #[serde(rename = "OKP")]
+    Okp {
+        #[cfg_attr(feature = "openapi", schema(example = "Ed25519"))]
+        crv: Box<str>,
+        #[serde(rename = "use")]
+        #[cfg_attr(feature = "openapi", schema(example = "sig"))]
+        key_use: &'static str,
+        #[cfg_attr(feature = "openapi", schema(example = "EdDSA"))]
+        alg: &'static str,
+        #[cfg_attr(
+            feature = "openapi",
+            schema(example = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k")
+        )]
+        kid: Box<str>,
+        #[cfg_attr(
+            feature = "openapi",
+            schema(example = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")
+        )]
+        x: Box<str>,
+    },
+}
+
+impl From<&domain_auth::PublicJwk> for JwkResponse {
+    fn from(jwk: &domain_auth::PublicJwk) -> Self {
+        match jwk {
+            domain_auth::PublicJwk::Okp { kid, alg, crv, x } => Self::Okp {
+                crv: crv.clone(),
+                key_use: "sig",
+                alg: alg.as_str(),
+                kid: kid.clone(),
+                x: x.clone(),
+            },
+        }
+    }
+}
+
+/// OpenID Connect Discovery 1.0 metadata returned by
+/// `GET /.well-known/openid-configuration`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct OidcConfigurationResponse {
+    #[cfg_attr(feature = "openapi", schema(example = "https://auth.example.com"))]
+    pub issuer: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "https://auth.example.com/.well-known/jwks.json")
+    )]
+    pub jwks_uri: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "https://auth.example.com/oauth/authorize")
+    )]
+    pub authorization_endpoint: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "https://auth.example.com/oauth/token")
+    )]
+    pub token_endpoint: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "https://auth.example.com/oauth/revoke")
+    )]
+    pub revocation_endpoint: String,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "https://auth.example.com/oauth/logout")
+    )]
+    pub end_session_endpoint: String,
+    #[cfg_attr(feature = "openapi", schema(example = json!(["code"])))]
+    pub response_types_supported: Vec<&'static str>,
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = json!(["authorization_code", "refresh_token"]))
+    )]
+    pub grant_types_supported: Vec<&'static str>,
+    #[cfg_attr(feature = "openapi", schema(example = json!(["public"])))]
+    pub subject_types_supported: Vec<&'static str>,
+    #[cfg_attr(feature = "openapi", schema(example = json!(["S256"])))]
+    pub code_challenge_methods_supported: Vec<&'static str>,
+    #[cfg_attr(feature = "openapi", schema(example = json!(["EdDSA"])))]
+    pub id_token_signing_alg_values_supported: Vec<&'static str>,
+}
+
+impl OidcConfigurationResponse {
+    pub fn from_host_and_algs(
+        auth_host: &crate::AuthHostConfig,
+        signing_algs: &[domain_auth::SigningAlg],
+    ) -> Self {
+        let issuer = auth_host.issuer();
+        Self {
+            jwks_uri: format!("{issuer}/.well-known/jwks.json"),
+            authorization_endpoint: format!("{issuer}/oauth/authorize"),
+            token_endpoint: format!("{issuer}/oauth/token"),
+            revocation_endpoint: format!("{issuer}/oauth/revoke"),
+            end_session_endpoint: format!("{issuer}/oauth/logout"),
+            issuer,
+            response_types_supported: vec!["code"],
+            grant_types_supported: vec!["authorization_code", "refresh_token"],
+            subject_types_supported: vec!["public"],
+            code_challenge_methods_supported: vec!["S256"],
+            id_token_signing_alg_values_supported: signing_algs
+                .iter()
+                .map(|alg| alg.as_str())
+                .collect(),
+        }
+    }
+}
