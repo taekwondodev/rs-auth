@@ -9,9 +9,10 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::{DateTime, Utc};
 use domain_auth::{
-    AccessTokenClaims, AuthRepository, AuthService, ClientContext, Credential, DomainError,
-    JwtService, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims,
-    RegistrationOutcome, SigningAlg, TokenPair, User, UserId, WebAuthnSession,
+    AccessTokenClaims, AdminApiKey, AuthRepository, AuthService, ClientContext, Credential,
+    DomainError, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk,
+    RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims, RegistrationOutcome,
+    SigningAlg, TokenPair, User, UserId, WebAuthnSession,
 };
 use http::{AppState, AuthHostConfig, CookieService, create_router};
 use infra_jwt::{JwtConfig, JwtCrypto};
@@ -136,6 +137,79 @@ impl AuthRepository for NoopAuthRepository {
     ) -> Result<(), DomainError> {
         unimplemented!()
     }
+    async fn create_oauth_client(
+        &self,
+        _client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        unimplemented!()
+    }
+    async fn upsert_seed_oauth_client(
+        &self,
+        _client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        unimplemented!()
+    }
+    async fn get_oauth_client(&self, _client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
+        unimplemented!()
+    }
+    async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
+        unimplemented!()
+    }
+    async fn update_oauth_client(
+        &self,
+        _client_id: &str,
+        _patch: &OAuthClientPatch,
+    ) -> Result<Option<OAuthClient>, DomainError> {
+        unimplemented!()
+    }
+    async fn delete_oauth_client(&self, _client_id: &str) -> Result<bool, DomainError> {
+        unimplemented!()
+    }
+    async fn grant_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+    async fn revoke_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+    async fn has_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<bool, DomainError> {
+        unimplemented!()
+    }
+    async fn get_user_by_id(&self, _user_id: UserId) -> Result<Option<User>, DomainError> {
+        unimplemented!()
+    }
+    async fn set_user_active(
+        &self,
+        _user_id: UserId,
+        _is_active: bool,
+    ) -> Result<Option<User>, DomainError> {
+        unimplemented!()
+    }
+    async fn get_admin_api_key_by_hash(
+        &self,
+        _key_hash: &[u8],
+    ) -> Result<Option<AdminApiKey>, DomainError> {
+        unimplemented!()
+    }
+    async fn upsert_bootstrap_admin_key(
+        &self,
+        _name: &str,
+        _key_hash: &[u8],
+        _scopes: &[Box<str>],
+    ) -> Result<AdminApiKey, DomainError> {
+        unimplemented!()
+    }
 }
 
 /// Real `infra_jwt::JwtCrypto` wrapped as a `JwtService` so integration tests
@@ -209,6 +283,7 @@ impl JwtService for CryptoJwtService {
 
     async fn store_session(
         &self,
+        _user_id: UserId,
         _jti: &str,
         _family_id: &str,
         _exp: i64,
@@ -220,11 +295,20 @@ impl JwtService for CryptoJwtService {
         Ok(())
     }
 
-    async fn revoke_session(&self, _jti: &str, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_session(
+        &self,
+        _user_id: UserId,
+        _jti: &str,
+        _family_id: &str,
+    ) -> Result<(), DomainError> {
         Ok(())
     }
 
-    async fn revoke_family(&self, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_family(&self, _user_id: UserId, _family_id: &str) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         Ok(())
     }
 

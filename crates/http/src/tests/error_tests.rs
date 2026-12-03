@@ -118,6 +118,7 @@ async fn status_codes_correct() {
         409
     );
     assert_eq!(extract_status(HttpError::unauthorized("x")).await, 401);
+    assert_eq!(extract_status(HttpError::forbidden("x")).await, 403);
     assert_eq!(extract_status(HttpError::bad_request("x")).await, 400);
     assert_eq!(
         extract_status(HttpError::from(DomainError::ServiceUnavailable("x".into()))).await,

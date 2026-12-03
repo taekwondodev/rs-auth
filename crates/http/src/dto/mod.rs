@@ -1,11 +1,14 @@
 pub mod request;
 pub mod response;
 
-pub use request::{BeginRequest, FinishCredentialRequest, FinishRequest, RecoveryVerifyRequest};
+pub use request::{
+    BeginRequest, CreateOAuthClientRequest, FinishCredentialRequest, FinishRequest,
+    RecoveryVerifyRequest, UpdateOAuthClientRequest,
+};
 pub use response::{
-    BeginResponse, CredentialResponse, HealthChecks, HealthResponse, HealthStatus, JwkResponse,
-    JwksResponse, MessageResponse, OidcConfigurationResponse, RecoveryCodesResponse, ServiceHealth,
-    TokenResponse,
+    BeginResponse, CreatedOAuthClientResponse, CredentialResponse, HealthChecks, HealthResponse,
+    HealthStatus, JwkResponse, JwksResponse, MessageResponse, OAuthClientResponse,
+    OidcConfigurationResponse, RecoveryCodesResponse, ServiceHealth, TokenResponse,
 };
 
 #[cfg(test)]

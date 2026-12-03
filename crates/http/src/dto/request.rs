@@ -1,3 +1,6 @@
+use std::fmt;
+
+use domain_auth::{AccessMode, ClientType, SigningAlg};
 use serde::Deserialize;
 #[cfg(feature = "openapi")]
 use utoipa::ToSchema;
@@ -5,8 +8,9 @@ use utoipa::ToSchema;
 use crate::{
     impl_validated_json_request,
     validation::{
-        Validatable, validate_json_credentials, validate_optional_credential_name,
-        validate_recovery_code, validate_text, validate_username,
+        Validatable, validate_client_id, validate_client_name, validate_json_credentials,
+        validate_optional_credential_name, validate_recovery_code, validate_redirect_uris,
+        validate_text, validate_username,
     },
 };
 
@@ -151,3 +155,100 @@ impl Validatable for FinishCredentialRequest {
 }
 
 impl_validated_json_request!(FinishCredentialRequest);
+
+/// Body of `POST /v1/admin/clients`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateOAuthClientRequest {
+    pub client_id: Box<str>,
+    pub name: Box<str>,
+    pub redirect_uris: Vec<Box<str>>,
+    #[serde(default)]
+    pub post_logout_redirect_uris: Vec<Box<str>>,
+    #[serde(default)]
+    pub access_mode: AccessMode,
+    #[serde(default)]
+    pub client_type: ClientType,
+    #[serde(default)]
+    pub signing_alg: SigningAlg,
+    #[serde(default)]
+    pub client_secret: Option<Box<str>>,
+}
+
+impl fmt::Debug for CreateOAuthClientRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateOAuthClientRequest")
+            .field("client_id", &self.client_id)
+            .field("name", &self.name)
+            .field("redirect_uris", &self.redirect_uris)
+            .field("post_logout_redirect_uris", &self.post_logout_redirect_uris)
+            .field("access_mode", &self.access_mode)
+            .field("client_type", &self.client_type)
+            .field("signing_alg", &self.signing_alg)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+impl Validatable for CreateOAuthClientRequest {
+    fn validate(&self) -> Result<(), crate::error::HttpError> {
+        validate_client_id(&self.client_id)?;
+        validate_client_name(&self.name)?;
+        validate_redirect_uris(&self.redirect_uris, "redirect_uris", false)?;
+        validate_redirect_uris(
+            &self.post_logout_redirect_uris,
+            "post_logout_redirect_uris",
+            true,
+        )?;
+        Ok(())
+    }
+}
+
+impl From<CreateOAuthClientRequest> for domain_auth::CreateOAuthClientCommand {
+    fn from(req: CreateOAuthClientRequest) -> Self {
+        Self {
+            client_id: req.client_id,
+            name: req.name,
+            redirect_uris: req.redirect_uris,
+            post_logout_redirect_uris: req.post_logout_redirect_uris,
+            access_mode: req.access_mode,
+            client_type: req.client_type,
+            signing_alg: req.signing_alg,
+            client_secret: req.client_secret,
+            client: domain_auth::ClientContext::default(),
+        }
+    }
+}
+
+impl_validated_json_request!(CreateOAuthClientRequest);
+
+/// Body of `PATCH /v1/admin/clients/{client_id}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateOAuthClientRequest {
+    pub name: Option<Box<str>>,
+    pub redirect_uris: Option<Vec<Box<str>>>,
+    pub post_logout_redirect_uris: Option<Vec<Box<str>>>,
+    pub access_mode: Option<AccessMode>,
+    pub signing_alg: Option<SigningAlg>,
+}
+
+impl Validatable for UpdateOAuthClientRequest {
+    fn validate(&self) -> Result<(), crate::error::HttpError> {
+        if let Some(name) = &self.name {
+            validate_client_name(name)?;
+        }
+        if let Some(uris) = &self.redirect_uris {
+            validate_redirect_uris(uris, "redirect_uris", false)?;
+        }
+        if let Some(uris) = &self.post_logout_redirect_uris {
+            validate_redirect_uris(uris, "post_logout_redirect_uris", true)?;
+        }
+        Ok(())
+    }
+}
+
+impl_validated_json_request!(UpdateOAuthClientRequest);

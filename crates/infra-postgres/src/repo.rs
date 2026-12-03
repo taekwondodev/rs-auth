@@ -6,8 +6,9 @@ use std::pin::Pin;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use domain_auth::{
-    AuthRepository, Credential, DomainError, RecoveryCodeRecord, RecoveryLockout, RecoveryState,
-    RegistrationOutcome, User, UserId,
+    AdminApiKey, AuthRepository, Credential, DomainError, NewOAuthClient, OAuthClient,
+    OAuthClientPatch, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RegistrationOutcome,
+    User, UserId,
 };
 use rs_repository_utils::{
     BaseRepository, CircuitBreaker, FromRow, HealthIndicator, RepositoryError, ServiceHealth,
@@ -19,7 +20,10 @@ use crate::queries::recovery_codes as rc_queries;
 use crate::queries::recovery_state as rs_queries;
 use crate::{
     queries,
-    row::{CredentialRow, RecoveryCodeRow, RecoveryStateRow, UserRow, WebAuthnSessionRow},
+    row::{
+        AdminApiKeyRow, CredentialRow, OAuthClientRow, RecoveryCodeRow, RecoveryStateRow, UserRow,
+        WebAuthnSessionRow,
+    },
 };
 
 /// True when the error chain contains a Postgres unique-violation (23505) —
@@ -39,6 +43,32 @@ fn is_unique_violation(e: &anyhow::Error) -> bool {
 fn classify_write_error(e: anyhow::Error) -> DomainError {
     if is_unique_violation(&e) {
         DomainError::Conflict("Credential already exists")
+    } else {
+        classify_repo_error(e)
+    }
+}
+
+fn classify_oauth_client_write_error(e: anyhow::Error) -> DomainError {
+    if is_unique_violation(&e) {
+        DomainError::Conflict("OAuth client already exists")
+    } else {
+        classify_repo_error(e)
+    }
+}
+
+fn is_foreign_key_violation(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause
+            .downcast_ref::<tokio_postgres::Error>()
+            .is_some_and(|pg| {
+                pg.code() == Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
+            })
+    })
+}
+
+fn classify_app_access_error(e: anyhow::Error) -> DomainError {
+    if is_foreign_key_violation(&e) {
+        DomainError::NotFound("User or OAuth client not found")
     } else {
         classify_repo_error(e)
     }
@@ -647,6 +677,335 @@ impl AuthRepository for Repository {
                     )
                     .await?;
                 Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn create_oauth_client(
+        &self,
+        new_client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        let client_id = new_client.client_id.as_ref().to_owned();
+        let name = new_client.name.as_ref().to_owned();
+        let redirect_uris: Vec<String> = new_client
+            .redirect_uris
+            .iter()
+            .map(|u| u.as_ref().to_owned())
+            .collect();
+        let post_logout_redirect_uris: Vec<String> = new_client
+            .post_logout_redirect_uris
+            .iter()
+            .map(|u| u.as_ref().to_owned())
+            .collect();
+        let access_mode = new_client.access_mode.as_str();
+        let client_type = new_client.client_type.as_str();
+        let signing_alg = new_client.signing_alg.as_str();
+        let client_secret_hash = new_client.client_secret_hash.clone();
+
+        self.base
+            .execute_with_circuit_breaker("insert", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_one(
+                        queries::oauth_clients::INSERT,
+                        &[
+                            &client_id,
+                            &name,
+                            &redirect_uris,
+                            &post_logout_redirect_uris,
+                            &access_mode,
+                            &client_type,
+                            &signing_alg,
+                            &client_secret_hash,
+                        ],
+                    )
+                    .await?;
+                let mapped: OAuthClient = OAuthClientRow::from_row(&row)?.try_into()?;
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_oauth_client_write_error)
+    }
+
+    async fn upsert_seed_oauth_client(
+        &self,
+        new_client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        let client_id = new_client.client_id.as_ref().to_owned();
+        let name = new_client.name.as_ref().to_owned();
+        let redirect_uris: Vec<String> = new_client
+            .redirect_uris
+            .iter()
+            .map(|u| u.as_ref().to_owned())
+            .collect();
+        let post_logout_redirect_uris: Vec<String> = new_client
+            .post_logout_redirect_uris
+            .iter()
+            .map(|u| u.as_ref().to_owned())
+            .collect();
+        let access_mode = new_client.access_mode.as_str();
+        let client_type = new_client.client_type.as_str();
+        let signing_alg = new_client.signing_alg.as_str();
+        let client_secret_hash = new_client.client_secret_hash.clone();
+
+        self.base
+            .execute_with_circuit_breaker("upsert", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_one(
+                        queries::oauth_clients::UPSERT_SEED,
+                        &[
+                            &client_id,
+                            &name,
+                            &redirect_uris,
+                            &post_logout_redirect_uris,
+                            &access_mode,
+                            &client_type,
+                            &signing_alg,
+                            &client_secret_hash,
+                        ],
+                    )
+                    .await?;
+                let mapped: OAuthClient = OAuthClientRow::from_row(&row)?.try_into()?;
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn get_oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
+        let client_id = client_id.to_owned();
+        self.base
+            .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::oauth_clients::SELECT_BY_ID, &[&client_id])
+                    .await?;
+                let mapped = match row {
+                    Some(row) => Some(OAuthClientRow::from_row(&row)?.try_into()?),
+                    None => None,
+                };
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
+        self.base
+            .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let rows = db_client
+                    .query(queries::oauth_clients::SELECT_ALL, &[])
+                    .await?;
+                let mut clients = Vec::with_capacity(rows.len());
+                for row in rows {
+                    clients.push(OAuthClientRow::from_row(&row)?.try_into()?);
+                }
+                Ok::<_, anyhow::Error>(clients)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn update_oauth_client(
+        &self,
+        client_id: &str,
+        patch: &OAuthClientPatch,
+    ) -> Result<Option<OAuthClient>, DomainError> {
+        let client_id = client_id.to_owned();
+        let name: Option<String> = patch.name.as_deref().map(ToOwned::to_owned);
+        let redirect_uris: Option<Vec<String>> = patch
+            .redirect_uris
+            .as_ref()
+            .map(|uris| uris.iter().map(|u| u.as_ref().to_owned()).collect());
+        let post_logout_redirect_uris: Option<Vec<String>> = patch
+            .post_logout_redirect_uris
+            .as_ref()
+            .map(|uris| uris.iter().map(|u| u.as_ref().to_owned()).collect());
+        let access_mode: Option<&'static str> = patch.access_mode.map(|m| m.as_str());
+        let signing_alg: Option<&'static str> = patch.signing_alg.map(|a| a.as_str());
+
+        self.base
+            .execute_with_circuit_breaker("update", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(
+                        queries::oauth_clients::UPDATE,
+                        &[
+                            &client_id,
+                            &name,
+                            &redirect_uris,
+                            &post_logout_redirect_uris,
+                            &access_mode,
+                            &signing_alg,
+                        ],
+                    )
+                    .await?;
+                let mapped = match row {
+                    Some(row) => Some(OAuthClientRow::from_row(&row)?.try_into()?),
+                    None => None,
+                };
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn delete_oauth_client(&self, client_id: &str) -> Result<bool, DomainError> {
+        let client_id = client_id.to_owned();
+        self.base
+            .execute_with_circuit_breaker("delete", "oauth_clients", |db| async move {
+                let db_client = db.get().await?;
+                let affected = db_client
+                    .execute(queries::oauth_clients::DELETE, &[&client_id])
+                    .await?;
+                Ok::<_, anyhow::Error>(affected > 0)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn grant_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> Result<(), DomainError> {
+        let user_id = user_id.into_inner();
+        let client_id = client_id.to_owned();
+        self.base
+            .execute_with_circuit_breaker("insert", "user_app_access", |db| async move {
+                let db_client = db.get().await?;
+                db_client
+                    .execute(queries::user_app_access::GRANT, &[&user_id, &client_id])
+                    .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(classify_app_access_error)
+    }
+
+    async fn revoke_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> Result<(), DomainError> {
+        let user_id = user_id.into_inner();
+        let client_id = client_id.to_owned();
+        self.base
+            .execute_with_circuit_breaker("delete", "user_app_access", |db| async move {
+                let db_client = db.get().await?;
+                db_client
+                    .execute(queries::user_app_access::REVOKE, &[&user_id, &client_id])
+                    .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn has_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> Result<bool, DomainError> {
+        let user_id = user_id.into_inner();
+        let client_id = client_id.to_owned();
+        self.base
+            .execute_with_circuit_breaker("select", "user_app_access", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_one(queries::user_app_access::EXISTS, &[&user_id, &client_id])
+                    .await?;
+                let granted: bool = row.try_get("granted")?;
+                Ok::<_, anyhow::Error>(granted)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
+        let user_id = user_id.into_inner();
+        self.base
+            .execute_with_circuit_breaker("select", "users", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::users::SELECT_BY_ID, &[&user_id])
+                    .await?;
+                let mapped = match row {
+                    Some(row) => Some(UserRow::from_row(&row)?.into()),
+                    None => None,
+                };
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn set_user_active(
+        &self,
+        user_id: UserId,
+        is_active: bool,
+    ) -> Result<Option<User>, DomainError> {
+        let user_id = user_id.into_inner();
+        self.base
+            .execute_with_circuit_breaker("update", "users", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::users::SET_ACTIVE, &[&user_id, &is_active])
+                    .await?;
+                let mapped = match row {
+                    Some(row) => Some(UserRow::from_row(&row)?.into()),
+                    None => None,
+                };
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn get_admin_api_key_by_hash(
+        &self,
+        key_hash: &[u8],
+    ) -> Result<Option<AdminApiKey>, DomainError> {
+        let key_hash = key_hash.to_vec();
+        self.base
+            .execute_with_circuit_breaker("select", "admin_api_keys", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::admin_api_keys::SELECT_BY_HASH, &[&key_hash])
+                    .await?;
+                let mapped = match row {
+                    Some(row) => Some(AdminApiKeyRow::from_row(&row)?.into()),
+                    None => None,
+                };
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn upsert_bootstrap_admin_key(
+        &self,
+        name: &str,
+        key_hash: &[u8],
+        scopes: &[Box<str>],
+    ) -> Result<AdminApiKey, DomainError> {
+        let name = name.to_owned();
+        let key_hash = key_hash.to_vec();
+        let scopes: Vec<String> = scopes.iter().map(|s| s.as_ref().to_owned()).collect();
+        self.base
+            .execute_with_circuit_breaker("upsert", "admin_api_keys", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_one(
+                        queries::admin_api_keys::UPSERT_BOOTSTRAP,
+                        &[&name, &key_hash, &scopes],
+                    )
+                    .await?;
+                let mapped: AdminApiKey = AdminApiKeyRow::from_row(&row)?.into();
+                Ok::<_, anyhow::Error>(mapped)
             })
             .await
             .map_err(classify_repo_error)

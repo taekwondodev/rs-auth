@@ -6,9 +6,10 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, Utc};
 use domain_auth::{
-    AccessTokenClaims, AuthRepository, AuthService, ClientContext, Credential, DomainError,
-    JwtService, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims,
-    RegistrationOutcome, SigningAlg, TokenPair, User, UserId, WebAuthnSession,
+    AccessTokenClaims, AdminApiKey, AuthRepository, AuthService, ClientContext, Credential,
+    DomainError, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk,
+    RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims, RegistrationOutcome,
+    SigningAlg, TokenPair, User, UserId, WebAuthnSession,
 };
 use tower::Service;
 use uuid::Uuid;
@@ -148,6 +149,92 @@ impl AuthRepository for StubAuthRepository {
     ) -> Result<(), DomainError> {
         Ok(())
     }
+
+    async fn create_oauth_client(
+        &self,
+        _client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        unimplemented!("not exercised by public router tests")
+    }
+
+    async fn upsert_seed_oauth_client(
+        &self,
+        _client: &NewOAuthClient,
+    ) -> Result<OAuthClient, DomainError> {
+        unimplemented!("not exercised by public router tests")
+    }
+
+    async fn get_oauth_client(&self, _client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
+        Ok(None)
+    }
+
+    async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    async fn update_oauth_client(
+        &self,
+        _client_id: &str,
+        _patch: &OAuthClientPatch,
+    ) -> Result<Option<OAuthClient>, DomainError> {
+        Ok(None)
+    }
+
+    async fn delete_oauth_client(&self, _client_id: &str) -> Result<bool, DomainError> {
+        Ok(false)
+    }
+
+    async fn grant_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn revoke_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn has_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<bool, DomainError> {
+        Ok(false)
+    }
+
+    async fn get_user_by_id(&self, _user_id: UserId) -> Result<Option<User>, DomainError> {
+        Ok(None)
+    }
+
+    async fn set_user_active(
+        &self,
+        _user_id: UserId,
+        _is_active: bool,
+    ) -> Result<Option<User>, DomainError> {
+        Ok(None)
+    }
+
+    async fn get_admin_api_key_by_hash(
+        &self,
+        _key_hash: &[u8],
+    ) -> Result<Option<AdminApiKey>, DomainError> {
+        Ok(None)
+    }
+
+    async fn upsert_bootstrap_admin_key(
+        &self,
+        _name: &str,
+        _key_hash: &[u8],
+        _scopes: &[Box<str>],
+    ) -> Result<AdminApiKey, DomainError> {
+        unimplemented!("not exercised by public router tests")
+    }
 }
 
 struct StubJwtService {
@@ -205,6 +292,7 @@ impl JwtService for StubJwtService {
 
     async fn store_session(
         &self,
+        _user_id: UserId,
         _jti: &str,
         _family_id: &str,
         _exp: i64,
@@ -216,11 +304,20 @@ impl JwtService for StubJwtService {
         Ok(())
     }
 
-    async fn revoke_session(&self, _jti: &str, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_session(
+        &self,
+        _user_id: UserId,
+        _jti: &str,
+        _family_id: &str,
+    ) -> Result<(), DomainError> {
         Ok(())
     }
 
-    async fn revoke_family(&self, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_family(&self, _user_id: UserId, _family_id: &str) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         Ok(())
     }
 

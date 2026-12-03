@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use domain_shared::UserId;
@@ -37,6 +38,14 @@ impl TryFrom<&str> for SigningAlg {
             "EdDSA" => Ok(Self::EdDsa),
             _ => Err("invalid signing_alg"),
         }
+    }
+}
+
+impl FromStr for SigningAlg {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 
@@ -92,4 +101,156 @@ pub struct WebAuthnSession {
     pub purpose: Box<str>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+}
+
+/// Controls whether any active user may authenticate to an OAuth client or only
+/// users explicitly granted access in `user_app_access`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccessMode {
+    #[default]
+    Open,
+    Restricted,
+}
+
+impl AccessMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Restricted => "restricted",
+        }
+    }
+}
+
+impl fmt::Display for AccessMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AccessMode {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "open" => Ok(Self::Open),
+            "restricted" => Ok(Self::Restricted),
+            _ => Err("invalid access_mode"),
+        }
+    }
+}
+
+/// OAuth 2.1 client confidentiality profile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientType {
+    #[default]
+    Public,
+    Confidential,
+}
+
+impl ClientType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Confidential => "confidential",
+        }
+    }
+}
+
+impl fmt::Display for ClientType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ClientType {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "public" => Ok(Self::Public),
+            "confidential" => Ok(Self::Confidential),
+            _ => Err("invalid client_type"),
+        }
+    }
+}
+
+/// Registered OAuth 2.1 / OIDC client application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthClient {
+    pub client_id: Box<str>,
+    pub name: Box<str>,
+    pub redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub access_mode: AccessMode,
+    pub client_type: ClientType,
+    pub signing_alg: SigningAlg,
+    pub client_secret_hash: Option<Vec<u8>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Data payload used when persisting a new or seeded `OAuthClient`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewOAuthClient {
+    pub client_id: Box<str>,
+    pub name: Box<str>,
+    pub redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub access_mode: AccessMode,
+    pub client_type: ClientType,
+    pub signing_alg: SigningAlg,
+    pub client_secret_hash: Option<Vec<u8>>,
+}
+
+/// Partial update payload for `PATCH /v1/admin/clients/{client_id}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OAuthClientPatch {
+    pub name: Option<Box<str>>,
+    pub redirect_uris: Option<Vec<Box<str>>>,
+    pub post_logout_redirect_uris: Option<Vec<Box<str>>>,
+    pub access_mode: Option<AccessMode>,
+    pub signing_alg: Option<SigningAlg>,
+}
+
+impl OAuthClientPatch {
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none()
+            && self.redirect_uris.is_none()
+            && self.post_logout_redirect_uris.is_none()
+            && self.access_mode.is_none()
+            && self.signing_alg.is_none()
+    }
+}
+
+/// Coarse scope identifiers checked on Admin API keys.
+pub mod admin_scopes {
+    pub const ALL: &str = "*";
+    pub const CLIENTS_READ: &str = "clients:read";
+    pub const CLIENTS_WRITE: &str = "clients:write";
+    pub const USERS_WRITE: &str = "users:write";
+}
+
+/// Hashed private Admin API key stored in PostgreSQL (`admin_api_keys`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminApiKey {
+    pub id: Uuid,
+    pub name: Box<str>,
+    pub key_hash: Vec<u8>,
+    pub scopes: Vec<Box<str>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl AdminApiKey {
+    pub fn is_active(&self) -> bool {
+        self.revoked_at.is_none()
+    }
+
+    pub fn has_scope(&self, required: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|s| &**s == admin_scopes::ALL || &**s == required)
+    }
 }

@@ -1,6 +1,6 @@
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use domain_auth::{AuthRepository, JwtService};
 use tower::ServiceBuilder;
@@ -11,7 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 #[cfg(feature = "openapi")]
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::{handler, http_trace_layer, middleware::metrics, state::AppState};
+use crate::{admin_handler, handler, http_trace_layer, middleware::metrics, state::AppState};
 
 #[cfg(feature = "openapi")]
 #[derive(OpenApi)]
@@ -171,20 +171,50 @@ fn finalize_router(router: axum::Router) -> axum::Router {
     router.layer(service_builder)
 }
 
-/// `/healthz` + `/metrics` on their own router, meant to be served on a
-/// separate internal-only listener (see `rs-server`'s `main.rs`/`server.rs`)
-/// rather than merged into the public router — neither endpoint should be
-/// reachable on the publicly-published port. No `PrometheusMetricLayer` here:
-/// that would make `/metrics` scrape requests show up in `/metrics`'s own
-/// output. No `DefaultBodyLimit` either: both routes are GET with no body.
+/// `/healthz`, `/metrics`, and the private `/v1/admin/*` API on their own
+/// internal-only router, served exclusively on `INTERNAL_PORT` (see `rs-server`'s
+/// `main.rs`/`server.rs`) and never reachable on the publicly-published port.
+/// No `PrometheusMetricLayer` here: that would make `/metrics` scrape requests
+/// show up in `/metrics`'s own output. `/v1/admin/*` gets an explicit body limit
+/// while `/healthz` and `/metrics` remain bodyless and unauthenticated.
 pub fn create_internal_router<R, J>(state: AppState<R, J>) -> axum::Router
 where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
+    let admin_router = axum::Router::new()
+        .route(
+            "/v1/admin/clients",
+            post(admin_handler::create_client).get(admin_handler::list_clients),
+        )
+        .route(
+            "/v1/admin/clients/{client_id}",
+            get(admin_handler::get_client)
+                .patch(admin_handler::update_client)
+                .delete(admin_handler::delete_client),
+        )
+        .route(
+            "/v1/admin/clients/{client_id}/users/{user_id}",
+            put(admin_handler::grant_user_app_access).delete(admin_handler::revoke_user_app_access),
+        )
+        .route(
+            "/v1/admin/users/{user_id}/disable",
+            post(admin_handler::disable_user),
+        )
+        .route(
+            "/v1/admin/users/{user_id}/enable",
+            post(admin_handler::enable_user),
+        )
+        .route(
+            "/v1/admin/users/{user_id}/revoke-sessions",
+            post(admin_handler::revoke_user_sessions),
+        )
+        .layer(DefaultBodyLimit::max(64 * 1024));
+
     axum::Router::new()
         .route("/healthz", get(handler::healthz))
         .route("/metrics", get(metrics::metrics_handler))
+        .merge(admin_router)
         .with_state(state)
         .layer(http_trace_layer!())
 }

@@ -27,6 +27,10 @@ impl HttpError {
         Self(DomainError::Unauthorized(msg))
     }
 
+    pub fn forbidden(msg: &'static str) -> Self {
+        Self(DomainError::Forbidden(msg))
+    }
+
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self(DomainError::BadRequest(msg.into()))
     }
@@ -35,6 +39,12 @@ impl HttpError {
 impl From<DomainError> for HttpError {
     fn from(value: DomainError) -> Self {
         Self(value)
+    }
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 
@@ -65,6 +75,7 @@ impl IntoResponse for HttpError {
                 tracing::warn!(error = %msg, "unauthorized");
                 (StatusCode::UNAUTHORIZED, "Unauthorized".into())
             }
+            DomainError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.into()),
             DomainError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.into()),
             DomainError::Conflict(msg) => (StatusCode::CONFLICT, msg.into()),
             DomainError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.into_boxed_str()),

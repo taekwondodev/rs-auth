@@ -1,6 +1,9 @@
+use std::str::FromStr;
+
 use chrono::{DateTime, Utc};
 use domain_auth::{
-    Credential, RecoveryCodeRecord, RecoveryLockout, RecoveryState, User, WebAuthnSession,
+    AccessMode, AdminApiKey, ClientType, Credential, OAuthClient, RecoveryCodeRecord,
+    RecoveryLockout, RecoveryState, SigningAlg, User, WebAuthnSession,
 };
 use rs_repository_utils::{FromRow, RepositoryError};
 use uuid::Uuid;
@@ -169,6 +172,111 @@ impl From<RecoveryStateRow> for RecoveryState {
                 locked_until: row.locked_until,
             },
             last_rotated_at: row.last_rotated_at,
+        }
+    }
+}
+
+/// Shadow struct for an `oauth_clients` row.
+pub struct OAuthClientRow {
+    pub client_id: Box<str>,
+    pub name: Box<str>,
+    pub redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub access_mode: String,
+    pub client_type: String,
+    pub signing_alg: String,
+    pub client_secret_hash: Option<Vec<u8>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl FromRow for OAuthClientRow {
+    fn from_row(row: &tokio_postgres::Row) -> Result<Self, RepositoryError> {
+        Ok(Self {
+            client_id: row.try_get::<_, String>("client_id")?.into_boxed_str(),
+            name: row.try_get::<_, String>("name")?.into_boxed_str(),
+            redirect_uris: row
+                .try_get::<_, Vec<String>>("redirect_uris")?
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
+            post_logout_redirect_uris: row
+                .try_get::<_, Vec<String>>("post_logout_redirect_uris")?
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
+            access_mode: row.try_get("access_mode")?,
+            client_type: row.try_get("client_type")?,
+            signing_alg: row.try_get("signing_alg")?,
+            client_secret_hash: row.try_get("client_secret_hash")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+}
+
+impl TryFrom<OAuthClientRow> for OAuthClient {
+    type Error = anyhow::Error;
+
+    fn try_from(row: OAuthClientRow) -> Result<Self, Self::Error> {
+        let access_mode = AccessMode::from_str(&row.access_mode)
+            .map_err(|_| anyhow::anyhow!("unknown access_mode in database: {}", row.access_mode))?;
+        let client_type = ClientType::from_str(&row.client_type)
+            .map_err(|_| anyhow::anyhow!("unknown client_type in database: {}", row.client_type))?;
+        let signing_alg = SigningAlg::from_str(&row.signing_alg)
+            .map_err(|_| anyhow::anyhow!("unknown signing_alg in database: {}", row.signing_alg))?;
+
+        Ok(Self {
+            client_id: row.client_id,
+            name: row.name,
+            redirect_uris: row.redirect_uris,
+            post_logout_redirect_uris: row.post_logout_redirect_uris,
+            access_mode,
+            client_type,
+            signing_alg,
+            client_secret_hash: row.client_secret_hash,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+/// Shadow struct for an `admin_api_keys` row.
+pub struct AdminApiKeyRow {
+    pub id: Uuid,
+    pub name: Box<str>,
+    pub key_hash: Vec<u8>,
+    pub scopes: Vec<Box<str>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl FromRow for AdminApiKeyRow {
+    fn from_row(row: &tokio_postgres::Row) -> Result<Self, RepositoryError> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get::<_, String>("name")?.into_boxed_str(),
+            key_hash: row.try_get("key_hash")?,
+            scopes: row
+                .try_get::<_, Vec<String>>("scopes")?
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
+            revoked_at: row.try_get("revoked_at")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
+
+impl From<AdminApiKeyRow> for AdminApiKey {
+    fn from(row: AdminApiKeyRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            key_hash: row.key_hash,
+            scopes: row.scopes,
+            revoked_at: row.revoked_at,
+            created_at: row.created_at,
         }
     }
 }

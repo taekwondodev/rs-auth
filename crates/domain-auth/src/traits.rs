@@ -7,7 +7,10 @@ use webauthn_rs::prelude::Passkey;
 use crate::{
     claims::{AccessTokenClaims, RefreshTokenClaims},
     error::DomainError,
-    model::{Credential, PublicJwk, RegistrationOutcome, SigningAlg, User, WebAuthnSession},
+    model::{
+        AdminApiKey, Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk,
+        RegistrationOutcome, SigningAlg, User, WebAuthnSession,
+    },
     recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState},
     security_audit::ClientContext,
 };
@@ -124,6 +127,81 @@ pub trait AuthRepository: Send + Sync {
         user_id: UserId,
         lockout: &RecoveryLockout,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    // ---------------------------------------------------------------------
+    // OAuth client registry, per-app access, user status, and Admin API keys
+    // ---------------------------------------------------------------------
+
+    fn create_oauth_client(
+        &self,
+        client: &NewOAuthClient,
+    ) -> impl Future<Output = Result<OAuthClient, DomainError>> + Send;
+
+    fn upsert_seed_oauth_client(
+        &self,
+        client: &NewOAuthClient,
+    ) -> impl Future<Output = Result<OAuthClient, DomainError>> + Send;
+
+    fn get_oauth_client(
+        &self,
+        client_id: &str,
+    ) -> impl Future<Output = Result<Option<OAuthClient>, DomainError>> + Send;
+
+    fn list_oauth_clients(
+        &self,
+    ) -> impl Future<Output = Result<Vec<OAuthClient>, DomainError>> + Send;
+
+    fn update_oauth_client(
+        &self,
+        client_id: &str,
+        patch: &OAuthClientPatch,
+    ) -> impl Future<Output = Result<Option<OAuthClient>, DomainError>> + Send;
+
+    fn delete_oauth_client(
+        &self,
+        client_id: &str,
+    ) -> impl Future<Output = Result<bool, DomainError>> + Send;
+
+    fn grant_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    fn revoke_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    fn has_user_app_access(
+        &self,
+        user_id: UserId,
+        client_id: &str,
+    ) -> impl Future<Output = Result<bool, DomainError>> + Send;
+
+    fn get_user_by_id(
+        &self,
+        user_id: UserId,
+    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+
+    fn set_user_active(
+        &self,
+        user_id: UserId,
+        is_active: bool,
+    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+
+    fn get_admin_api_key_by_hash(
+        &self,
+        key_hash: &[u8],
+    ) -> impl Future<Output = Result<Option<AdminApiKey>, DomainError>> + Send;
+
+    fn upsert_bootstrap_admin_key(
+        &self,
+        name: &str,
+        key_hash: &[u8],
+        scopes: &[Box<str>],
+    ) -> impl Future<Output = Result<AdminApiKey, DomainError>> + Send;
 }
 
 pub trait JwtService: Send + Sync {
@@ -149,6 +227,7 @@ pub trait JwtService: Send + Sync {
 
     fn store_session(
         &self,
+        user_id: UserId,
         jti: &str,
         family_id: &str,
         exp: i64,
@@ -158,13 +237,22 @@ pub trait JwtService: Send + Sync {
 
     fn revoke_session(
         &self,
+        user_id: UserId,
         jti: &str,
         family_id: &str,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     fn revoke_family(
         &self,
+        user_id: UserId,
         family_id: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Invalidates every active Redis `Session` and `Family` belonging to
+    /// `user_id` across all devices and OAuth clients.
+    fn revoke_user_sessions(
+        &self,
+        user_id: UserId,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Public verification keys (active signing keys plus any retained previous

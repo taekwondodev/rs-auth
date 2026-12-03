@@ -1,3 +1,4 @@
+pub mod admin_handler;
 pub mod client_context;
 pub mod config;
 pub mod cookie;

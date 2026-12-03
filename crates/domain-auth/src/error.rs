@@ -18,6 +18,8 @@ pub enum DomainError {
     Conflict(&'static str),
     #[error("unauthorized: {0}")]
     Unauthorized(&'static str),
+    #[error("forbidden: {0}")]
+    Forbidden(&'static str),
     #[error("bad request: {0}")]
     BadRequest(String),
     #[error("service unavailable: {0}")]

@@ -6,6 +6,7 @@ use infra_postgres::{DbConfig, Repository};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
 
 mod cli;
+mod seed;
 mod server;
 mod tracing_init;
 mod webauthn;
@@ -83,6 +84,14 @@ async fn serve() {
         Arc::clone(&auth_repo),
         Arc::clone(&jwt_service),
     ));
+
+    // --- optional declarative startup seed (bootstrap admin key + OAuth clients) ---
+    let startup_seed =
+        seed::StartupSeedConfig::from_env().expect("Invalid startup seed configuration");
+    seed::apply_startup_seed(&auth_service, startup_seed)
+        .await
+        .expect("Failed to apply startup seed");
+
     let cookie_service = Arc::new(http::CookieService::new(&auth_host));
 
     // Same underlying Repository/Jwt instances double as health indicators —

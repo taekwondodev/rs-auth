@@ -262,6 +262,95 @@ impl AuthRepository for MockAuthRepository {
     ) -> Result<(), DomainError> {
         unimplemented!("not exercised by management-flow tests")
     }
+
+    async fn create_oauth_client(
+        &self,
+        _client: &crate::model::NewOAuthClient,
+    ) -> Result<crate::model::OAuthClient, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn upsert_seed_oauth_client(
+        &self,
+        _client: &crate::model::NewOAuthClient,
+    ) -> Result<crate::model::OAuthClient, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn get_oauth_client(
+        &self,
+        _client_id: &str,
+    ) -> Result<Option<crate::model::OAuthClient>, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn list_oauth_clients(&self) -> Result<Vec<crate::model::OAuthClient>, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn update_oauth_client(
+        &self,
+        _client_id: &str,
+        _patch: &crate::model::OAuthClientPatch,
+    ) -> Result<Option<crate::model::OAuthClient>, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn delete_oauth_client(&self, _client_id: &str) -> Result<bool, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn grant_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn revoke_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn has_user_app_access(
+        &self,
+        _user_id: UserId,
+        _client_id: &str,
+    ) -> Result<bool, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
+        Ok(Some(user(user_id)))
+    }
+
+    async fn set_user_active(
+        &self,
+        _user_id: UserId,
+        _is_active: bool,
+    ) -> Result<Option<User>, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn get_admin_api_key_by_hash(
+        &self,
+        _key_hash: &[u8],
+    ) -> Result<Option<crate::model::AdminApiKey>, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
+
+    async fn upsert_bootstrap_admin_key(
+        &self,
+        _name: &str,
+        _key_hash: &[u8],
+        _scopes: &[Box<str>],
+    ) -> Result<crate::model::AdminApiKey, DomainError> {
+        unimplemented!("not exercised by management-flow tests")
+    }
 }
 
 #[derive(Default)]
@@ -298,6 +387,7 @@ impl JwtService for MockJwtService {
 
     async fn store_session(
         &self,
+        _user_id: UserId,
         _jti: &str,
         _family_id: &str,
         _exp: i64,
@@ -309,11 +399,20 @@ impl JwtService for MockJwtService {
         unimplemented!()
     }
 
-    async fn revoke_session(&self, _jti: &str, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_session(
+        &self,
+        _user_id: UserId,
+        _jti: &str,
+        _family_id: &str,
+    ) -> Result<(), DomainError> {
         unimplemented!()
     }
 
-    async fn revoke_family(&self, _family_id: &str) -> Result<(), DomainError> {
+    async fn revoke_family(&self, _user_id: UserId, _family_id: &str) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+
+    async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         unimplemented!()
     }
 

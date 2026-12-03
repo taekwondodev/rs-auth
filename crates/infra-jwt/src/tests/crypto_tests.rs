@@ -314,3 +314,18 @@ fn jwt_config_validates_rotation_secrets_and_redacts_debug() {
     // Duplicate entries in previous list rejected.
     assert!(JwtConfig::new(active, vec![prev1.into(), prev1.into()], ISSUER, AUDIENCE).is_err());
 }
+
+#[test]
+fn session_redis_key_helpers_namespace_by_user_family_and_jti() {
+    let uid = UserId::new(Uuid::nil());
+    assert_eq!(crate::queries::session::key("jti-1"), "session:jti-1");
+    assert_eq!(crate::queries::session::family_key("fam-1"), "family:fam-1");
+    assert_eq!(
+        crate::queries::session::user_families_key(uid),
+        "user_families:00000000-0000-0000-0000-000000000000"
+    );
+    assert_eq!(
+        crate::queries::session::user_revoked_before_key(uid),
+        "user_revoked_before:00000000-0000-0000-0000-000000000000"
+    );
+}

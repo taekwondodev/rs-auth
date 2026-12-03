@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use domain_shared::UserId;
+use uuid::Uuid;
 
 /// Plain audit metadata attached to `SecurityEvent`s — no infra/HTTP types
 /// (just `std::net::IpAddr` and `Box<str>`), so it can be threaded through
@@ -80,6 +81,54 @@ pub enum SecurityEvent<'a> {
         reason: &'a str,
         client: &'a ClientContext,
     },
+    /// Rejected request on the private Admin API (missing/malformed/unknown/
+    /// revoked key, or missing required scope). Never logs raw key material.
+    AdminAuthRejected {
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
+    AdminClientCreated {
+        admin_key_id: Uuid,
+        client_id: &'a str,
+        client: &'a ClientContext,
+    },
+    AdminClientUpdated {
+        admin_key_id: Uuid,
+        client_id: &'a str,
+        client: &'a ClientContext,
+    },
+    AdminClientDeleted {
+        admin_key_id: Uuid,
+        client_id: &'a str,
+        client: &'a ClientContext,
+    },
+    AdminAppAccessGranted {
+        admin_key_id: Uuid,
+        client_id: &'a str,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    AdminAppAccessRevoked {
+        admin_key_id: Uuid,
+        client_id: &'a str,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    AdminUserDisabled {
+        admin_key_id: Uuid,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    AdminUserEnabled {
+        admin_key_id: Uuid,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
+    AdminUserSessionsRevoked {
+        admin_key_id: Uuid,
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
 }
 
 impl SecurityEvent<'_> {
@@ -131,6 +180,67 @@ impl SecurityEvent<'_> {
                 client,
             } => {
                 tracing::warn!(security = true, %user_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.failed")
+            }
+            Self::AdminAuthRejected { reason, client } => {
+                tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "admin.auth_rejected")
+            }
+            Self::AdminClientCreated {
+                admin_key_id,
+                client_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_created")
+            }
+            Self::AdminClientUpdated {
+                admin_key_id,
+                client_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_updated")
+            }
+            Self::AdminClientDeleted {
+                admin_key_id,
+                client_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_deleted")
+            }
+            Self::AdminAppAccessGranted {
+                admin_key_id,
+                client_id,
+                user_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_granted")
+            }
+            Self::AdminAppAccessRevoked {
+                admin_key_id,
+                client_id,
+                user_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_revoked")
+            }
+            Self::AdminUserDisabled {
+                admin_key_id,
+                user_id,
+                client,
+            } => {
+                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_disabled")
+            }
+            Self::AdminUserEnabled {
+                admin_key_id,
+                user_id,
+                client,
+            } => {
+                tracing::info!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_enabled")
+            }
+            Self::AdminUserSessionsRevoked {
+                admin_key_id,
+                user_id,
+                client,
+            } => {
+                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_sessions_revoked")
             }
         }
     }

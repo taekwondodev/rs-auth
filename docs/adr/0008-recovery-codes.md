@@ -53,11 +53,10 @@ offline-saveable fallback.
 The original spec (grilling Q3) said "consuming a code revokes all active
 sessions". The implementation **invalidates the batch but does not revoke JWT
 sessions**, because ADR-0006 point 7 already establishes that removing a
-passkey does not revoke active sessions, and `JwtService` has no revoke-all-
-for-user primitive. A recovery re-enrolls a passkey — the same shape as
-passkey management — so it follows the same principle. The lockout state lives
-in Postgres precisely so a takeover attempt via recovery codes is throttled
-independently of any session state.
+passkey does not revoke active sessions. A recovery re-enrolls a passkey — the
+same shape as passkey management — so it follows the same principle. The lockout
+state lives in Postgres precisely so a takeover attempt via recovery codes is
+throttled independently of any session state.
 
 ## Atomic completion
 

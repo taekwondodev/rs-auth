@@ -23,11 +23,11 @@ impl ServerConfig {
     }
 }
 
-/// Runs the public router and the internal (`/healthz` + `/metrics`) router
-/// on two separate listeners concurrently. `internal_bind_addr` must stay
-/// unpublished in `compose.yaml`'s `ports:` — that's what keeps it off the
-/// public internet while still reachable container-to-container (e.g. by
-/// Prometheus).
+/// Runs the public router and the internal (`/healthz`, `/metrics`, and private
+/// `/v1/admin/*`) router on two separate listeners concurrently.
+/// `internal_bind_addr` must stay unpublished in `compose.yaml`'s `ports:` —
+/// that's what keeps it off the public internet while still reachable
+/// container-to-container (e.g. by Prometheus or internal admin tooling).
 pub async fn start_servers(public_app: Router, internal_app: Router, config: &ServerConfig) {
     let public_listener = TcpListener::bind(&*config.bind_addr).await.unwrap();
     let internal_listener = TcpListener::bind(&*config.internal_bind_addr)
@@ -41,8 +41,11 @@ pub async fn start_servers(public_app: Router, internal_app: Router, config: &Se
         public_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal());
-    let internal_serve =
-        axum::serve(internal_listener, internal_app).with_graceful_shutdown(shutdown_signal());
+    let internal_serve = axum::serve(
+        internal_listener,
+        internal_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal());
 
     let (public_result, internal_result) = tokio::join!(public_serve, internal_serve);
     public_result.unwrap();

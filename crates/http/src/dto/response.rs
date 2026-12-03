@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use axum::{Json, response::IntoResponse};
+use domain_auth::{AccessMode, ClientType, SigningAlg};
 use serde::Serialize;
 #[cfg(feature = "openapi")]
 use utoipa::ToSchema;
@@ -352,6 +353,65 @@ impl OidcConfigurationResponse {
                 .iter()
                 .map(|alg| alg.as_str())
                 .collect(),
+        }
+    }
+}
+
+/// Wire representation of a registered OAuth 2.1 client returned by the private
+/// Admin API. Never includes `client_secret_hash`.
+#[derive(Debug, Serialize)]
+pub struct OAuthClientResponse {
+    pub client_id: Box<str>,
+    pub name: Box<str>,
+    pub redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub access_mode: AccessMode,
+    pub client_type: ClientType,
+    pub signing_alg: SigningAlg,
+    pub has_client_secret: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<domain_auth::OAuthClient> for OAuthClientResponse {
+    fn from(c: domain_auth::OAuthClient) -> Self {
+        Self {
+            client_id: c.client_id,
+            name: c.name,
+            redirect_uris: c.redirect_uris,
+            post_logout_redirect_uris: c.post_logout_redirect_uris,
+            access_mode: c.access_mode,
+            client_type: c.client_type,
+            signing_alg: c.signing_alg,
+            has_client_secret: c.client_secret_hash.is_some(),
+            created_at: c.created_at,
+            updated_at: c.updated_at,
+        }
+    }
+}
+
+impl IntoResponse for OAuthClientResponse {
+    fn into_response(self) -> axum::response::Response {
+        Json(self).into_response()
+    }
+}
+
+/// Response of `POST /v1/admin/clients`. Includes the one-time generated
+/// `client_secret` only when a confidential client is created without an
+/// operator-supplied secret.
+#[derive(Debug, Serialize)]
+pub struct CreatedOAuthClientResponse {
+    #[serde(flatten)]
+    pub client: OAuthClientResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<Box<str>>,
+}
+
+impl From<domain_auth::CreatedOAuthClientResult> for CreatedOAuthClientResponse {
+    fn from(r: domain_auth::CreatedOAuthClientResult) -> Self {
+        Self {
+            client: r.client.into(),
+            client_secret: r.client_secret,
         }
     }
 }

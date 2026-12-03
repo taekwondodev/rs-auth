@@ -15,7 +15,7 @@ fn embedded_migrations_are_ordered_and_exclude_v0_role_bootstrap() {
     let migrations = embedded_migrations();
     let versions: Vec<i32> = migrations.iter().map(|m| m.version).collect();
 
-    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
     for m in migrations {
         assert!(!m.name.is_empty(), "V{} has empty name", m.version);
         assert!(!m.sql.trim().is_empty(), "V{} has empty SQL", m.version);
@@ -125,7 +125,7 @@ fn plan_migrations_handles_fresh_idempotent_partial_and_checksum_mismatch() {
 fn plan_migrations_supports_baseline_adoption_and_validates_target() {
     let migrations = embedded_migrations();
 
-    // Adopt pre-existing V1..V5 DB with no schema_migrations rows.
+    // Adopt pre-existing V1..V5 DB with no schema_migrations rows; V6 still applies.
     let plan = plan_migrations(migrations, &HashMap::new(), Some(5)).unwrap();
     let actions: Vec<MigrationAction> = plan.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
@@ -136,10 +136,11 @@ fn plan_migrations_supports_baseline_adoption_and_validates_target() {
             MigrationAction::Baseline(3),
             MigrationAction::Baseline(4),
             MigrationAction::Baseline(5),
+            MigrationAction::Apply(6),
         ]
     );
 
-    // Baseline at V3 adopts V1..V3 and applies V4..V5.
+    // Baseline at V3 adopts V1..V3 and applies V4..V6.
     let partial = plan_migrations(migrations, &HashMap::new(), Some(3)).unwrap();
     let partial_actions: Vec<MigrationAction> = partial.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
@@ -150,6 +151,7 @@ fn plan_migrations_supports_baseline_adoption_and_validates_target() {
             MigrationAction::Baseline(3),
             MigrationAction::Apply(4),
             MigrationAction::Apply(5),
+            MigrationAction::Apply(6),
         ]
     );
 

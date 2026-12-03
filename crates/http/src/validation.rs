@@ -153,3 +153,154 @@ pub fn decode_credential_id(encoded: &str) -> Result<Vec<u8>, HttpError> {
         .decode(encoded)
         .map_err(|_| HttpError::bad_request("Invalid credential id"))
 }
+
+const MAX_CLIENT_ID_LEN: usize = 128;
+const MAX_CLIENT_NAME_LEN: usize = 128;
+const MAX_REDIRECT_URIS: usize = 32;
+
+pub fn validate_client_id(client_id: &str) -> Result<(), HttpError> {
+    if client_id.is_empty() {
+        return Err(HttpError::bad_request("client_id cannot be empty"));
+    }
+    if client_id.len() > MAX_CLIENT_ID_LEN {
+        return Err(HttpError::bad_request(format!(
+            "client_id must be at most {MAX_CLIENT_ID_LEN} characters"
+        )));
+    }
+    if !client_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(HttpError::bad_request(
+            "client_id may only contain ASCII letters, digits, '-', '_', and '.'",
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_client_name(name: &str) -> Result<(), HttpError> {
+    if name.trim().is_empty() {
+        return Err(HttpError::bad_request("name cannot be empty"));
+    }
+    if name.len() > MAX_CLIENT_NAME_LEN {
+        return Err(HttpError::bad_request(format!(
+            "name must be at most {MAX_CLIENT_NAME_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+fn is_reverse_dns_custom_scheme(scheme: &str) -> bool {
+    if !scheme.contains('.') {
+        return false;
+    }
+    let mut segments = scheme.split('.');
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    if first.is_empty() || !first.as_bytes()[0].is_ascii_alphabetic() {
+        return false;
+    }
+    let valid_seg = |seg: &str| {
+        !seg.is_empty()
+            && seg
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'+')
+    };
+    valid_seg(first) && segments.all(valid_seg)
+}
+
+/// Validates an OAuth 2.1 redirect or post-logout redirect URI:
+/// - must contain no ASCII control or whitespace characters (preventing WHATWG
+///   stripping of CR/LF/TAB/NUL/leading-trailing spaces)
+/// - must parse as an absolute URI with no fragment (OAuth 2.1 §2.3.1) and no
+///   embedded userinfo
+/// - strict scheme allowlist:
+///   - `https` with a host
+///   - `http` only for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`) per
+///     RFC 8252 §7.3
+///   - RFC 8252 §7.1 private-use reverse-DNS custom schemes (e.g.
+///     `com.example.app://callback`)
+pub fn validate_redirect_uri(uri: &str, field: &str) -> Result<(), HttpError> {
+    if uri.is_empty()
+        || uri
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(HttpError::bad_request(format!(
+            "{field} must not be empty or contain control/whitespace characters"
+        )));
+    }
+
+    let parsed = url::Url::parse(uri)
+        .map_err(|_| HttpError::bad_request(format!("{field} contains invalid URI")))?;
+
+    if parsed.fragment().is_some() {
+        return Err(HttpError::bad_request(format!(
+            "{field} must not contain a URI fragment"
+        )));
+    }
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(HttpError::bad_request(format!(
+            "{field} must not contain userinfo"
+        )));
+    }
+
+    let scheme = parsed.scheme();
+    match scheme {
+        "https" => {
+            if parsed.host_str().is_none() {
+                return Err(HttpError::bad_request(format!(
+                    "{field} https URI must include a host"
+                )));
+            }
+        }
+        "http" => {
+            let is_loopback = matches!(
+                parsed.host_str(),
+                Some("localhost") | Some("127.0.0.1") | Some("[::1]")
+            );
+            if !is_loopback {
+                return Err(HttpError::bad_request(format!(
+                    "{field} must use https unless targeting a loopback host"
+                )));
+            }
+        }
+        other if is_reverse_dns_custom_scheme(other) => {}
+        other => {
+            return Err(HttpError::bad_request(format!(
+                "{field} uses disallowed scheme: {other}"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn validate_redirect_uris(
+    uris: &[Box<str>],
+    field: &str,
+    allow_empty: bool,
+) -> Result<(), HttpError> {
+    if !allow_empty && uris.is_empty() {
+        return Err(HttpError::bad_request(format!(
+            "{field} must contain at least one URI"
+        )));
+    }
+    if uris.len() > MAX_REDIRECT_URIS {
+        return Err(HttpError::bad_request(format!(
+            "{field} may contain at most {MAX_REDIRECT_URIS} URIs"
+        )));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(uris.len());
+    for uri in uris {
+        validate_redirect_uri(uri, field)?;
+        if !seen.insert(uri.as_ref()) {
+            return Err(HttpError::bad_request(format!(
+                "{field} contains duplicate URI: {uri}"
+            )));
+        }
+    }
+    Ok(())
+}

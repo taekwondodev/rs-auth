@@ -1,3 +1,4 @@
+mod admin_service_tests;
 mod claims_tests;
 mod credential_management_tests;
 mod recovery_service_tests;

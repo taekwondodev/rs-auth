@@ -1,4 +1,7 @@
 use std::borrow::Cow;
+use std::fmt;
+
+use crate::model::OAuthClient;
 
 /// Plain result of `AuthService::begin_register`/`begin_login`. `http` maps
 /// this into its own axum/utoipa-flavored `BeginResponse` wire type.
@@ -36,4 +39,24 @@ pub struct TokenResult {
 #[derive(Debug)]
 pub struct RecoveryCodesResult {
     pub codes: Vec<Box<str>>,
+}
+
+/// Result of creating a new OAuth client via the Admin API. When the client is
+/// confidential and no secret was supplied by the caller, `client_secret` holds
+/// the one-time generated plaintext secret.
+pub struct CreatedOAuthClientResult {
+    pub client: OAuthClient,
+    pub client_secret: Option<Box<str>>,
+}
+
+impl fmt::Debug for CreatedOAuthClientResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreatedOAuthClientResult")
+            .field("client", &self.client)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
