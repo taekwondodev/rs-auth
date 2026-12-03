@@ -55,7 +55,7 @@ This template embodies **Type-Driven Design (TyDD)** principles:
 - **Body Size Limit**: 16 KB cap on all requests — prevents memory exhaustion from oversized payloads
 - **Information Hiding**: Internal error details (DB errors, JWT internals, stack context) are logged server-side only — HTTP responses return fixed generic strings
 - **PII-Free Logs**: Usernames and other personal identifiers are never written to logs — only the subject UUID (`user_id`) is retained for non-repudiation
-- **Secret Management & OIDC Discovery**: HKDF derives EdDSA access and HS256 refresh keys per secret generation (`JWT_SECRET_KEY` plus optional `JWT_PREVIOUS_SECRET_KEYS` for zero-downtime rotation), indexed by `(kid, alg)` with deterministic RFC 7638 JWK thumbprints, published at `/.well-known/jwks.json` alongside `/.well-known/openid-configuration` (with `iss` derived from `AUTH_PUBLIC_URL`)
+- **Secret Management & OIDC Discovery**: HKDF derives `EdDSA` (Ed25519), post-quantum `ML-DSA-44` / `ML-DSA-65` (FIPS 204 / RFC 9964), and `HS256` refresh keys per secret generation (`JWT_SECRET_KEY` plus optional `JWT_PREVIOUS_SECRET_KEYS` for zero-downtime rotation), indexed by `(kid, alg)` with deterministic RFC 7638 / RFC 9964 §6 JWK thumbprints, published at `/.well-known/jwks.json` (`kty: "OKP"` and `kty: "AKP"`) alongside `/.well-known/openid-configuration` (with `iss` derived from `AUTH_PUBLIC_URL`). Signing algorithm is selectable per OAuth client via `oauth_clients.signing_alg` (`EdDSA`, `ML-DSA-44`, `ML-DSA-65`).
 - **RFC 9068 Compliance**: Access tokens carry `iss` and `aud` claims, validated on every request to prevent cross-service relay attacks
 - **Token Family Reuse Detection**: Replaying a rotated refresh token immediately revokes the entire session chain
 - **Security Audit Trail**: Tamper-evident structured log of all authentication and authorization events
@@ -130,6 +130,18 @@ POSTGRES_PASSWORD=your_secure_app_password
 # 5. Restart the server container to apply the new password
 docker compose restart server
 ```
+
+### 4. Reverse-Proxy Header Limits for Post-Quantum ML-DSA JWTs
+
+When OAuth clients use `signing_alg: "ML-DSA-44"` or `"ML-DSA-65"` (FIPS 204 / RFC 9964), signed JWTs are substantially larger than classical `EdDSA` tokens (~3.5 KB for `ML-DSA-44` and ~5 KB for `ML-DSA-65` in base64url compact serialization). When carried in `Authorization: Bearer <token>` headers to downstream APIs (or in `GET /oauth/logout?id_token_hint=...` query strings), they can exceed conservative default reverse-proxy header limits (commonly 4 KB or 8 KB total).
+
+Configure every reverse proxy, ingress controller, and API gateway in front of `rs-server` and downstream resource servers to allow **at least 8–16 KB** per HTTP request header (16 KB recommended to leave headroom alongside cookies and other headers):
+
+- **nginx**: `large_client_header_buffers 4 16k;` (and `client_header_buffer_size 8k;` or `16k;`)
+- **Envoy / Istio**: `max_request_headers_kb: 16` (or higher; default is 60 KiB)
+- **Caddy**: `max_header_bytes 16KB` (default is 1 MiB)
+- **AWS ALB / API Gateway / Cloudflare**: verify single-header and total-header limits are >= 16 KB (ALB allows 16 KB per header / 64 KB total; NGINX Ingress uses `large-client-header-buffers: "4 16k"`)
+
 ---
 
 ## Usage Guide

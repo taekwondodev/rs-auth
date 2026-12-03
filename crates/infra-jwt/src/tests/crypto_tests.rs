@@ -17,7 +17,10 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::config::{JwtConfig, parse_previous_secret_keys};
-use crate::crypto::{JwtCrypto, ed25519_jwk_thumbprint, ed25519_to_pem};
+use crate::crypto::{
+    JwtCrypto, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
+    ML_DSA_65_SIGNATURE_LEN, akp_jwk_thumbprint, ed25519_jwk_thumbprint, ed25519_to_pem,
+};
 
 const ACTIVE_SECRET: &[u8] = b"active-secret-key-at-least-32-bytes!!";
 const PREVIOUS_SECRET: &[u8] = b"previous-secret-key-at-least-32-bytes!";
@@ -65,7 +68,9 @@ fn access_token_roundtrip_preserves_claims_and_emits_kid_and_alg() {
     assert_eq!(header.alg, Algorithm::EdDSA);
     assert_eq!(header.typ.as_deref(), Some("JWT"));
 
-    let PublicJwk::Okp { kid, alg, crv, .. } = &c.public_jwks()[0];
+    let PublicJwk::Okp { kid, alg, crv, .. } = &c.public_jwks()[0] else {
+        panic!("expected first JWK to be Ed25519 OKP");
+    };
     assert_eq!(header.kid.as_deref(), Some(kid.as_str()));
     assert_eq!(*alg, SigningAlg::EdDsa);
     assert_eq!(*crv, "Ed25519");
@@ -145,13 +150,13 @@ fn key_rotation_accepts_previous_kid_while_retained_and_rejects_after_retirement
     let old_token = before_rotation.encode_access(&claims);
     let old_kid = decode_header(&*old_token).unwrap().kid.unwrap();
 
-    // During rotation: new active secret + previous secret retained.
+    // During rotation: new active secret + previous secret retained (3 algs x 2 generations).
     let during_rotation =
         JwtCrypto::from_secrets(ACTIVE_SECRET, &[PREVIOUS_SECRET], ISSUER, AUDIENCE).unwrap();
-    assert_eq!(during_rotation.public_jwks().len(), 2);
+    assert_eq!(during_rotation.public_jwks().len(), 6);
     assert_eq!(
         during_rotation.supported_signing_algs(),
-        &[SigningAlg::EdDsa]
+        &[SigningAlg::EdDsa, SigningAlg::MlDsa44, SigningAlg::MlDsa65]
     );
 
     // Tokens signed with the previous kid still verify cleanly.
@@ -166,9 +171,9 @@ fn key_rotation_accepts_previous_kid_while_retained_and_rejects_after_retirement
     assert_ne!(new_kid, old_kid);
     assert!(during_rotation.decode_access(&new_token).is_ok());
 
-    // After retirement: previous secret removed from key ring.
+    // After retirement: previous secret removed from key ring (3 active algs remain).
     let after_retirement = JwtCrypto::from_secrets(ACTIVE_SECRET, &[], ISSUER, AUDIENCE).unwrap();
-    assert_eq!(after_retirement.public_jwks().len(), 1);
+    assert_eq!(after_retirement.public_jwks().len(), 3);
     assert!(
         after_retirement.decode_access(&old_token).is_err(),
         "retired kid must be rejected"
@@ -241,7 +246,9 @@ fn access_token_missing_kid_header_rejected() {
     let valid_sig_no_kid = encode(&header, &claims, &encoding_key).unwrap();
 
     // Control: raw signature + claims ARE valid under the active public key.
-    let PublicJwk::Okp { x, .. } = &c.public_jwks()[0];
+    let PublicJwk::Okp { x, .. } = &c.public_jwks()[0] else {
+        panic!("expected Ed25519 OKP key");
+    };
     let mut validation = Validation::new(Algorithm::EdDSA);
     validation.set_issuer(&[ISSUER]);
     validation.set_audience(&[AUDIENCE]);
@@ -266,7 +273,9 @@ fn access_token_mismatched_alg_with_valid_kid_rejected() {
 
     // Algorithm confusion probe: craft an HS256 token carrying the active
     // Ed25519 key's `kid` and signed with the Ed25519 public key bytes.
-    let PublicJwk::Okp { kid, x, .. } = &c.public_jwks()[0];
+    let PublicJwk::Okp { kid, x, .. } = &c.public_jwks()[0] else {
+        panic!("expected Ed25519 OKP key");
+    };
     let pub_bytes = BASE64_URL_SAFE_NO_PAD.decode(x).unwrap();
 
     let mut header = Header::new(Algorithm::HS256);
@@ -402,4 +411,330 @@ fn oauth_access_token_uses_at_jwt_typ_and_is_rejected_by_sso_decode_access() {
     assert_eq!(header.typ.as_deref(), Some("at+jwt"));
     assert_eq!(header.alg, Algorithm::EdDSA);
     assert!(c.decode_access(&tokens.access_token).is_err());
+}
+
+fn decode_raw_header(token: &str) -> serde_json::Value {
+    let header_b64 = token.split('.').next().expect("JWS header segment");
+    let header_bytes = BASE64_URL_SAFE_NO_PAD
+        .decode(header_b64)
+        .expect("valid base64url JWS header");
+    serde_json::from_slice(&header_bytes).expect("valid JSON JWS header")
+}
+
+fn find_akp_jwk(c: &JwtCrypto, target_alg: SigningAlg) -> (&str, &str) {
+    c.public_jwks()
+        .iter()
+        .find_map(|jwk| match jwk {
+            PublicJwk::Akp { kid, alg, pub_key } if *alg == target_alg => {
+                Some((kid.as_str(), pub_key.as_str()))
+            }
+            _ => None,
+        })
+        .expect("expected AKP JWK for algorithm")
+}
+
+#[test]
+fn ml_dsa_44_and_65_roundtrip_emits_rfc9964_akp_thumbprint_and_valid_sizes() {
+    let (id, username) = user();
+    let c = crypto();
+    let replica = crypto();
+    assert_eq!(
+        c.public_jwks(),
+        replica.public_jwks(),
+        "stateless HA replicas must derive identical JWKs and kids"
+    );
+
+    for (alg, expected_pub_len, expected_sig_len) in [
+        (
+            SigningAlg::MlDsa44,
+            ML_DSA_44_PUBLIC_KEY_LEN,
+            ML_DSA_44_SIGNATURE_LEN,
+        ),
+        (
+            SigningAlg::MlDsa65,
+            ML_DSA_65_PUBLIC_KEY_LEN,
+            ML_DSA_65_SIGNATURE_LEN,
+        ),
+    ] {
+        let (kid, pub_key) = find_akp_jwk(&c, alg);
+        assert_eq!(
+            BASE64_URL_SAFE_NO_PAD.decode(pub_key).unwrap().len(),
+            expected_pub_len
+        );
+        assert_eq!(kid, akp_jwk_thumbprint(alg, pub_key));
+
+        let claims = sample_access_claims(id, username);
+        let token = c.encode_access_with_alg(&claims, alg).unwrap();
+        let header = decode_raw_header(&token);
+        assert_eq!(header["alg"], alg.as_str());
+        assert_eq!(header["typ"], "JWT");
+        assert_eq!(header["kid"], kid);
+
+        let sig_b64 = token.split('.').nth(2).unwrap();
+        assert_eq!(
+            BASE64_URL_SAFE_NO_PAD.decode(sig_b64).unwrap().len(),
+            expected_sig_len
+        );
+
+        let decoded = c.decode_access(&token).unwrap();
+        assert_eq!(decoded.sub, id);
+        assert_eq!(decoded.username, username);
+        assert_eq!(decoded.iss, ISSUER);
+        assert_eq!(decoded.aud, AUDIENCE);
+
+        // OAuth tokens (`at+jwt` access + `JWT` id_token) sign with client's ML-DSA alg.
+        let oauth = c
+            .build_oauth_tokens(&domain_auth::OAuthTokenParams {
+                user_id: id,
+                username,
+                client_id: "pq-client",
+                signing_alg: alg,
+                family_id: "fam-pq",
+                nonce: Some("nonce-pq"),
+            })
+            .unwrap();
+        let access_hdr = decode_raw_header(&oauth.access_token);
+        assert_eq!(access_hdr["alg"], alg.as_str());
+        assert_eq!(access_hdr["typ"], "at+jwt");
+        assert_eq!(access_hdr["kid"], kid);
+        assert!(c.decode_access(&oauth.access_token).is_err());
+
+        let id_decoded = c.decode_id_token_hint(&oauth.id_token).unwrap();
+        assert_eq!(id_decoded.sub, id);
+        assert_eq!(id_decoded.aud, "pq-client");
+        assert_eq!(id_decoded.nonce.as_deref(), Some("nonce-pq"));
+    }
+}
+
+#[test]
+fn ml_dsa_key_rotation_verifies_previous_kid_while_retained_and_rejects_after_retirement() {
+    let (id, username) = user();
+    let claims = sample_access_claims(id, username);
+
+    let before_rotation = JwtCrypto::from_secrets(PREVIOUS_SECRET, &[], ISSUER, AUDIENCE).unwrap();
+    let during_rotation =
+        JwtCrypto::from_secrets(ACTIVE_SECRET, &[PREVIOUS_SECRET], ISSUER, AUDIENCE).unwrap();
+    let after_retirement = JwtCrypto::from_secrets(ACTIVE_SECRET, &[], ISSUER, AUDIENCE).unwrap();
+
+    for alg in [SigningAlg::MlDsa44, SigningAlg::MlDsa65] {
+        let old_token = before_rotation
+            .encode_access_with_alg(&claims, alg)
+            .unwrap();
+        let old_kid = decode_raw_header(&old_token)["kid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let decoded_old = during_rotation
+            .decode_access(&old_token)
+            .expect("previous ML-DSA kid must verify while retained");
+        assert_eq!(decoded_old.sub, id);
+
+        let new_token = during_rotation
+            .encode_access_with_alg(&claims, alg)
+            .unwrap();
+        let new_kid = decode_raw_header(&new_token)["kid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(new_kid, old_kid);
+        assert!(during_rotation.decode_access(&new_token).is_ok());
+
+        assert!(
+            after_retirement.decode_access(&old_token).is_err(),
+            "retired {alg} kid must be rejected"
+        );
+        assert!(after_retirement.decode_access(&new_token).is_ok());
+    }
+}
+
+#[test]
+fn ml_dsa_rejects_tampering_expiry_and_algorithm_confusion() {
+    let (id, username) = user();
+    let c = crypto();
+    let claims = sample_access_claims(id, username);
+
+    let ml44_token = c
+        .encode_access_with_alg(&claims, SigningAlg::MlDsa44)
+        .unwrap();
+    let ml65_token = c
+        .encode_access_with_alg(&claims, SigningAlg::MlDsa65)
+        .unwrap();
+
+    // 1. Tampered ML-DSA signature rejected.
+    for token in [&ml44_token, &ml65_token] {
+        let mut parts: Vec<&str> = token.split('.').collect();
+        let mut sig_bytes = BASE64_URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        sig_bytes[0] ^= 0xff;
+        let bad_sig = BASE64_URL_SAFE_NO_PAD.encode(sig_bytes);
+        parts[2] = &bad_sig;
+        assert!(c.decode_access(&parts.join(".")).is_err());
+    }
+
+    // 2. Expired ML-DSA token rejected.
+    let mut expired_claims = sample_access_claims(id, username);
+    expired_claims.exp = expired_claims.iat - 120;
+    let expired_ml44 = c
+        .encode_access_with_alg(&expired_claims, SigningAlg::MlDsa44)
+        .unwrap();
+    assert!(c.decode_access(&expired_ml44).is_err());
+
+    // 3. Algorithm confusion with REAL, cryptographically valid signatures:
+    //    derive the active Ed25519 and ML-DSA-44 signing keys directly via HKDF,
+    //    sign spoofed headers carrying mismatched `alg` values, verify each raw
+    //    signature IS valid under its true public key (negative control), and
+    //    assert `decode_access` rejects every one.
+    let PublicJwk::Okp {
+        kid: ed_kid,
+        x: ed_x,
+        ..
+    } = &c.public_jwks()[0]
+    else {
+        panic!("expected Ed25519 OKP key");
+    };
+    let (ml44_kid, ml44_pub) = find_akp_jwk(&c, SigningAlg::MlDsa44);
+    let (ml65_kid, _) = find_akp_jwk(&c, SigningAlg::MlDsa65);
+
+    let hk = Hkdf::<Sha256>::new(None, ACTIVE_SECRET);
+    let mut ed_seed = [0u8; 32];
+    hk.expand(b"access-token", &mut ed_seed).unwrap();
+    let ed_signing_key = SigningKey::from_bytes(&ed_seed);
+    let ed_verifying_key = ed_signing_key.verifying_key();
+    assert_eq!(
+        BASE64_URL_SAFE_NO_PAD.encode(ed_verifying_key.to_bytes()),
+        *ed_x
+    );
+
+    use aws_lc_rs::signature::{
+        KeyPair, ML_DSA_44, ML_DSA_44_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
+    };
+
+    let mut ml44_seed = [0u8; 32];
+    hk.expand(b"access-token-ml-dsa-44", &mut ml44_seed)
+        .unwrap();
+    let ml44_kp = PqdsaKeyPair::from_seed(&ML_DSA_44_SIGNING, &ml44_seed).unwrap();
+    let ml44_pub_bytes = BASE64_URL_SAFE_NO_PAD.decode(ml44_pub).unwrap();
+    assert_eq!(ml44_kp.public_key().as_ref(), ml44_pub_bytes.as_slice());
+
+    let payload_b64 = BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+
+    // 3a. Valid ML-DSA-44 signature over headers claiming `alg: "ML-DSA-65"` or `alg: "EdDSA"`
+    //     while carrying `ml44_kid` (or `ml65_kid` / `ed_kid`).
+    for (spoofed_alg, spoofed_kid) in [
+        ("ML-DSA-65", ml44_kid),
+        ("EdDSA", ml44_kid),
+        ("ML-DSA-65", ml65_kid),
+        ("EdDSA", ed_kid.as_str()),
+    ] {
+        let hdr = serde_json::json!({ "typ": "JWT", "alg": spoofed_alg, "kid": spoofed_kid });
+        let hdr_b64 = BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&hdr).unwrap());
+        let signing_input = format!("{hdr_b64}.{payload_b64}");
+        let mut sig = [0u8; ML_DSA_44_SIGNATURE_LEN];
+        let written = ml44_kp.sign(signing_input.as_bytes(), &mut sig).unwrap();
+        assert_eq!(written, ML_DSA_44_SIGNATURE_LEN);
+
+        // Negative control: the raw ML-DSA-44 signature IS cryptographically valid.
+        UnparsedPublicKey::new(&ML_DSA_44, &ml44_pub_bytes)
+            .verify(signing_input.as_bytes(), &sig)
+            .expect("negative control: raw ML-DSA-44 signature must verify under active key");
+
+        let confused_token = format!("{signing_input}.{}", BASE64_URL_SAFE_NO_PAD.encode(sig));
+        assert!(
+            c.decode_access(&confused_token).is_err(),
+            "ML-DSA-44 signature spoofed as ({spoofed_alg}, {spoofed_kid}) must be rejected"
+        );
+    }
+
+    // 3b. Valid Ed25519 signature over headers claiming `alg: "ML-DSA-44"` / `"ML-DSA-65"`
+    //     carrying `ed_kid` (and `alg: "EdDSA"` carrying `ml44_kid`).
+    for (spoofed_alg, spoofed_kid) in [
+        ("ML-DSA-44", ed_kid.as_str()),
+        ("ML-DSA-65", ed_kid.as_str()),
+        ("EdDSA", ml44_kid),
+    ] {
+        use ed25519_dalek::{Signer, Verifier};
+
+        let hdr = serde_json::json!({ "typ": "JWT", "alg": spoofed_alg, "kid": spoofed_kid });
+        let hdr_b64 = BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&hdr).unwrap());
+        let signing_input = format!("{hdr_b64}.{payload_b64}");
+        let sig = ed_signing_key.sign(signing_input.as_bytes());
+
+        // Negative control: the raw Ed25519 signature IS cryptographically valid.
+        ed_verifying_key
+            .verify(signing_input.as_bytes(), &sig)
+            .expect("negative control: raw Ed25519 signature must verify under active key");
+
+        let confused_token = format!(
+            "{signing_input}.{}",
+            BASE64_URL_SAFE_NO_PAD.encode(sig.to_bytes())
+        );
+        assert!(
+            c.decode_access(&confused_token).is_err(),
+            "Ed25519 signature spoofed as ({spoofed_alg}, {spoofed_kid}) must be rejected"
+        );
+    }
+
+    // 4. HS256 confusion using ML-DSA public key bytes as HMAC secret.
+    let mut hmac_hdr = Header::new(Algorithm::HS256);
+    hmac_hdr.typ = Some("JWT".to_string());
+    hmac_hdr.kid = Some(ml44_kid.to_owned());
+    let hmac_key = EncodingKey::from_secret(&ml44_pub_bytes).unwrap();
+    let forged_hmac = encode(&hmac_hdr, &claims, &hmac_key).unwrap();
+    assert!(c.decode_access(&forged_hmac).is_err());
+}
+
+#[test]
+fn akp_jwk_thumbprint_uses_rfc9964_canonical_lexicographic_json() {
+    // Independent verification of RFC 9964 §6 / RFC 7638 §3.3 canonical JSON:
+    // {"alg":"ML-DSA-65","kty":"AKP","pub":"AQID"}
+    use sha2::Digest;
+    let canonical = br#"{"alg":"ML-DSA-65","kty":"AKP","pub":"AQID"}"#;
+    let expected = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(canonical));
+    assert_eq!(akp_jwk_thumbprint(SigningAlg::MlDsa65, "AQID"), expected);
+}
+
+#[test]
+fn decode_id_token_hint_rejects_at_jwt_and_jws_rejects_empty_crit_and_oversized_inputs() {
+    let (id, username) = user();
+    let c = crypto();
+
+    // Even if an `at+jwt` token carried valid `IdTokenClaims` JSON, `decode_id_token_hint`
+    // MUST reject it because `typ` is not `"JWT"`.
+    let oauth = c
+        .build_oauth_tokens(&domain_auth::OAuthTokenParams {
+            user_id: id,
+            username,
+            client_id: "pq-client",
+            signing_alg: SigningAlg::MlDsa44,
+            family_id: "fam-1",
+            nonce: None,
+        })
+        .unwrap();
+    assert!(c.decode_id_token_hint(&oauth.access_token).is_err());
+
+    // RFC 7515 §4.1.11: empty `crit: []` header is rejected.
+    let (ml44_kid, _) = find_akp_jwk(&c, SigningAlg::MlDsa44);
+    let claims = sample_access_claims(id, username);
+    let empty_crit_hdr = serde_json::json!({
+        "typ": "JWT",
+        "alg": "ML-DSA-44",
+        "kid": ml44_kid,
+        "crit": [],
+    });
+    let hdr_b64 = BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&empty_crit_hdr).unwrap());
+    let payload_b64 = BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+    let empty_crit_tok = format!(
+        "{hdr_b64}.{payload_b64}.{}",
+        BASE64_URL_SAFE_NO_PAD.encode([0u8; ML_DSA_44_SIGNATURE_LEN])
+    );
+    assert!(c.decode_access(&empty_crit_tok).is_err());
+
+    // Oversized header (> 1 KiB) and oversized token (> 16 KiB) rejected before decode.
+    let huge_hdr = "a".repeat(1025);
+    assert!(
+        c.decode_access(&format!("{huge_hdr}.{payload_b64}.sig"))
+            .is_err()
+    );
+    let huge_tok = format!("a.{}.c", "b".repeat(17 * 1024));
+    assert!(c.decode_access(&huge_tok).is_err());
 }

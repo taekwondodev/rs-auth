@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use domain_auth::{
     AccessMode, AccessTokenClaims, AdminApiKey, AuthCodeConsumeOutcome, AuthRepository,
@@ -495,13 +496,21 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
     );
     assert_eq!(
         discovery["id_token_signing_alg_values_supported"],
-        serde_json::json!(["EdDSA"])
+        serde_json::json!(["EdDSA", "ML-DSA-44", "ML-DSA-65"])
     );
 
-    // 2. Fetch public keys from /.well-known/jwks.json.
+    // 2. Fetch public keys from /.well-known/jwks.json (1 OKP + 2 AKP for active generation).
     let jwks_json = get_json(&mut router, "/.well-known/jwks.json").await;
+    let raw_keys = jwks_json["keys"].as_array().expect("keys array");
+    assert_eq!(raw_keys.len(), 3);
+    assert_eq!(raw_keys[0]["kty"], "OKP");
+    assert_eq!(raw_keys[1]["kty"], "AKP");
+    assert_eq!(raw_keys[1]["alg"], "ML-DSA-44");
+    assert_eq!(raw_keys[2]["kty"], "AKP");
+    assert_eq!(raw_keys[2]["alg"], "ML-DSA-65");
+
     let jwks: JwkSet = serde_json::from_value(jwks_json).expect("valid RFC 7517 JwkSet");
-    assert_eq!(jwks.keys.len(), 1);
+    assert_eq!(jwks.keys.len(), 3);
 
     // 3. Mint an access token and verify it statelessly using the published JWK.
     let pair = jwt.generate_token_pair(user_id, "alice");
@@ -523,12 +532,12 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
         .access_token;
     let old_kid = decode_header(&*old_token).unwrap().kid.unwrap();
 
-    // During rotation: both active and previous keys are published in JWKS.
+    // During rotation: both active and previous keys are published in JWKS (3 algs x 2 generations).
     let (mut rotated_router, rotated_jwt) = build_app(ACTIVE_SECRET, &[PREVIOUS_SECRET]);
     let rotated_jwks: JwkSet =
         serde_json::from_value(get_json(&mut rotated_router, "/.well-known/jwks.json").await)
             .unwrap();
-    assert_eq!(rotated_jwks.keys.len(), 2);
+    assert_eq!(rotated_jwks.keys.len(), 6);
 
     let new_token = rotated_jwt
         .generate_token_pair(user_id, "alice")
@@ -541,7 +550,7 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
     let retired_jwks: JwkSet =
         serde_json::from_value(get_json(&mut retired_router, "/.well-known/jwks.json").await)
             .unwrap();
-    assert_eq!(retired_jwks.keys.len(), 1);
+    assert_eq!(retired_jwks.keys.len(), 3);
     assert!(retired_jwks.find(&old_kid).is_none());
     assert!(retired_jwt.validate_access(&old_token).await.is_err());
     verify_token_against_jwks(&new_token, &retired_jwks, PUBLIC_URL);
@@ -702,4 +711,211 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
         verifier.verify(id_token).await,
         Err(rs_auth_verifier::VerifierError::InvalidTokenType)
     ));
+}
+
+#[tokio::test]
+async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
+    struct RouterJwksFetcher(serde_json::Value);
+    impl rs_auth_verifier::JwksFetcher for RouterJwksFetcher {
+        async fn fetch_jwks(
+            &self,
+        ) -> Result<rs_auth_verifier::Jwks, rs_auth_verifier::VerifierError> {
+            let bytes = serde_json::to_vec(&self.0).unwrap();
+            rs_auth_verifier::Jwks::from_json_slice(&bytes)
+        }
+    }
+
+    let (mut router, repo, jwt) = build_app_with_repo(ACTIVE_SECRET, &[PREVIOUS_SECRET]);
+    let user_id = UserId::from(Uuid::new_v4());
+    let now = Utc::now();
+
+    repo.users.lock().unwrap().insert(
+        user_id,
+        User {
+            id: user_id,
+            username: "alice".into(),
+            status: "active".into(),
+            created_at: now,
+            updated_at: now,
+            is_active: true,
+        },
+    );
+
+    let jwks_raw = get_json(&mut router, "/.well-known/jwks.json").await;
+    let pkce_verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let pkce_challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    for (client_id, alg) in [
+        ("pq-client-44", SigningAlg::MlDsa44),
+        ("pq-client-65", SigningAlg::MlDsa65),
+    ] {
+        repo.clients.lock().unwrap().insert(
+            client_id.to_owned(),
+            OAuthClient {
+                client_id: client_id.into(),
+                name: format!("PQ Client ({alg})"),
+                redirect_uris: vec!["https://pq.example.com/callback".into()],
+                post_logout_redirect_uris: vec![],
+                access_mode: AccessMode::Open,
+                client_type: ClientType::Public,
+                signing_alg: alg,
+                client_secret_hash: None,
+                created_at: now,
+                updated_at: now,
+            },
+        );
+
+        let sso_pair = jwt.generate_token_pair(user_id, "alice");
+        let auth_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fpq.example.com%2Fcallback&code_challenge={pkce_challenge}&code_challenge_method=S256&state=st-pq&nonce=nonce-pq"
+            ))
+            .header(
+                header::COOKIE,
+                format!("refresh_token={}", sso_pair.refresh_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        std::future::poll_fn(|cx| {
+            <axum::Router as Service<Request<Body>>>::poll_ready(&mut router, cx)
+        })
+        .await
+        .unwrap();
+        let auth_resp = router.call(auth_req).await.unwrap();
+        assert_eq!(auth_resp.status(), StatusCode::FOUND);
+        let loc = auth_resp
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let code = loc
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+
+        let token_req = Request::builder()
+            .method(Method::POST)
+            .uri("/oauth/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!(
+                "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fpq.example.com%2Fcallback&code_verifier={pkce_verifier}"
+            )))
+            .unwrap();
+        std::future::poll_fn(|cx| {
+            <axum::Router as Service<Request<Body>>>::poll_ready(&mut router, cx)
+        })
+        .await
+        .unwrap();
+        let token_resp = router.call(token_req).await.unwrap();
+        assert_eq!(token_resp.status(), StatusCode::OK);
+        let token_bytes = axum::body::to_bytes(token_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let token_json: serde_json::Value = serde_json::from_slice(&token_bytes).unwrap();
+        let access_token = token_json["access_token"].as_str().unwrap();
+        let id_token = token_json["id_token"].as_str().unwrap();
+
+        let decode_raw_header = |jwt_str: &str| -> serde_json::Value {
+            let hdr_b64 = jwt_str.split('.').next().expect("JWS header segment");
+            let hdr_bytes = URL_SAFE_NO_PAD
+                .decode(hdr_b64)
+                .expect("valid base64url JWS header");
+            serde_json::from_slice(&hdr_bytes).expect("valid JSON JWS header")
+        };
+
+        // Locate active and previous `kty: "AKP"` kids for `alg` in the live JWKS.
+        let akp_kids: Vec<&str> = jwks_raw["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|k| k["kty"] == "AKP" && k["alg"] == alg.as_str())
+            .map(|k| k["kid"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            akp_kids.len(),
+            2,
+            "expected active + previous AKP JWKs for {alg}"
+        );
+        let active_akp_kid = akp_kids[0];
+        let previous_akp_kid = akp_kids[1];
+
+        // Assert minted tokens actually use the client's configured ML-DSA algorithm,
+        // expected typ, and active AKP kid.
+        let access_hdr = decode_raw_header(access_token);
+        assert_eq!(access_hdr["alg"], alg.as_str());
+        assert_eq!(access_hdr["typ"], "at+jwt");
+        assert_eq!(access_hdr["kid"], active_akp_kid);
+
+        let id_hdr = decode_raw_header(id_token);
+        assert_eq!(id_hdr["alg"], alg.as_str());
+        assert_eq!(id_hdr["typ"], "JWT");
+        assert_eq!(id_hdr["kid"], active_akp_kid);
+
+        // Access token verifies statelessly through rs-auth-verifier against live AKP JWKS.
+        let verifier = rs_auth_verifier::JwksVerifier::with_fetcher(
+            rs_auth_verifier::VerifierConfig::new(PUBLIC_URL, client_id).unwrap(),
+            RouterJwksFetcher(jwks_raw.clone()),
+        );
+        let verified = verifier
+            .verify(access_token)
+            .await
+            .unwrap_or_else(|e| panic!("rs-auth-verifier failed for {alg}: {e}"));
+        assert_eq!(verified.sub.into_inner(), user_id.into_inner());
+        assert_eq!(verified.username(), "alice");
+        assert_eq!(verified.audience(), client_id);
+        assert_eq!(verified.issuer(), PUBLIC_URL);
+
+        // ID token verifies via decode_id_token_hint and is rejected by rs-auth-verifier (wrong typ).
+        let id_claims = jwt
+            .decode_id_token_hint(id_token)
+            .unwrap_or_else(|e| panic!("decode_id_token_hint failed for {alg}: {e}"));
+        assert_eq!(id_claims.sub, user_id);
+        assert_eq!(id_claims.aud, client_id);
+        assert_eq!(id_claims.nonce.as_deref(), Some("nonce-pq"));
+        assert!(matches!(
+            verifier.verify(id_token).await,
+            Err(rs_auth_verifier::VerifierError::InvalidTokenType)
+        ));
+
+        // OAuth at+jwt token must never be accepted as a central SSO access token.
+        assert!(jwt.validate_access(access_token).await.is_err());
+
+        // Previous-generation ML-DSA token verifies against the rotated JWKS and fails once retired.
+        let (_, pre_rotation_jwt) = build_app(PREVIOUS_SECRET, &[]);
+        let old_tokens = pre_rotation_jwt
+            .generate_oauth_tokens(&OAuthTokenParams {
+                user_id,
+                username: "alice",
+                client_id,
+                signing_alg: alg,
+                family_id: "fam-old",
+                nonce: None,
+            })
+            .unwrap();
+        let old_hdr = decode_raw_header(&old_tokens.access_token);
+        assert_eq!(old_hdr["alg"], alg.as_str());
+        assert_eq!(old_hdr["typ"], "at+jwt");
+        assert_eq!(old_hdr["kid"], previous_akp_kid);
+        verifier
+            .verify(&old_tokens.access_token)
+            .await
+            .expect("previous-generation ML-DSA access token verifies during rotation");
+
+        let (mut retired_router, _) = build_app(ACTIVE_SECRET, &[]);
+        let retired_jwks_raw = get_json(&mut retired_router, "/.well-known/jwks.json").await;
+        let retired_verifier = rs_auth_verifier::JwksVerifier::with_fetcher(
+            rs_auth_verifier::VerifierConfig::new(PUBLIC_URL, client_id).unwrap(),
+            RouterJwksFetcher(retired_jwks_raw),
+        );
+        assert!(matches!(
+            retired_verifier.verify(&old_tokens.access_token).await,
+            Err(rs_auth_verifier::VerifierError::UnknownKeyId)
+        ));
+    }
 }

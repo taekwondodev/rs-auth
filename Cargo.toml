@@ -75,6 +75,7 @@ utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 prometheus = "0.14.0"
 axum-prometheus = "0.10.1"
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
+aws-lc-rs = "1.19.0"
 time = { version = "0.3.55", features = ["macros"] }
 rs-repository-utils = { git = "https://github.com/taekwondodev/rs-repository-utils", branch = "main" }
 hkdf = "0.13"
@@ -118,6 +119,7 @@ infra-jwt = { workspace = true }
 http = { workspace = true }
 
 [dev-dependencies]
+base64 = { workspace = true }
 chrono = { workspace = true }
 jsonwebtoken = { workspace = true }
 rs-auth-verifier = { workspace = true, features = ["axum"] }

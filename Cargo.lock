@@ -1583,6 +1583,7 @@ name = "infra-jwt"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "chrono",
  "domain-auth",
@@ -1591,6 +1592,8 @@ dependencies = [
  "jsonwebtoken",
  "redis",
  "rs-repository-utils",
+ "serde",
+ "serde_json",
  "sha2",
  "tokio",
  "tracing",
@@ -2870,6 +2873,7 @@ dependencies = [
 name = "rs-auth-verifier"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "ed25519-dalek",
@@ -2905,6 +2909,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "domain-auth",
  "http 1.0.0",

@@ -624,14 +624,14 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     assert!(fetched.get("client_secret").is_none());
     assert!(fetched.get("client_secret_hash").is_none());
 
-    // PATCH updates access_mode and name.
+    // PATCH updates access_mode, name, and signing_alg (including ML-DSA-65).
     let patch_req = Request::builder()
         .method(Method::PATCH)
         .uri("/v1/admin/clients/web-app")
         .header(header::AUTHORIZATION, format!("Bearer {VALID_ADMIN_KEY}"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            r#"{"name":"Web App Updated","access_mode":"open"}"#,
+            r#"{"name":"Web App Updated","access_mode":"open","signing_alg":"ML-DSA-65"}"#,
         ))
         .unwrap();
     let patch_resp = send(&mut internal, patch_req).await;
@@ -639,6 +639,27 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     let patched = body_json(patch_resp).await;
     assert_eq!(patched["name"], "Web App Updated");
     assert_eq!(patched["access_mode"], "open");
+    assert_eq!(patched["signing_alg"], "ML-DSA-65");
+
+    // Creating a client with ML-DSA-44 succeeds and persists signing_alg.
+    let create_pq_req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/admin/clients")
+        .header(header::AUTHORIZATION, format!("Bearer {VALID_ADMIN_KEY}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{
+                "client_id": "pq-app",
+                "name": "PQ App",
+                "redirect_uris": ["https://pq.example.com/callback"],
+                "signing_alg": "ML-DSA-44"
+            }"#,
+        ))
+        .unwrap();
+    let create_pq_resp = send(&mut internal, create_pq_req).await;
+    assert_eq!(create_pq_resp.status(), StatusCode::CREATED);
+    let created_pq = body_json(create_pq_resp).await;
+    assert_eq!(created_pq["signing_alg"], "ML-DSA-44");
 
     // Empty PATCH is rejected with 400.
     let empty_patch_req = Request::builder()

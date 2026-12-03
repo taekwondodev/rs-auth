@@ -243,8 +243,8 @@ pub struct JwksResponse {
 
 /// Public JWK entry serialized for `GET /.well-known/jwks.json`.
 ///
-/// Internally tagged by `kty` so `OKP` (`Ed25519`) and future RFC 9964 `AKP`
-/// (`ML-DSA`) entries serialize with their exact RFC field sets.
+/// Internally tagged by `kty` so `OKP` (`Ed25519`) and RFC 9964 `AKP`
+/// (`ML-DSA-44` / `ML-DSA-65`) entries serialize with their exact RFC field sets.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 #[serde(tag = "kty")]
@@ -269,6 +269,22 @@ pub enum JwkResponse {
         )]
         x: String,
     },
+    #[serde(rename = "AKP")]
+    Akp {
+        #[serde(rename = "use")]
+        #[cfg_attr(feature = "openapi", schema(example = "sig"))]
+        key_use: &'static str,
+        #[cfg_attr(feature = "openapi", schema(example = "ML-DSA-65"))]
+        alg: &'static str,
+        #[cfg_attr(
+            feature = "openapi",
+            schema(example = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k")
+        )]
+        kid: String,
+        #[serde(rename = "pub")]
+        #[cfg_attr(feature = "openapi", schema(example = "AQIDBAUGBwgJCgsMDQ4PEA"))]
+        pub_key: String,
+    },
 }
 
 impl From<&domain_auth::PublicJwk> for JwkResponse {
@@ -280,6 +296,12 @@ impl From<&domain_auth::PublicJwk> for JwkResponse {
                 alg: alg.as_str(),
                 kid: kid.clone(),
                 x: x.clone(),
+            },
+            domain_auth::PublicJwk::Akp { kid, alg, pub_key } => Self::Akp {
+                key_use: "sig",
+                alg: alg.as_str(),
+                kid: kid.clone(),
+                pub_key: pub_key.clone(),
             },
         }
     }
@@ -328,7 +350,10 @@ pub struct OidcConfigurationResponse {
     pub subject_types_supported: Vec<&'static str>,
     #[cfg_attr(feature = "openapi", schema(example = json!(["S256"])))]
     pub code_challenge_methods_supported: Vec<&'static str>,
-    #[cfg_attr(feature = "openapi", schema(example = json!(["EdDSA"])))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = json!(["EdDSA", "ML-DSA-44", "ML-DSA-65"]))
+    )]
     pub id_token_signing_alg_values_supported: Vec<&'static str>,
 }
 
