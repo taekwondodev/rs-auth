@@ -76,20 +76,7 @@ curl http://localhost:8080/.well-known/openid-configuration
 
 The last command returns the discovery document once the service is up. Stop it with `docker compose down`.
 
-<details>
-<summary>Back up and restore (with automatic GDPR erasure replay)</summary>
-
-```sh
-docker compose run --rm backup /bin/server backup
-docker compose stop server backup
-docker compose run --rm backup /bin/server restore /var/backups/rs-auth/<backup-file>.pgdump.enc
-docker compose start server backup
-```
-
-</details>
-
-<details>
-<summary>Sign in to the demo app</summary>
+## Sign in to the demo app
 
 ```sh
 VERIFIER=$(openssl rand -hex 32)
@@ -109,8 +96,6 @@ curl http://localhost:8080/oauth/token \
   -d code_verifier=$VERIFIER \
   -d code=PASTE_CODE_HERE
 ```
-
-</details>
 
 ## Use it in your app
 
@@ -144,6 +129,17 @@ export async function handleCallback() {
 ```
 
 On the backend, verify tokens with the [Rust verifier](crates/rs-auth-verifier/README.md) or any JWT library that supports EdDSA and JWKS.
+
+## Back up and restore
+
+Scheduled AES-256-GCM PostgreSQL backups run automatically via the `backup` service with retention pruning. Run a manual backup or restore with automatic GDPR erasure replay:
+
+```sh
+docker compose run --rm backup /bin/server backup
+docker compose stop server backup
+docker compose run --rm backup /bin/server restore /var/backups/rs-auth/<backup-file>.pgdump.enc
+docker compose start server backup
+```
 
 ## Documentation
 
