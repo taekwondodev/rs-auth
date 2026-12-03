@@ -1,4 +1,5 @@
 import { createPkcePair, generateNonce, generateState } from "./pkce.ts";
+import { stripTrailingChar } from "./strings.ts";
 
 export interface OAuthClientConfig {
   /** Base URL of the central `rs-auth` instance (e.g. `https://auth.example.com`). */
@@ -88,7 +89,7 @@ export class OAuthError extends Error {
 const LEADING_URI_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 
 function normalizeBaseUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  const trimmed = stripTrailingChar(baseUrl.trim(), "/");
   if (!trimmed) {
     throw new Error("authBaseUrl cannot be empty");
   }
@@ -266,12 +267,12 @@ export class OAuthClient {
   ): Promise<AuthorizeRequest> {
     const pkce = await createPkcePair();
     const state = generateState();
-    const nonce =
-      options.nonce === true
-        ? generateNonce()
-        : typeof options.nonce === "string"
-          ? options.nonce
-          : undefined;
+    let nonce: string | undefined;
+    if (options.nonce === true) {
+      nonce = generateNonce();
+    } else if (typeof options.nonce === "string") {
+      nonce = options.nonce;
+    }
 
     const url = buildAuthorizeUrl({
       authBaseUrl: this.authBaseUrl,

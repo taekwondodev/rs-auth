@@ -124,12 +124,25 @@
    */
   function hasControlChar(value) {
     for (let i = 0; i < value.length; i += 1) {
-      const code = value.charCodeAt(i);
-      if (code <= 0x1f || code === 0x7f) {
+      const code = value.codePointAt(i);
+      if (code !== undefined && (code <= 0x1f || code === 0x7f)) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * @param {string} value
+   * @param {string} ch
+   * @returns {string}
+   */
+  function stripTrailingChar(value, ch) {
+    let end = value.length;
+    while (end > 0 && value[end - 1] === ch) {
+      end -= 1;
+    }
+    return end === value.length ? value : value.slice(0, end);
   }
 
   /**
@@ -161,13 +174,13 @@
    * @returns {Uint8Array<ArrayBuffer>}
    */
   function base64UrlToBytes(input) {
-    const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
+    const normalized = input.replaceAll("-", "+").replaceAll("_", "/");
     const pad = (4 - (normalized.length % 4)) % 4;
     const binary = window.atob(normalized + "=".repeat(pad));
     const buffer = new ArrayBuffer(binary.length);
     const bytes = new Uint8Array(buffer);
     for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
+      bytes[i] = binary.codePointAt(i) ?? 0;
     }
     return bytes;
   }
@@ -180,9 +193,9 @@
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     let binary = "";
     for (const byte of bytes) {
-      binary += String.fromCharCode(byte);
+      binary += String.fromCodePoint(byte);
     }
-    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    return stripTrailingChar(window.btoa(binary).replaceAll("+", "-").replaceAll("/", "_"), "=");
   }
 
   function assertWebAuthnSupported() {
@@ -394,7 +407,7 @@
         });
         const credential = await navigator.credentials.get(prepareRequestOptions(begin.options));
         if (!(credential instanceof PublicKeyCredential)) {
-          throw new Error("Passkey sign-in was cancelled.");
+          throw new TypeError("Passkey sign-in was cancelled.");
         }
         await apiJson("/v1/auth/login/finish", {
           method: "POST",
@@ -440,7 +453,7 @@
           prepareCreationOptions(begin.options),
         );
         if (!(credential instanceof PublicKeyCredential)) {
-          throw new Error("Passkey creation was cancelled.");
+          throw new TypeError("Passkey creation was cancelled.");
         }
         /** @type {Record<string, unknown>} */
         const payload = {
@@ -502,7 +515,7 @@
           prepareCreationOptions(begin.options),
         );
         if (!(credential instanceof PublicKeyCredential)) {
-          throw new Error("Passkey enrollment was cancelled.");
+          throw new TypeError("Passkey enrollment was cancelled.");
         }
         /** @type {Record<string, unknown>} */
         const payload = {
@@ -530,6 +543,22 @@
         setFormBusy(form, false);
       }
     });
+  }
+
+  function redirectToLogin() {
+    window.location.assign(`/login?return_to=${encodeURIComponent("/account/credentials")}`);
+  }
+
+  /**
+   * @param {string | null | undefined} iso
+   * @returns {string}
+   */
+  function formatDate(iso) {
+    if (!iso) {
+      return "Never";
+    }
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
   }
 
   function initCredentials() {
@@ -564,10 +593,6 @@
       }
     }
 
-    function redirectToLogin() {
-      window.location.assign(`/login?return_to=${encodeURIComponent("/account/credentials")}`);
-    }
-
     /**
      * @returns {Promise<string>}
      */
@@ -589,53 +614,38 @@
     }
 
     /**
+     * @returns {Promise<string>}
+     */
+    async function refreshOrRedirect() {
+      try {
+        return await refreshAccessToken();
+      } catch (err) {
+        if (errorStatus(err) === 401) {
+          redirectToLogin();
+        }
+        throw err;
+      }
+    }
+
+    /**
      * @template T
      * @param {string} path
      * @param {ApiOptions} [opts]
      * @returns {Promise<T>}
      */
     async function authedJson(path, opts) {
-      let tokenUsed = accessToken;
-      if (!tokenUsed) {
-        try {
-          tokenUsed = await refreshAccessToken();
-        } catch (err) {
-          if (errorStatus(err) === 401) {
-            redirectToLogin();
-          }
-          throw err;
-        }
-      }
+      let tokenUsed = accessToken || (await refreshOrRedirect());
       try {
         return await apiJson(path, { ...opts, token: tokenUsed });
       } catch (err) {
         if (errorStatus(err) !== 401) {
           throw err;
         }
-        try {
-          const latestAccessToken = accessToken;
-          const rotatedByConcurrentCall = latestAccessToken && latestAccessToken !== tokenUsed;
-          tokenUsed = rotatedByConcurrentCall ? latestAccessToken : await refreshAccessToken();
-        } catch (refreshErr) {
-          if (errorStatus(refreshErr) === 401) {
-            redirectToLogin();
-          }
-          throw refreshErr;
-        }
+        const latestAccessToken = accessToken;
+        const rotatedByConcurrentCall = latestAccessToken && latestAccessToken !== tokenUsed;
+        tokenUsed = rotatedByConcurrentCall ? latestAccessToken : await refreshOrRedirect();
         return apiJson(path, { ...opts, token: tokenUsed });
       }
-    }
-
-    /**
-     * @param {string | null | undefined} iso
-     * @returns {string}
-     */
-    function formatDate(iso) {
-      if (!iso) {
-        return "Never";
-      }
-      const d = new Date(iso);
-      return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
     }
 
     /**
@@ -738,7 +748,7 @@
             prepareCreationOptions(begin.options),
           );
           if (!(credential instanceof PublicKeyCredential)) {
-            throw new Error("Passkey enrollment was cancelled.");
+            throw new TypeError("Passkey enrollment was cancelled.");
           }
           /** @type {Record<string, unknown>} */
           const payload = {

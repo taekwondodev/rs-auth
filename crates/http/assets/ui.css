@@ -275,7 +275,7 @@ a:hover {
 .cred-name {
   font-weight: 600;
   font-size: 0.95rem;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .cred-dates {

@@ -5,6 +5,7 @@
 //! belongs in the doc comment of the Rust constant that embeds them.
 //! Applied migrations under `migrations/` are immutable and therefore exempt.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -68,7 +69,7 @@ fn files_under(directory: &Path, extension: &str) -> Vec<PathBuf> {
 
 fn is_skipped_directory(path: &Path) -> bool {
     path.file_name()
-        .and_then(|name| name.to_str())
+        .and_then(OsStr::to_str)
         .is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name))
 }
 

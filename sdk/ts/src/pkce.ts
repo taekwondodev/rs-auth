@@ -11,7 +11,7 @@ export interface PkcePair {
 }
 
 function getWebCrypto(): Crypto {
-  if (typeof globalThis.crypto === "undefined" || !globalThis.crypto.subtle) {
+  if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto API (crypto.subtle) is required for PKCE S256");
   }
   return globalThis.crypto;

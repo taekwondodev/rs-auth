@@ -1,4 +1,5 @@
 import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
+import { stripTrailingChar } from "./strings.ts";
 
 export interface PublicKeyCredentialDescriptorJson {
   type: PublicKeyCredentialType;
@@ -253,7 +254,7 @@ export class PasskeyClient {
   private readonly credentialsImpl: CredentialsLike | undefined;
 
   constructor(config: PasskeyClientConfig = {}) {
-    this.baseUrl = (config.baseUrl ?? "").trim().replace(/\/+$/, "");
+    this.baseUrl = stripTrailingChar((config.baseUrl ?? "").trim(), "/");
     this.fetchImpl = config.fetch ?? globalThis.fetch.bind(globalThis);
     this.credentialsImpl = config.credentials;
   }
@@ -418,9 +419,7 @@ export class PasskeyClient {
   }
 
   private getCredentialsContainer(): CredentialsLike {
-    const container =
-      this.credentialsImpl ??
-      (typeof globalThis.navigator !== "undefined" ? globalThis.navigator.credentials : undefined);
+    const container = this.credentialsImpl ?? globalThis.navigator?.credentials;
     if (!container) {
       throw new Error("WebAuthn navigator.credentials is not available in this environment");
     }

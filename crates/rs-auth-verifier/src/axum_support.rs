@@ -152,11 +152,7 @@ where
     S: VerifierState + Send + Sync,
 {
     let token = extract_bearer_token(req.headers()).ok_or_else(AuthRejection::unauthorized)?;
-    let claims = state
-        .verifier()
-        .verify(token)
-        .await
-        .map_err(AuthRejection::from)?;
+    let claims = state.verifier().verify(token).await?;
     req.extensions_mut().insert(claims);
     Ok(next.run(req).await)
 }

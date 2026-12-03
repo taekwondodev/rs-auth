@@ -1,6 +1,4 @@
 use chrono::{DateTime, Utc};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 /// Characters excluded to avoid transcription ambiguity (0/O, 1/I/l). The
 /// alphabet has 55 symbols — no punctuation, all unambiguous for manual entry.
@@ -48,7 +46,10 @@ pub struct RecoveryState {
 /// infra or HTTP concepts; injectable `getrandom` for testability of the
 /// character set and length invariants.
 pub mod crypto {
-    use super::*;
+    use sha2::{Digest, Sha256};
+    use subtle::ConstantTimeEq;
+
+    use super::{ALPHABET, CODE_LENGTH};
 
     /// Generates `count` unique recovery codes of `CODE_LENGTH` characters each.
     /// Returns the plaintext codes — the caller is responsible for showing them

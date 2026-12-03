@@ -1,3 +1,5 @@
+import { stripTrailingChar } from "./strings.ts";
+
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*={0,2}$/;
 
 /**
@@ -7,9 +9,9 @@ export function encodeBase64Url(input: ArrayBuffer | Uint8Array): string {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   let binary = "";
   for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
+    binary += String.fromCodePoint(byte);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return stripTrailingChar(btoa(binary).replaceAll("+", "-").replaceAll("/", "_"), "=");
 }
 
 /**
@@ -26,7 +28,7 @@ export function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
     throw new Error("Invalid base64url padding");
   }
 
-  const unpadded = input.replace(/=+$/, "");
+  const unpadded = stripTrailingChar(input, "=");
   if (unpadded.length % 4 === 1 || (hasPadding && unpadded.length === 0)) {
     throw new Error("Invalid base64url length");
   }
@@ -35,12 +37,12 @@ export function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
   }
 
   const padLen = (4 - (unpadded.length % 4)) % 4;
-  const standard = unpadded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(padLen);
+  const standard = unpadded.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat(padLen);
   const binary = atob(standard);
   const buffer = new ArrayBuffer(binary.length);
   const bytes = new Uint8Array(buffer);
   for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+    bytes[i] = binary.codePointAt(i) ?? 0;
   }
   return bytes;
 }
