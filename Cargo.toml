@@ -84,6 +84,7 @@ getrandom = "0.4.3"
 subtle = "2.6"
 anyhow = "1.0.105"
 thiserror = "2.0.21"
+ra-ap-rustc_lexer = "0.186.0"
 
 domain-shared = { path = "crates/domain-shared" }
 domain-auth = { path = "crates/domain-auth" }
@@ -123,6 +124,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 domain-auth = { workspace = true, features = ["test-utils"] }
 jsonwebtoken = { workspace = true }
+ra-ap-rustc_lexer = { workspace = true }
 rs-auth-verifier = { workspace = true, features = ["axum"] }
 serde_json = { workspace = true }
 tower = { workspace = true }

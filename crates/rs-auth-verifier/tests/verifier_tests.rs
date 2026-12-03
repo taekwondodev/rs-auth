@@ -202,17 +202,19 @@ async fn verifies_valid_eddsa_token_and_caches_jwks() {
     assert_eq!(verified.issuer(), ISSUER);
     assert_eq!(fetcher.fetch_count(), 1);
 
-    // Second verification hits cache without re-fetching JWKS.
     let verified_again = verifier.verify(&token).await.expect("cached verify");
     assert_eq!(verified_again, verified);
-    assert_eq!(fetcher.fetch_count(), 1);
+    assert_eq!(
+        fetcher.fetch_count(),
+        1,
+        "second verification must hit the cache without re-fetching JWKS"
+    );
 
-    // RFC 9068 §2.1 application/at+jwt case-insensitive media type is accepted.
     let rfc_typ_token = key.sign(&claims_in, Some("application/AT+JWT"), Some(&key.kid));
     verifier
         .verify(&rfc_typ_token)
         .await
-        .expect("application/at+jwt accepted");
+        .expect("RFC 9068 §2.1: application/at+jwt media type must be accepted case-insensitively");
 }
 
 #[tokio::test]
@@ -252,12 +254,14 @@ async fn selects_matching_kid_and_ignores_future_unsupported_jwks() {
         claims_in.sub
     );
 
-    // Signature created by key_new claiming key_old's kid must fail signature verification.
     let wrong_sig = key_new.sign(&claims_in, Some("at+jwt"), Some(&key_old.kid));
-    assert!(matches!(
-        verifier.verify(&wrong_sig).await,
-        Err(VerifierError::InvalidSignature)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&wrong_sig).await,
+            Err(VerifierError::InvalidSignature)
+        ),
+        "signature created by key_new claiming key_old's kid must fail signature verification"
+    );
 }
 
 #[tokio::test]
@@ -270,46 +274,57 @@ async fn rejects_mismatched_iss_aud_and_expired_tokens_with_injected_clock() {
     let verifier =
         JwksVerifier::with_fetcher_and_clock(default_config(), fetcher, Arc::clone(&clock));
 
-    // Wrong issuer.
     let mut bad_iss = TestClaims::valid(BASE_NOW);
     bad_iss.iss = "https://evil.example.com".to_owned();
     let tok = key.sign(&bad_iss, Some("at+jwt"), Some(&key.kid));
-    assert!(matches!(
-        verifier.verify(&tok).await,
-        Err(VerifierError::InvalidIssuer)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok).await,
+            Err(VerifierError::InvalidIssuer)
+        ),
+        "token with a wrong issuer must be rejected"
+    );
 
-    // Wrong audience.
     let mut bad_aud = TestClaims::valid(BASE_NOW);
     bad_aud.aud = "other-service".to_owned();
     let tok = key.sign(&bad_aud, Some("at+jwt"), Some(&key.kid));
-    assert!(matches!(
-        verifier.verify(&tok).await,
-        Err(VerifierError::InvalidAudience)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok).await,
+            Err(VerifierError::InvalidAudience)
+        ),
+        "token with a wrong audience must be rejected"
+    );
 
-    // Expiration boundary with zero leeway: valid at exp - 1, expired at exp.
     let mut expiring = TestClaims::valid(BASE_NOW);
     expiring.exp = (BASE_NOW + 60) as i64;
     let tok = key.sign(&expiring, Some("at+jwt"), Some(&key.kid));
 
     clock.advance(59);
-    assert!(verifier.verify(&tok).await.is_ok());
+    assert!(
+        verifier.verify(&tok).await.is_ok(),
+        "token must still be valid at exp - 1 with zero leeway"
+    );
 
     clock.advance(1);
-    assert!(matches!(
-        verifier.verify(&tok).await,
-        Err(VerifierError::TokenExpired)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok).await,
+            Err(VerifierError::TokenExpired)
+        ),
+        "token must be expired at exp with zero leeway"
+    );
 
-    // Future nbf rejected.
     let mut future_nbf = TestClaims::valid(BASE_NOW + 60);
     future_nbf.nbf = Some((BASE_NOW + 120) as i64);
     let tok = key.sign(&future_nbf, Some("at+jwt"), Some(&key.kid));
-    assert!(matches!(
-        verifier.verify(&tok).await,
-        Err(VerifierError::InvalidClaims)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok).await,
+            Err(VerifierError::InvalidClaims)
+        ),
+        "token with a future nbf must be rejected"
+    );
 }
 
 #[tokio::test]
@@ -334,48 +349,68 @@ async fn unknown_kid_triggers_rate_limited_refresh_and_recovers_after_rotation()
     verifier.verify(&tok_v1).await.expect("initial v1 verifies");
     assert_eq!(fetcher.fetch_count(), 1);
 
-    // Server rotates to v2 immediately after our initial fetch.
     fetcher.set_jwks(Jwks {
         keys: vec![key_v1.public_jwk.clone(), key_v2.public_jwk.clone()],
     });
     let tok_v2 = key_v2.sign(&claims_in, Some("at+jwt"), Some(&key_v2.kid));
 
-    // Inside cooldown window (10s < 30s): unknown kid does NOT re-fetch.
     clock.advance(10);
-    assert!(matches!(
-        verifier.verify(&tok_v2).await,
-        Err(VerifierError::UnknownKeyId)
-    ));
-    assert_eq!(fetcher.fetch_count(), 1);
+    assert!(
+        matches!(
+            verifier.verify(&tok_v2).await,
+            Err(VerifierError::UnknownKeyId)
+        ),
+        "unknown kid inside the cooldown window (10s < 30s) must be rejected"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        1,
+        "unknown kid inside the cooldown window must not re-fetch"
+    );
 
-    // Once cooldown elapses (total 30s >= 30s): unknown kid triggers ONE refresh and verifies.
     clock.advance(20);
     verifier
         .verify(&tok_v2)
         .await
         .expect("v2 verifies after rate-limited refresh");
-    assert_eq!(fetcher.fetch_count(), 2);
+    assert_eq!(
+        fetcher.fetch_count(),
+        2,
+        "once cooldown elapses (total 30s >= 30s) an unknown kid must trigger exactly one refresh"
+    );
 
-    // Subsequent forged unknown kids within cooldown do not cause extra fetches.
     let forged = key_v2.sign(&claims_in, Some("at+jwt"), Some("forged-kid-1"));
-    assert!(matches!(
-        verifier.verify(&forged).await,
-        Err(VerifierError::UnknownKeyId)
-    ));
-    assert_eq!(fetcher.fetch_count(), 2);
+    assert!(
+        matches!(
+            verifier.verify(&forged).await,
+            Err(VerifierError::UnknownKeyId)
+        ),
+        "forged unknown kid within cooldown must be rejected"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        2,
+        "forged unknown kids within cooldown must not cause extra fetches"
+    );
 
-    // When cache TTL expires (300s after second fetch), next verify refreshes even for known kid.
     fetcher.set_jwks(Jwks {
         keys: vec![key_v2.public_jwk.clone()],
     });
     clock.advance(300);
     let fresh_claims = TestClaims::valid(BASE_NOW + 330);
     let retired_v1 = key_v1.sign(&fresh_claims, Some("at+jwt"), Some(&key_v1.kid));
-    assert!(matches!(
-        verifier.verify(&retired_v1).await,
-        Err(VerifierError::UnknownKeyId)
-    ));
-    assert_eq!(fetcher.fetch_count(), 3);
+    assert!(
+        matches!(
+            verifier.verify(&retired_v1).await,
+            Err(VerifierError::UnknownKeyId)
+        ),
+        "after the cache TTL expires (300s after the second fetch) the next verify must refresh even for a known kid"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        3,
+        "cache TTL expiry must trigger exactly one more fetch"
+    );
 }
 
 #[tokio::test]
@@ -390,7 +425,6 @@ async fn rejects_mismatched_alg_missing_kid_and_wrong_typ_before_fetching() {
 
     let claims_in = TestClaims::valid(BASE_NOW);
 
-    // Symmetric HS256 token (algorithm-confusion attempt) rejected before JWKS fetch.
     let mut hs_header = Header::new(Algorithm::HS256);
     hs_header.typ = Some("at+jwt".to_owned());
     hs_header.kid = Some(key.kid.clone());
@@ -400,35 +434,56 @@ async fn rejects_mismatched_alg_missing_kid_and_wrong_typ_before_fetching() {
         &EncodingKey::from_secret(b"not-an-ed25519-key").unwrap(),
     )
     .unwrap();
-    assert!(matches!(
-        verifier.verify(&hs_token).await,
-        Err(VerifierError::UnsupportedAlgorithm)
-    ));
-    assert_eq!(fetcher.fetch_count(), 0);
+    assert!(
+        matches!(
+            verifier.verify(&hs_token).await,
+            Err(VerifierError::UnsupportedAlgorithm)
+        ),
+        "symmetric HS256 token (algorithm-confusion attempt) must be rejected"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        0,
+        "HS256 rejection must happen before any JWKS fetch"
+    );
 
-    // Missing kid rejected before JWKS fetch.
     let no_kid = key.sign(&claims_in, Some("at+jwt"), None);
-    assert!(matches!(
-        verifier.verify(&no_kid).await,
-        Err(VerifierError::MissingKeyId)
-    ));
-    assert_eq!(fetcher.fetch_count(), 0);
+    assert!(
+        matches!(
+            verifier.verify(&no_kid).await,
+            Err(VerifierError::MissingKeyId)
+        ),
+        "token without kid must be rejected"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        0,
+        "missing kid must be rejected before any JWKS fetch"
+    );
 
-    // OIDC id_token / central JWT typ rejected by default before JWKS fetch.
     let jwt_typ = key.sign(&claims_in, Some("JWT"), Some(&key.kid));
-    assert!(matches!(
-        verifier.verify(&jwt_typ).await,
-        Err(VerifierError::InvalidTokenType)
-    ));
-    assert_eq!(fetcher.fetch_count(), 0);
+    assert!(
+        matches!(
+            verifier.verify(&jwt_typ).await,
+            Err(VerifierError::InvalidTokenType)
+        ),
+        "OIDC id_token / central JWT typ must be rejected by default"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        0,
+        "JWT typ rejection must happen before any JWKS fetch"
+    );
 
-    // Explicitly opting into central SSO "JWT" typ allows it.
     let permissive = JwksVerifier::with_fetcher_and_clock(
         default_config().also_accept_jwt_typ(),
         Arc::clone(&fetcher),
         Arc::new(FakeClock::new(BASE_NOW)),
     );
-    assert!(permissive.verify(&jwt_typ).await.is_ok());
+    assert!(
+        permissive.verify(&jwt_typ).await.is_ok(),
+        "explicitly opting into central SSO \"JWT\" typ must allow it"
+    );
 }
 
 #[tokio::test]
@@ -468,7 +523,6 @@ async fn cold_and_stale_fetch_failures_coalesce_and_respect_cooldown() {
 
     let token = key.sign(&TestClaims::valid(BASE_NOW), Some("at+jwt"), Some(&key.kid));
 
-    // 8 concurrent cold-cache requests during an outage must coalesce into 1 upstream fetch.
     let mut handles = Vec::with_capacity(8);
     for _ in 0..8 {
         let v = Arc::clone(&verifier);
@@ -476,25 +530,41 @@ async fn cold_and_stale_fetch_failures_coalesce_and_respect_cooldown() {
         handles.push(tokio::spawn(async move { v.verify(&t).await }));
     }
     for h in handles {
-        assert!(matches!(h.await.unwrap(), Err(VerifierError::JwksFetch(_))));
+        assert!(
+            matches!(h.await.unwrap(), Err(VerifierError::JwksFetch(_))),
+            "cold-cache request during an outage must fail with JwksFetch"
+        );
     }
-    assert_eq!(fetcher.fetch_count(), 1);
+    assert_eq!(
+        fetcher.fetch_count(),
+        1,
+        "8 concurrent cold-cache requests during an outage must coalesce into 1 upstream fetch"
+    );
 
-    // Additional request within cooldown fails fast without hitting upstream.
     clock.advance(15);
-    assert!(matches!(
-        verifier.verify(&token).await,
-        Err(VerifierError::JwksFetch(_))
-    ));
-    assert_eq!(fetcher.fetch_count(), 1);
+    assert!(
+        matches!(
+            verifier.verify(&token).await,
+            Err(VerifierError::JwksFetch(_))
+        ),
+        "request within cooldown must fail fast"
+    );
+    assert_eq!(
+        fetcher.fetch_count(),
+        1,
+        "request within cooldown must not hit upstream"
+    );
 
-    // After cooldown expires, verifier retries once and recovers.
     clock.advance(15);
     verifier
         .verify(&token)
         .await
         .expect("verifier recovers after failure cooldown");
-    assert_eq!(fetcher.fetch_count(), 2);
+    assert_eq!(
+        fetcher.fetch_count(),
+        2,
+        "after cooldown expires the verifier must retry exactly once"
+    );
 }
 
 #[tokio::test]
@@ -503,7 +573,6 @@ async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() 
     let claims = TestClaims::valid(BASE_NOW);
     let token = key.sign(&claims, Some("at+jwt"), Some(&key.kid));
 
-    // Short Ed25519 `x` (< 32 bytes) must fail JWKS indexing with InvalidJwks.
     let mut bad_x = key.public_jwk.clone();
     bad_x.x = Some("AAAA".to_owned());
     let verifier = JwksVerifier::with_fetcher_and_clock(
@@ -511,12 +580,14 @@ async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() 
         FakeFetcher::static_jwks(Jwks { keys: vec![bad_x] }),
         Arc::new(FakeClock::new(BASE_NOW)),
     );
-    assert!(matches!(
-        verifier.verify(&token).await,
-        Err(VerifierError::InvalidJwks(_))
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&token).await,
+            Err(VerifierError::InvalidJwks(_))
+        ),
+        "Ed25519 `x` shorter than 32 bytes must fail JWKS indexing with InvalidJwks"
+    );
 
-    // Duplicate `kid` in JWKS must fail with InvalidJwks.
     let verifier = JwksVerifier::with_fetcher_and_clock(
         default_config(),
         FakeFetcher::static_jwks(Jwks {
@@ -524,12 +595,14 @@ async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() 
         }),
         Arc::new(FakeClock::new(BASE_NOW)),
     );
-    assert!(matches!(
-        verifier.verify(&token).await,
-        Err(VerifierError::InvalidJwks(_))
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&token).await,
+            Err(VerifierError::InvalidJwks(_))
+        ),
+        "duplicate `kid` in JWKS must fail with InvalidJwks"
+    );
 
-    // `with_accepted_typs(["application/at+jwt"])` normalizes the media-type prefix.
     let verifier = JwksVerifier::with_fetcher_and_clock(
         default_config()
             .with_accepted_typs(["application/at+jwt"])
@@ -542,7 +615,7 @@ async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() 
     verifier
         .verify(&token)
         .await
-        .expect("normalized application/at+jwt config accepts at+jwt");
+        .expect("`with_accepted_typs([\"application/at+jwt\"])` must normalize the media-type prefix so at+jwt is accepted");
 }
 
 struct TestMlDsaKey {
@@ -628,7 +701,6 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
     let ml44_key = TestMlDsaKey::from_seed("ML-DSA-44", 51);
     let ml65_key = TestMlDsaKey::from_seed("ML-DSA-65", 52);
 
-    // Parse from raw RFC 9964 JSON wire format (verifies `"pub"` serde rename).
     let jwks_json = serde_json::json!({
         "keys": [
             {
@@ -655,7 +727,8 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
             },
         ]
     });
-    let jwks = Jwks::from_json_str(&jwks_json.to_string()).expect("parse multi-alg JWKS");
+    let jwks = Jwks::from_json_str(&jwks_json.to_string())
+        .expect("raw RFC 9964 JSON wire format must parse, verifying the `pub` serde rename");
 
     let fetcher = FakeFetcher::static_jwks(jwks);
     let clock = Arc::new(FakeClock::new(BASE_NOW));
@@ -667,19 +740,17 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
 
     let claims_in = TestClaims::valid(BASE_NOW);
 
-    // 1. Valid ML-DSA-44 and ML-DSA-65 tokens verify cleanly alongside EdDSA.
     for key in [&ml44_key, &ml65_key] {
         let token = key.sign(&claims_in, None, Some("at+jwt"), Some(&key.kid));
         let verified = verifier
             .verify(&token)
             .await
-            .expect("valid ML-DSA token must verify");
+            .expect("valid ML-DSA token must verify alongside EdDSA");
         assert_eq!(verified.sub, claims_in.sub);
         assert_eq!(verified.username(), "alice");
         assert_eq!(verified.audience(), AUDIENCE);
         assert_eq!(verified.issuer(), ISSUER);
 
-        // Tampered signature byte rejected with InvalidSignature.
         let parts: Vec<&str> = token.split('.').collect();
         let mut sig_bytes = BASE64_URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
         sig_bytes[17] ^= 0x80;
@@ -689,36 +760,43 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
             parts[1],
             BASE64_URL_SAFE_NO_PAD.encode(sig_bytes)
         );
-        assert!(matches!(
-            verifier.verify(&tampered).await,
-            Err(VerifierError::InvalidSignature)
-        ));
+        assert!(
+            matches!(
+                verifier.verify(&tampered).await,
+                Err(VerifierError::InvalidSignature)
+            ),
+            "tampered signature byte must be rejected with InvalidSignature"
+        );
 
-        // Truncated signature rejected with InvalidSignature.
         let short_sig = format!(
             "{}.{}.{}",
             parts[0],
             parts[1],
             BASE64_URL_SAFE_NO_PAD.encode([0u8; 64])
         );
-        assert!(matches!(
-            verifier.verify(&short_sig).await,
-            Err(VerifierError::InvalidSignature)
-        ));
+        assert!(
+            matches!(
+                verifier.verify(&short_sig).await,
+                Err(VerifierError::InvalidSignature)
+            ),
+            "truncated signature must be rejected with InvalidSignature"
+        );
     }
     assert_eq!(fetcher.fetch_count(), 1);
 
-    // 2. Algorithm confusion: valid signature with mismatched `alg` or cross-alg `kid`.
     let ml44_claiming_65_same_kid = ml44_key.sign(
         &claims_in,
         Some("ML-DSA-65"),
         Some("at+jwt"),
         Some(&ml44_key.kid),
     );
-    assert!(matches!(
-        verifier.verify(&ml44_claiming_65_same_kid).await,
-        Err(VerifierError::UnknownKeyId)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&ml44_claiming_65_same_kid).await,
+            Err(VerifierError::UnknownKeyId)
+        ),
+        "ML-DSA-44 signature claiming ML-DSA-65 with its own kid must not resolve a key"
+    );
 
     let ml44_claiming_65_other_kid = ml44_key.sign(
         &claims_in,
@@ -726,38 +804,47 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
         Some("at+jwt"),
         Some(&ml65_key.kid),
     );
-    assert!(matches!(
-        verifier.verify(&ml44_claiming_65_other_kid).await,
-        Err(VerifierError::InvalidSignature)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&ml44_claiming_65_other_kid).await,
+            Err(VerifierError::InvalidSignature)
+        ),
+        "ML-DSA-44 signature claiming ML-DSA-65 with the ML-DSA-65 kid must fail signature verification"
+    );
 
     let ed_claiming_ml44_kid = ed_key.sign(&claims_in, Some("at+jwt"), Some(&ml44_key.kid));
-    assert!(matches!(
-        verifier.verify(&ed_claiming_ml44_kid).await,
-        Err(VerifierError::UnknownKeyId)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&ed_claiming_ml44_kid).await,
+            Err(VerifierError::UnknownKeyId)
+        ),
+        "EdDSA token carrying the ML-DSA-44 kid must not resolve a key"
+    );
 
     let ml44_claiming_ed_alg =
         ml44_key.sign(&claims_in, Some("EdDSA"), Some("at+jwt"), Some(&ed_key.kid));
-    assert!(matches!(
-        verifier.verify(&ml44_claiming_ed_alg).await,
-        Err(VerifierError::InvalidSignature)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&ml44_claiming_ed_alg).await,
+            Err(VerifierError::InvalidSignature)
+        ),
+        "ML-DSA-44 signature claiming EdDSA with the Ed25519 kid must fail signature verification"
+    );
 
-    // Unsupported ML-DSA-87 rejected before touching JWKS.
     let ml87_token = ml65_key.sign(
         &claims_in,
         Some("ML-DSA-87"),
         Some("at+jwt"),
         Some(&ml65_key.kid),
     );
-    assert!(matches!(
-        verifier.verify(&ml87_token).await,
-        Err(VerifierError::UnsupportedAlgorithm)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&ml87_token).await,
+            Err(VerifierError::UnsupportedAlgorithm)
+        ),
+        "unsupported ML-DSA-87 must be rejected before touching JWKS"
+    );
 
-    // RFC 7515 §4.1.11 empty `crit: []`, oversized header (> 1 KiB), and oversized
-    // token (> 16 KiB) are rejected as MalformedToken without fetching JWKS.
     let cold_fetcher = FakeFetcher::static_jwks(Jwks {
         keys: vec![ml44_key.public_jwk.clone()],
     });
@@ -778,33 +865,51 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
         BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims_in).unwrap()),
         BASE64_URL_SAFE_NO_PAD.encode([0u8; 64]),
     );
-    assert!(matches!(
-        cold_verifier.verify(&empty_crit_tok).await,
-        Err(VerifierError::MalformedToken)
-    ));
+    assert!(
+        matches!(
+            cold_verifier.verify(&empty_crit_tok).await,
+            Err(VerifierError::MalformedToken)
+        ),
+        "RFC 7515 §4.1.11: empty `crit: []` header must be rejected as MalformedToken"
+    );
     let huge_hdr = format!("{}.payload.sig", "a".repeat(1025));
-    assert!(matches!(
-        cold_verifier.verify(&huge_hdr).await,
-        Err(VerifierError::MalformedToken)
-    ));
+    assert!(
+        matches!(
+            cold_verifier.verify(&huge_hdr).await,
+            Err(VerifierError::MalformedToken)
+        ),
+        "header over 1 KiB must be rejected as MalformedToken"
+    );
     let huge_tok = format!("hdr.{}.sig", "b".repeat(17 * 1024));
-    assert!(matches!(
-        cold_verifier.verify(&huge_tok).await,
-        Err(VerifierError::MalformedToken)
-    ));
-    assert_eq!(cold_fetcher.fetch_count(), 0);
+    assert!(
+        matches!(
+            cold_verifier.verify(&huge_tok).await,
+            Err(VerifierError::MalformedToken)
+        ),
+        "token over 16 KiB must be rejected as MalformedToken"
+    );
+    assert_eq!(
+        cold_fetcher.fetch_count(),
+        0,
+        "malformed tokens must be rejected without fetching JWKS"
+    );
 
-    // 3. Expiration boundary enforced with injected clock for ML-DSA tokens too.
     let mut expiring = TestClaims::valid(BASE_NOW);
     expiring.exp = (BASE_NOW + 60) as i64;
     let tok = ml65_key.sign(&expiring, None, Some("at+jwt"), Some(&ml65_key.kid));
     clock.advance(59);
-    assert!(verifier.verify(&tok).await.is_ok());
+    assert!(
+        verifier.verify(&tok).await.is_ok(),
+        "ML-DSA token must still be valid at exp - 1"
+    );
     clock.advance(1);
-    assert!(matches!(
-        verifier.verify(&tok).await,
-        Err(VerifierError::TokenExpired)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok).await,
+            Err(VerifierError::TokenExpired)
+        ),
+        "ML-DSA token must be expired at exp"
+    );
 }
 
 #[tokio::test]
@@ -815,7 +920,6 @@ async fn rejects_malformed_akp_jwks_and_rotates_ml_dsa_keys() {
     let tok_v1 = ml44_v1.sign(&claims, None, Some("at+jwt"), Some(&ml44_v1.kid));
     let tok_v2 = ml44_v2.sign(&claims, None, Some("at+jwt"), Some(&ml44_v2.kid));
 
-    // Missing `pub` in ML-DSA-44 AKP JWK fails with InvalidJwks.
     let mut missing_pub = ml44_v1.public_jwk.clone();
     missing_pub.pub_key = None;
     let verifier = JwksVerifier::with_fetcher_and_clock(
@@ -825,12 +929,14 @@ async fn rejects_malformed_akp_jwks_and_rotates_ml_dsa_keys() {
         }),
         Arc::new(FakeClock::new(BASE_NOW)),
     );
-    assert!(matches!(
-        verifier.verify(&tok_v1).await,
-        Err(VerifierError::InvalidJwks(_))
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok_v1).await,
+            Err(VerifierError::InvalidJwks(_))
+        ),
+        "missing `pub` in ML-DSA-44 AKP JWK must fail with InvalidJwks"
+    );
 
-    // Wrong-length `pub` in ML-DSA-44 AKP JWK fails with InvalidJwks.
     let mut wrong_len_pub = ml44_v1.public_jwk.clone();
     wrong_len_pub.pub_key = Some(BASE64_URL_SAFE_NO_PAD.encode([0u8; 32]));
     let verifier = JwksVerifier::with_fetcher_and_clock(
@@ -840,12 +946,14 @@ async fn rejects_malformed_akp_jwks_and_rotates_ml_dsa_keys() {
         }),
         Arc::new(FakeClock::new(BASE_NOW)),
     );
-    assert!(matches!(
-        verifier.verify(&tok_v1).await,
-        Err(VerifierError::InvalidJwks(_))
-    ));
+    assert!(
+        matches!(
+            verifier.verify(&tok_v1).await,
+            Err(VerifierError::InvalidJwks(_))
+        ),
+        "wrong-length `pub` in ML-DSA-44 AKP JWK must fail with InvalidJwks"
+    );
 
-    // Key rotation: unknown ML-DSA kid refreshes after cooldown and verifies.
     let fetcher = FakeFetcher::static_jwks(Jwks {
         keys: vec![ml44_v1.public_jwk.clone()],
     });
@@ -863,8 +971,12 @@ async fn rejects_malformed_akp_jwks_and_rotates_ml_dsa_keys() {
     verifier
         .verify(&tok_v2)
         .await
-        .expect("v2 verifies after rotation refresh");
-    assert_eq!(fetcher.fetch_count(), 2);
+        .expect("unknown ML-DSA kid must verify after the post-cooldown refresh");
+    assert_eq!(
+        fetcher.fetch_count(),
+        2,
+        "unknown ML-DSA kid after cooldown must trigger exactly one refresh"
+    );
 }
 
 #[cfg(feature = "axum")]
@@ -923,7 +1035,6 @@ mod axum_tests {
         let claims_in = TestClaims::valid(BASE_NOW);
         let token = key.sign(&claims_in, Some("at+jwt"), Some(&key.kid));
 
-        // Valid Bearer token succeeds.
         let resp = app
             .clone()
             .oneshot(
@@ -936,7 +1047,11 @@ mod axum_tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "valid Bearer token must succeed"
+        );
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -945,7 +1060,6 @@ mod axum_tests {
         assert_eq!(json["username"], "alice");
         assert_eq!(json["aud"], AUDIENCE);
 
-        // Missing Authorization header -> 401 with WWW-Authenticate: Bearer.
         let resp = app
             .clone()
             .oneshot(
@@ -957,10 +1071,15 @@ mod axum_tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "missing Authorization header must yield 401"
+        );
         assert_eq!(
             resp.headers().get(header::WWW_AUTHENTICATE).unwrap(),
-            "Bearer"
+            "Bearer",
+            "401 must carry WWW-Authenticate: Bearer"
         );
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -1002,7 +1121,6 @@ mod axum_tests {
         let claims_in = TestClaims::valid(BASE_NOW);
         let token = key.sign(&claims_in, Some("at+jwt"), Some(&key.kid));
 
-        // First call fails JWKS fetch -> 503 sanitized without leaking upstream error text.
         let resp = app
             .clone()
             .oneshot(
@@ -1015,16 +1133,20 @@ mod axum_tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            resp.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "JWKS fetch failure must yield 503"
+        );
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({"error": "auth_service_unavailable"})
+            serde_json::json!({"error": "auth_service_unavailable"}),
+            "503 body must be sanitized without leaking upstream error text"
         );
 
-        // Second call fetches JWKS successfully -> 200.
         let resp = app
             .oneshot(
                 Request::builder()
@@ -1036,7 +1158,11 @@ mod axum_tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "second call must fetch JWKS successfully and yield 200"
+        );
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();

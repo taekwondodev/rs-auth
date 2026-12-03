@@ -58,20 +58,33 @@ fn setup() -> (
 
 #[test]
 fn pkce_s256_matches_rfc7636_appendix_b_vector_and_rejects_invalid_inputs() {
-    assert!(verify_pkce_s256(RFC7636_VERIFIER, RFC7636_CHALLENGE));
+    assert!(
+        verify_pkce_s256(RFC7636_VERIFIER, RFC7636_CHALLENGE),
+        "RFC 7636 Appendix B vector must verify"
+    );
     assert!(!verify_pkce_s256(
         "wrong-verifier-with-sufficient-length-43-chars!",
         RFC7636_CHALLENGE
     ));
-    // RFC 7636 bounds: 43..=128 unreserved chars.
-    assert!(!validate_code_verifier(&"a".repeat(42)));
+    assert!(
+        !validate_code_verifier(&"a".repeat(42)),
+        "RFC 7636 verifier lower bound is 43 chars"
+    );
     assert!(validate_code_verifier(&"a".repeat(43)));
     assert!(validate_code_verifier(&"a".repeat(128)));
-    assert!(!validate_code_verifier(&"a".repeat(129)));
-    assert!(!validate_code_verifier(&format!("{}=", "a".repeat(42))));
-    // S256 challenge is always 43 unpadded base64url chars.
+    assert!(
+        !validate_code_verifier(&"a".repeat(129)),
+        "RFC 7636 verifier upper bound is 128 chars"
+    );
+    assert!(
+        !validate_code_verifier(&format!("{}=", "a".repeat(42))),
+        "RFC 7636 verifiers only allow unreserved characters"
+    );
     assert!(validate_code_challenge_s256(RFC7636_CHALLENGE));
-    assert!(!validate_code_challenge_s256("too-short"));
+    assert!(
+        !validate_code_challenge_s256("too-short"),
+        "S256 challenge is always 43 unpadded base64url chars"
+    );
     assert!(!validate_code_challenge_s256(&format!(
         "{}=",
         &RFC7636_CHALLENGE[..42]
@@ -105,7 +118,6 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         client: ClientContext::default(),
     };
 
-    // Unregistered redirect_uri (even suffix/prefix match) is rejected before minting.
     let err = svc
         .authorize_oauth(base(
             "https://priv.example.com/callback?extra=1",
@@ -114,10 +126,15 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         ))
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::BadRequest(_)));
-    assert!(!sessions.has_any_auth_codes());
+    assert!(
+        matches!(err, DomainError::BadRequest(_)),
+        "unregistered redirect_uri (even a suffix/prefix match) must be rejected"
+    );
+    assert!(
+        !sessions.has_any_auth_codes(),
+        "no code may be minted for an unregistered redirect_uri"
+    );
 
-    // `plain` PKCE is rejected.
     let err = svc
         .authorize_oauth(base(
             "https://priv.example.com/callback",
@@ -126,10 +143,15 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         ))
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::BadRequest(_)));
-    assert!(!sessions.has_any_auth_codes());
+    assert!(
+        matches!(err, DomainError::BadRequest(_)),
+        "`plain` PKCE must be rejected"
+    );
+    assert!(
+        !sessions.has_any_auth_codes(),
+        "no code may be minted for `plain` PKCE"
+    );
 
-    // Unlisted user on `restricted` client returns Forbidden BEFORE minting any code.
     let err = svc
         .authorize_oauth(base(
             "https://priv.example.com/callback",
@@ -138,13 +160,15 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         ))
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Forbidden(_)));
+    assert!(
+        matches!(err, DomainError::Forbidden(_)),
+        "unlisted user on a restricted client must get Forbidden"
+    );
     assert!(
         !sessions.has_any_auth_codes(),
         "no authorization code may be stored when restricted access is denied"
     );
 
-    // Grant access -> authorize succeeds and stores a 60s single-use hashed code.
     repo.grant_user_app_access(user.id, "private-app")
         .await
         .unwrap();
@@ -161,7 +185,10 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
     let (record, ttl_secs) = sessions
         .pending_auth_code(&code_hash)
         .expect("expected pending code");
-    assert_eq!(ttl_secs, AUTH_CODE_TTL_SECS);
+    assert_eq!(
+        ttl_secs, AUTH_CODE_TTL_SECS,
+        "granted access must store a 60s single-use hashed code"
+    );
     assert_eq!(record.user_id, user.id);
     assert_eq!(record.client_id, "private-app");
 }
@@ -196,7 +223,6 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         .await
         .unwrap();
 
-    // Missing or wrong confidential secret fails with invalid_client before consuming code.
     let err = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: auth.code.clone(),
@@ -208,9 +234,11 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         })
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Unauthorized("invalid_client")));
+    assert!(
+        matches!(err, DomainError::Unauthorized("invalid_client")),
+        "missing or wrong confidential secret must fail with invalid_client before consuming the code"
+    );
 
-    // First valid exchange succeeds and binds session to (user_id, "client:conf-app").
     let tokens = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: auth.code.clone(),
@@ -221,13 +249,14 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
             client: ClientContext::default(),
         })
         .await
-        .unwrap();
+        .expect(
+            "first valid exchange succeeds and binds the session to (user_id, \"client:conf-app\")",
+        );
     let minted_family = signer
         .decode_refresh(&tokens.refresh_token, false)
         .unwrap()
         .family_id;
 
-    // Replaying the consumed authorization code fails AND revokes the minted Family.
     let replay_err = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: auth.code,
@@ -239,10 +268,10 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        replay_err,
-        DomainError::Unauthorized("invalid_grant")
-    ));
+    assert!(
+        matches!(replay_err, DomainError::Unauthorized("invalid_grant")),
+        "replaying a consumed authorization code must fail"
+    );
     assert!(
         sessions
             .revoked_families
@@ -252,7 +281,6 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         "replaying a consumed code must revoke the minted Family"
     );
 
-    // Refreshing with the previously minted refresh token now fails.
     let refresh_err = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
             refresh_token: tokens.refresh_token,
@@ -262,7 +290,10 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         })
         .await
         .unwrap_err();
-    assert!(matches!(refresh_err, DomainError::Unauthorized(_)));
+    assert!(
+        matches!(refresh_err, DomainError::Unauthorized(_)),
+        "refreshing with the previously minted refresh token must fail after replay"
+    );
 }
 
 #[tokio::test]
@@ -315,7 +346,6 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         .await
         .unwrap();
 
-    // Valid refresh rotates within app-a.
     let t2 = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
             refresh_token: t1.refresh_token.clone(),
@@ -324,9 +354,8 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             client: ClientContext::default(),
         })
         .await
-        .unwrap();
+        .expect("valid refresh rotates within app-a");
 
-    // Cross-client refresh (presenting app-a's active refresh token to app-b) fails AND revokes family.
     let fam = signer
         .decode_refresh(&t2.refresh_token, false)
         .unwrap()
@@ -340,16 +369,19 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         })
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Unauthorized(_)));
+    assert!(
+        matches!(err, DomainError::Unauthorized(_)),
+        "presenting app-a's active refresh token to app-b must fail"
+    );
     assert!(
         sessions
             .revoked_families
             .lock()
             .unwrap()
-            .contains(&(user.id, fam.clone()))
+            .contains(&(user.id, fam.clone())),
+        "cross-client refresh must revoke the family"
     );
 
-    // Mint a second session for app-a, then revoke user_app_access -> refresh returns Forbidden.
     let auth2 = svc
         .authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
@@ -386,9 +418,11 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         })
         .await
         .unwrap_err();
-    assert!(matches!(forbidden, DomainError::Forbidden(_)));
+    assert!(
+        matches!(forbidden, DomainError::Forbidden(_)),
+        "refresh after revoking user_app_access must return Forbidden"
+    );
 
-    // Revoke endpoint revokes an active public client family.
     let auth3 = svc
         .authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
@@ -431,10 +465,10 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             client: ClientContext::default(),
         })
         .await
-        .is_err()
+        .is_err(),
+        "revoke endpoint must revoke an active public client family"
     );
 
-    // Logout rejects unregistered post_logout_redirect_uri without revoking SSO session.
     let bad_logout = svc
         .oauth_logout(OAuthLogoutCommand {
             post_logout_redirect_uri: Some("https://evil.example.com/phish".into()),
@@ -446,8 +480,10 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         })
         .await
         .unwrap_err();
-    assert!(matches!(bad_logout, DomainError::BadRequest(_)));
-    // Prove SSO session survived the rejected logout.
+    assert!(
+        matches!(bad_logout, DomainError::BadRequest(_)),
+        "logout must reject an unregistered post_logout_redirect_uri"
+    );
     svc.authorize_oauth(OAuthAuthorizeCommand {
         response_type: "code".into(),
         client_id: "app-b".into(),
@@ -463,7 +499,6 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
     .await
     .expect("rejected logout must preserve SSO session");
 
-    // Logout with another user's id_token_hint fails without revoking Alice's SSO session.
     let bob = repo.seed_user("bob", true);
     let bob_idt = signer
         .mint_oauth_tokens(&OAuthTokenParams {
@@ -489,9 +524,11 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         })
         .await
         .unwrap_err();
-    assert!(matches!(sub_mismatch, DomainError::BadRequest(_)));
+    assert!(
+        matches!(sub_mismatch, DomainError::BadRequest(_)),
+        "logout with another user's id_token_hint must fail without revoking Alice's SSO session"
+    );
 
-    // Logout with registered post_logout_redirect_uri resolved via Alice's id_token_hint succeeds and revokes SSO family.
     let sso_family = signer.decode_refresh(&sso_cookie, false).unwrap().family_id;
     let ok_logout = svc
         .oauth_logout(OAuthLogoutCommand {
@@ -506,7 +543,8 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         .unwrap();
     assert_eq!(
         ok_logout.redirect_uri.as_deref(),
-        Some("https://a.example.com/after-logout")
+        Some("https://a.example.com/after-logout"),
+        "registered post_logout_redirect_uri must resolve via Alice's id_token_hint"
     );
     assert_eq!(ok_logout.state.as_deref(), Some("bye-1"));
     assert!(
@@ -579,7 +617,6 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         .code
     }
 
-    // 1. Wrong PKCE code_verifier fails with invalid_grant and burns the code.
     let c1 = mint(&svc, &sso_cookie, "s1").await;
     let err = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
@@ -592,8 +629,10 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         })
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)));
-    // Retrying burned code with the valid verifier must also fail.
+    assert!(
+        matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)),
+        "wrong PKCE code_verifier must fail with invalid_grant"
+    );
     let retry = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: c1,
@@ -605,12 +644,11 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        retry,
-        DomainError::Unauthorized(ERR_INVALID_GRANT)
-    ));
+    assert!(
+        matches!(retry, DomainError::Unauthorized(ERR_INVALID_GRANT)),
+        "a code burned by a wrong verifier must fail even with the valid verifier"
+    );
 
-    // 2. Mismatched redirect_uri fails with invalid_grant and burns the code.
     let c2 = mint(&svc, &sso_cookie, "s2").await;
     let err = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
@@ -623,7 +661,10 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         })
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)));
+    assert!(
+        matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)),
+        "mismatched redirect_uri must fail with invalid_grant"
+    );
     assert!(
         svc.exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: c2,
@@ -634,10 +675,10 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
             client: ClientContext::default(),
         })
         .await
-        .is_err()
+        .is_err(),
+        "a code burned by a mismatched redirect_uri must not be reusable"
     );
 
-    // 3. Mismatched client_id fails with invalid_grant and burns the code.
     let c3 = mint(&svc, &sso_cookie, "s3").await;
     let err = svc
         .exchange_authorization_code(ExchangeAuthorizationCodeCommand {
@@ -650,7 +691,10 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         })
         .await
         .unwrap_err();
-    assert!(matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)));
+    assert!(
+        matches!(err, DomainError::Unauthorized(ERR_INVALID_GRANT)),
+        "mismatched client_id must fail with invalid_grant"
+    );
     assert!(
         svc.exchange_authorization_code(ExchangeAuthorizationCodeCommand {
             code: c3,
@@ -661,7 +705,8 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
             client: ClientContext::default(),
         })
         .await
-        .is_err()
+        .is_err(),
+        "a code burned by a mismatched client_id must not be reusable"
     );
 }
 
@@ -680,7 +725,6 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         Some(CLIENT_SECRET),
     );
 
-    // Registering or seeding a client whose client_id == sso_audience() is rejected.
     let create_err = svc
         .create_oauth_client(
             Uuid::new_v4(),
@@ -698,7 +742,10 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         )
         .await
         .unwrap_err();
-    assert!(matches!(create_err, DomainError::BadRequest(_)));
+    assert!(
+        matches!(create_err, DomainError::BadRequest(_)),
+        "registering a client whose client_id == sso_audience() must be rejected"
+    );
 
     let seed_err = svc
         .seed_oauth_client(SeedOAuthClientCommand {
@@ -713,10 +760,11 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         })
         .await
         .unwrap_err();
-    assert!(matches!(seed_err, DomainError::BadRequest(_)));
+    assert!(
+        matches!(seed_err, DomainError::BadRequest(_)),
+        "seeding a client whose client_id == sso_audience() must be rejected"
+    );
 
-    // Unauthenticated revoke of a confidential client's token returns Ok(()) (non-oracle)
-    // WITHOUT revoking the family.
     let auth = svc
         .authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
@@ -755,7 +803,6 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         "unauthenticated revoke must return Ok(()) without leaking confidential token validity",
     );
 
-    // Token must still refresh when properly authenticated!
     let refreshed = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
             refresh_token: tok.refresh_token,
@@ -766,7 +813,6 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         .await
         .expect("unauthenticated revoke must not revoke confidential client family");
 
-    // Public client supplying empty Basic secret (`Some("")`) is rejected as invalid_client.
     repo.seed_client(
         "pub-app",
         "https://pub.example.com/cb",
@@ -784,10 +830,24 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        pub_err,
-        DomainError::Unauthorized(ERR_INVALID_CLIENT)
-    ));
+    assert!(
+        matches!(pub_err, DomainError::Unauthorized(ERR_INVALID_CLIENT)),
+        "public client supplying an empty Basic secret (`Some(\"\")`) must be rejected as invalid_client"
+    );
+}
+
+fn reset_oauth_refresh_call_counters(repo: &InMemoryRepo, sessions: &InMemorySessionStore) {
+    use std::sync::atomic::Ordering;
+
+    repo.get_oauth_client_calls.store(0, Ordering::Relaxed);
+    repo.get_user_by_id_calls.store(0, Ordering::Relaxed);
+    repo.has_user_app_access_calls.store(0, Ordering::Relaxed);
+    repo.get_oauth_refresh_context_calls
+        .store(0, Ordering::Relaxed);
+    sessions
+        .verify_session_binding_calls
+        .store(0, Ordering::Relaxed);
+    sessions.rotate_session_calls.store(0, Ordering::Relaxed);
 }
 
 #[tokio::test]
@@ -836,16 +896,7 @@ async fn refresh_hot_paths_execute_in_two_network_round_trips() {
         .await
         .unwrap();
 
-    // Reset call counters right before measuring the OAuth refresh hot path.
-    repo.get_oauth_client_calls.store(0, Ordering::Relaxed);
-    repo.get_user_by_id_calls.store(0, Ordering::Relaxed);
-    repo.has_user_app_access_calls.store(0, Ordering::Relaxed);
-    repo.get_oauth_refresh_context_calls
-        .store(0, Ordering::Relaxed);
-    sessions
-        .verify_session_binding_calls
-        .store(0, Ordering::Relaxed);
-    sessions.rotate_session_calls.store(0, Ordering::Relaxed);
+    reset_oauth_refresh_call_counters(&repo, &sessions);
 
     assert!(
         tok.id_token.is_some(),
@@ -866,23 +917,39 @@ async fn refresh_hot_paths_execute_in_two_network_round_trips() {
         "refresh_token grant must omit id_token per OIDC Core §12.2"
     );
 
-    // Exactly 1 combined Postgres query + 1 atomic Redis rotate_session (0 redundant checks).
     assert_eq!(
         repo.get_oauth_refresh_context_calls.load(Ordering::Relaxed),
-        1
+        1,
+        "OAuth refresh must use exactly one combined Postgres query"
     );
-    assert_eq!(repo.get_oauth_client_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(repo.get_user_by_id_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(repo.has_user_app_access_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        repo.get_oauth_client_calls.load(Ordering::Relaxed),
+        0,
+        "OAuth refresh must not run redundant client lookups"
+    );
+    assert_eq!(
+        repo.get_user_by_id_calls.load(Ordering::Relaxed),
+        0,
+        "OAuth refresh must not run redundant user lookups"
+    );
+    assert_eq!(
+        repo.has_user_app_access_calls.load(Ordering::Relaxed),
+        0,
+        "OAuth refresh must not run redundant app access checks"
+    );
     assert_eq!(
         sessions
             .verify_session_binding_calls
             .load(Ordering::Relaxed),
-        0
+        0,
+        "OAuth refresh must not run redundant session binding checks"
     );
-    assert_eq!(sessions.rotate_session_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        sessions.rotate_session_calls.load(Ordering::Relaxed),
+        1,
+        "OAuth refresh must use exactly one atomic Redis rotate_session"
+    );
 
-    // Measure central SSO refresh hot path: 1 Postgres user check + 1 Redis rotate_session.
     repo.get_user_by_id_calls.store(0, Ordering::Relaxed);
     sessions
         .verify_session_binding_calls
@@ -893,14 +960,23 @@ async fn refresh_hot_paths_execute_in_two_network_round_trips() {
         .await
         .expect("central SSO refresh succeeds");
 
-    assert_eq!(repo.get_user_by_id_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        repo.get_user_by_id_calls.load(Ordering::Relaxed),
+        1,
+        "central SSO refresh must use exactly one Postgres user check"
+    );
     assert_eq!(
         sessions
             .verify_session_binding_calls
             .load(Ordering::Relaxed),
-        0
+        0,
+        "central SSO refresh must not run redundant session binding checks"
     );
-    assert_eq!(sessions.rotate_session_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        sessions.rotate_session_calls.load(Ordering::Relaxed),
+        1,
+        "central SSO refresh must use exactly one Redis rotate_session"
+    );
 }
 
 #[tokio::test]
@@ -925,7 +1001,6 @@ async fn refresh_oauth_token_preserves_client_auth_precedence_on_cold_error_path
         Some(CLIENT_SECRET),
     );
 
-    // 1. Malformed refresh token with unknown client or wrong secret -> 401 invalid_client.
     let unknown_err = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
             refresh_token: "not-a-valid-token".into(),
@@ -935,10 +1010,10 @@ async fn refresh_oauth_token_preserves_client_auth_precedence_on_cold_error_path
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        unknown_err,
-        DomainError::Unauthorized(ERR_INVALID_CLIENT)
-    ));
+    assert!(
+        matches!(unknown_err, DomainError::Unauthorized(ERR_INVALID_CLIENT)),
+        "malformed refresh token with an unknown client must fail with invalid_client"
+    );
 
     let bad_secret_err = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
@@ -949,12 +1024,14 @@ async fn refresh_oauth_token_preserves_client_auth_precedence_on_cold_error_path
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        bad_secret_err,
-        DomainError::Unauthorized(ERR_INVALID_CLIENT)
-    ));
+    assert!(
+        matches!(
+            bad_secret_err,
+            DomainError::Unauthorized(ERR_INVALID_CLIENT)
+        ),
+        "malformed refresh token with a wrong secret must fail with invalid_client"
+    );
 
-    // 2. Malformed refresh token with valid confidential client -> Unauthorized("Invalid token").
     let malformed_err = svc
         .refresh_oauth_token(RefreshOAuthTokenCommand {
             refresh_token: "not-a-valid-token".into(),
@@ -964,13 +1041,11 @@ async fn refresh_oauth_token_preserves_client_auth_precedence_on_cold_error_path
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        malformed_err,
-        DomainError::Unauthorized("Invalid token")
-    ));
+    assert!(
+        matches!(malformed_err, DomainError::Unauthorized("Invalid token")),
+        "malformed refresh token with a valid confidential client must fail with Invalid token"
+    );
 
-    // 3. Valid cross-client refresh token with wrong client secret fails client auth
-    //    WITHOUT revoking the victim client's session family.
     let auth = svc
         .authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
@@ -1007,10 +1082,10 @@ async fn refresh_oauth_token_preserves_client_auth_precedence_on_cold_error_path
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        unauth_cross,
-        DomainError::Unauthorized(ERR_INVALID_CLIENT)
-    ));
+    assert!(
+        matches!(unauth_cross, DomainError::Unauthorized(ERR_INVALID_CLIENT)),
+        "valid cross-client refresh token with a wrong client secret must fail client authentication"
+    );
     assert!(
         sessions.revoked_families.lock().unwrap().is_empty(),
         "failed client authentication must not revoke the presented token's family"

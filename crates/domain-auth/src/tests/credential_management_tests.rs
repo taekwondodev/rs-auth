@@ -273,7 +273,6 @@ async fn finish_add_credential_rejects_invalid_attestation_and_consumes_challeng
 
     assert!(matches!(err, DomainError::BadRequest(_)));
 
-    // Single-use atomic GETDEL ensures the challenge cannot be replayed.
     let replay = svc
         .finish_add_credential(FinishAddCredentialCommand {
             user_id: user.id,
@@ -284,5 +283,8 @@ async fn finish_add_credential_rejects_invalid_attestation_and_consumes_challeng
         })
         .await
         .expect_err("replayed session must be NotFound");
-    assert!(matches!(replay, DomainError::NotFound(_)));
+    assert!(
+        matches!(replay, DomainError::NotFound(_)),
+        "single-use atomic GETDEL ensures the challenge cannot be replayed"
+    );
 }

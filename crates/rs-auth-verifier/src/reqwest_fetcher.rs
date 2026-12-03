@@ -5,7 +5,7 @@ use url::Url;
 use crate::{Jwks, JwksFetcher, VerifierError};
 
 const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_JWKS_RESPONSE_BYTES: usize = 1024 * 1024; // 1 MiB safety cap
+const MAX_JWKS_RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// Production [`JwksFetcher`] backed by `reqwest` over `rustls`.
 #[derive(Debug, Clone)]

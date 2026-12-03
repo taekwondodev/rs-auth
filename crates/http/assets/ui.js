@@ -613,13 +613,9 @@
           throw err;
         }
         try {
-          // If another concurrent call already rotated the token while our
-          // request was in flight, reuse it instead of refreshing again.
-          if (!accessToken || accessToken === tokenUsed) {
-            tokenUsed = await refreshAccessToken();
-          } else {
-            tokenUsed = accessToken;
-          }
+          const latestAccessToken = accessToken;
+          const rotatedByConcurrentCall = latestAccessToken && latestAccessToken !== tokenUsed;
+          tokenUsed = rotatedByConcurrentCall ? latestAccessToken : await refreshAccessToken();
         } catch (refreshErr) {
           if (errorStatus(refreshErr) === 401) {
             redirectToLogin();

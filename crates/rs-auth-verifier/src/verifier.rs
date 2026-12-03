@@ -199,6 +199,8 @@ struct RawJwsHeader {
     typ: Option<String>,
     #[serde(default)]
     kid: Option<String>,
+    /// RFC 7515 §4.1.11: no critical extensions are supported and an empty list
+    /// is invalid, so a token carrying any `crit` header is rejected.
     #[serde(default)]
     crit: Option<Vec<String>>,
 }
@@ -289,7 +291,6 @@ where
         let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
             .map_err(|_| VerifierError::MalformedToken)?;
 
-        // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
         if header.crit.is_some() {
             return Err(VerifierError::MalformedToken);
         }

@@ -22,9 +22,9 @@ fn embedded_migrations_are_ordered_and_exclude_v0_role_bootstrap() {
     }
 }
 
+/// Uses the NIST FIPS 180-4 SHA-256 standard test vectors.
 #[test]
 fn checksum_matches_known_sha256_vectors() {
-    // NIST FIPS 180-4 SHA-256 standard test vectors.
     assert_eq!(
         checksum(""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -86,46 +86,47 @@ fn plan_migrations_handles_fresh_idempotent_partial_and_checksum_mismatch() {
         },
     ];
 
-    // Fresh DB -> apply all in order.
     let fresh = plan_migrations(&migrations, &HashMap::new(), None).unwrap();
     let fresh_actions: Vec<MigrationAction> = fresh.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
         fresh_actions,
-        vec![MigrationAction::Apply(1), MigrationAction::Apply(2)]
+        vec![MigrationAction::Apply(1), MigrationAction::Apply(2)],
+        "fresh DB must apply all migrations in order"
     );
 
-    // Partial DB -> skip applied, apply pending.
     let mut partial_applied = HashMap::new();
     partial_applied.insert(1, checksum(migrations[0].sql));
     let partial = plan_migrations(&migrations, &partial_applied, None).unwrap();
     let partial_actions: Vec<MigrationAction> = partial.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
         partial_actions,
-        vec![MigrationAction::Skip(1), MigrationAction::Apply(2)]
+        vec![MigrationAction::Skip(1), MigrationAction::Apply(2)],
+        "partial DB must skip applied migrations and apply pending ones"
     );
 
-    // Fully applied DB -> idempotent skip all.
     let mut all_applied = partial_applied.clone();
     all_applied.insert(2, checksum(migrations[1].sql));
     let idem = plan_migrations(&migrations, &all_applied, None).unwrap();
     let idem_actions: Vec<MigrationAction> = idem.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
         idem_actions,
-        vec![MigrationAction::Skip(1), MigrationAction::Skip(2)]
+        vec![MigrationAction::Skip(1), MigrationAction::Skip(2)],
+        "fully applied DB must skip every migration"
     );
 
-    // Checksum mismatch -> fails loudly.
     let mut tampered = HashMap::new();
     tampered.insert(1, "deadbeef".to_string());
     let err = plan_migrations(&migrations, &tampered, None).unwrap_err();
-    assert!(err.to_string().contains("Checksum mismatch"));
+    assert!(
+        err.to_string().contains("Checksum mismatch"),
+        "a tampered checksum must fail loudly"
+    );
 }
 
 #[test]
 fn plan_migrations_supports_baseline_adoption_and_validates_target() {
     let migrations = embedded_migrations();
 
-    // Adopt pre-existing V1..V5 DB with no schema_migrations rows; V6..V8 still apply.
     let plan = plan_migrations(migrations, &HashMap::new(), Some(5)).unwrap();
     let actions: Vec<MigrationAction> = plan.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
@@ -139,10 +140,10 @@ fn plan_migrations_supports_baseline_adoption_and_validates_target() {
             MigrationAction::Apply(6),
             MigrationAction::Apply(7),
             MigrationAction::Apply(8),
-        ]
+        ],
+        "baseline at V5 must adopt V1..V5 without schema_migrations rows and still apply V6..V8"
     );
 
-    // Baseline at V3 adopts V1..V3 and applies V4..V8.
     let partial = plan_migrations(migrations, &HashMap::new(), Some(3)).unwrap();
     let partial_actions: Vec<MigrationAction> = partial.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
@@ -156,16 +157,21 @@ fn plan_migrations_supports_baseline_adoption_and_validates_target() {
             MigrationAction::Apply(6),
             MigrationAction::Apply(7),
             MigrationAction::Apply(8),
-        ]
+        ],
+        "baseline at V3 must adopt V1..V3 and apply V4..V8"
     );
 
-    // Unknown baseline version is rejected.
-    assert!(plan_migrations(migrations, &HashMap::new(), Some(99)).is_err());
+    assert!(
+        plan_migrations(migrations, &HashMap::new(), Some(99)).is_err(),
+        "unknown baseline version must be rejected"
+    );
 
-    // Baseline behind already-applied version is rejected.
     let mut applied = HashMap::new();
     applied.insert(4, checksum(migrations[3].sql));
-    assert!(plan_migrations(migrations, &applied, Some(3)).is_err());
+    assert!(
+        plan_migrations(migrations, &applied, Some(3)).is_err(),
+        "baseline behind an already-applied version must be rejected"
+    );
 }
 
 #[test]

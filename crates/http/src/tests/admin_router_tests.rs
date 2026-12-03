@@ -144,7 +144,6 @@ async fn owasp_admin_auth_rejects_missing_malformed_unknown_and_revoked_keys_uni
         );
     }
 
-    // Valid active key lacking write scope gets 403 Forbidden.
     let scope_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/clients")
@@ -158,7 +157,11 @@ async fn owasp_admin_auth_rejects_missing_malformed_unknown_and_revoked_keys_uni
         ))
         .unwrap();
     let scope_resp = send(&mut internal, scope_req).await;
-    assert_eq!(scope_resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        scope_resp.status(),
+        StatusCode::FORBIDDEN,
+        "valid active key lacking write scope must get 403 Forbidden"
+    );
 }
 
 #[tokio::test]
@@ -166,7 +169,6 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     let user_id = UserId::new(Uuid::new_v4());
     let (_public, mut internal, _, _) = build_routers(user_id);
 
-    // Create confidential client — signing_alg defaults to EdDSA and secret is returned once.
     let create_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/clients")
@@ -189,15 +191,18 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     assert_eq!(created["client_id"], "web-app");
     assert_eq!(created["access_mode"], "restricted");
     assert_eq!(created["client_type"], "confidential");
-    assert_eq!(created["signing_alg"], "EdDSA");
+    assert_eq!(
+        created["signing_alg"], "EdDSA",
+        "signing_alg must default to EdDSA"
+    );
     assert_eq!(created["has_client_secret"], true);
     assert!(
         created["client_secret"]
             .as_str()
-            .is_some_and(|s| s.len() >= 32)
+            .is_some_and(|s| s.len() >= 32),
+        "confidential client secret must be returned on creation"
     );
 
-    // Subsequent GET returns persisted fields and NEVER returns client_secret or hash.
     let get_req = Request::builder()
         .method(Method::GET)
         .uri("/v1/admin/clients/web-app")
@@ -215,10 +220,15 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         fetched["post_logout_redirect_uris"],
         serde_json::json!(["https://web.example.com/goodbye"])
     );
-    assert!(fetched.get("client_secret").is_none());
-    assert!(fetched.get("client_secret_hash").is_none());
+    assert!(
+        fetched.get("client_secret").is_none(),
+        "GET must never return client_secret"
+    );
+    assert!(
+        fetched.get("client_secret_hash").is_none(),
+        "GET must never return client_secret_hash"
+    );
 
-    // PATCH updates access_mode, name, and signing_alg (including ML-DSA-65).
     let patch_req = Request::builder()
         .method(Method::PATCH)
         .uri("/v1/admin/clients/web-app")
@@ -233,9 +243,11 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     let patched = body_json(patch_resp).await;
     assert_eq!(patched["name"], "Web App Updated");
     assert_eq!(patched["access_mode"], "open");
-    assert_eq!(patched["signing_alg"], "ML-DSA-65");
+    assert_eq!(
+        patched["signing_alg"], "ML-DSA-65",
+        "PATCH must update signing_alg to ML-DSA-65"
+    );
 
-    // Creating a client with ML-DSA-44 succeeds and persists signing_alg.
     let create_pq_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/clients")
@@ -253,9 +265,11 @@ async fn admin_client_crud_and_redirect_uri_validation() {
     let create_pq_resp = send(&mut internal, create_pq_req).await;
     assert_eq!(create_pq_resp.status(), StatusCode::CREATED);
     let created_pq = body_json(create_pq_resp).await;
-    assert_eq!(created_pq["signing_alg"], "ML-DSA-44");
+    assert_eq!(
+        created_pq["signing_alg"], "ML-DSA-44",
+        "creating a client with ML-DSA-44 must persist signing_alg"
+    );
 
-    // Empty PATCH is rejected with 400.
     let empty_patch_req = Request::builder()
         .method(Method::PATCH)
         .uri("/v1/admin/clients/web-app")
@@ -265,10 +279,10 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         .unwrap();
     assert_eq!(
         send(&mut internal, empty_patch_req).await.status(),
-        StatusCode::BAD_REQUEST
+        StatusCode::BAD_REQUEST,
+        "empty PATCH must be rejected"
     );
 
-    // Valid native RFC 8252 reverse-DNS custom scheme and loopback HTTP are accepted.
     let native_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/clients")
@@ -280,11 +294,11 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         .unwrap();
     assert_eq!(
         send(&mut internal, native_req).await.status(),
-        StatusCode::CREATED
+        StatusCode::CREATED,
+        "RFC 8252 reverse-DNS custom scheme and loopback HTTP redirect URIs must be accepted"
     );
 
-    // Dangerous, non-allowlisted, userinfo, and control/CRLF-smuggled URIs are rejected with 400.
-    for bad_uri in [
+    let dangerous_uris = [
         "javascript:alert(1)",
         "blob:https://app.example.com/x",
         "about:blank",
@@ -296,7 +310,8 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         "https://app.example.com/cb\\r\\nX-Test: 1",
         " https://app.example.com/cb ",
         "\\u0000https://app.example.com/cb",
-    ] {
+    ];
+    for bad_uri in dangerous_uris {
         let bad_req = Request::builder()
             .method(Method::POST)
             .uri("/v1/admin/clients")
@@ -307,10 +322,13 @@ async fn admin_client_crud_and_redirect_uri_validation() {
             )))
             .unwrap();
         let bad_resp = send(&mut internal, bad_req).await;
-        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST, "uri={bad_uri}");
+        assert_eq!(
+            bad_resp.status(),
+            StatusCode::BAD_REQUEST,
+            "dangerous, non-allowlisted, userinfo, or control/CRLF-smuggled uri={bad_uri} must be rejected"
+        );
     }
 
-    // DELETE removes the client; subsequent GET returns 404.
     let del_req = Request::builder()
         .method(Method::DELETE)
         .uri("/v1/admin/clients/web-app")
@@ -318,7 +336,11 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         .body(Body::empty())
         .unwrap();
     let del_resp = send(&mut internal, del_req).await;
-    assert_eq!(del_resp.status(), StatusCode::OK);
+    assert_eq!(
+        del_resp.status(),
+        StatusCode::OK,
+        "DELETE must remove the client"
+    );
 
     let after_del_req = Request::builder()
         .method(Method::GET)
@@ -328,7 +350,8 @@ async fn admin_client_crud_and_redirect_uri_validation() {
         .unwrap();
     assert_eq!(
         send(&mut internal, after_del_req).await.status(),
-        StatusCode::NOT_FOUND
+        StatusCode::NOT_FOUND,
+        "GET after DELETE must return 404"
     );
 }
 
@@ -337,7 +360,6 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
     let user_id = UserId::new(Uuid::new_v4());
     let (_public, mut internal, repo, jwt) = build_routers(user_id);
 
-    // Seed a restricted client via POST.
     let create_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/clients")
@@ -352,7 +374,6 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
         StatusCode::CREATED
     );
 
-    // Grant access.
     let grant_req = Request::builder()
         .method(Method::PUT)
         .uri(format!("/v1/admin/clients/private-app/users/{user_id}"))
@@ -369,7 +390,6 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
             .unwrap()
     );
 
-    // Revoke access.
     let revoke_access_req = Request::builder()
         .method(Method::DELETE)
         .uri(format!("/v1/admin/clients/private-app/users/{user_id}"))
@@ -387,7 +407,6 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
             .unwrap()
     );
 
-    // Disable user revokes all sessions and flips is_active.
     let disable_req = Request::builder()
         .method(Method::POST)
         .uri(format!("/v1/admin/users/{user_id}/disable"))
@@ -404,11 +423,15 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
             .await
             .unwrap()
             .unwrap()
-            .is_active
+            .is_active,
+        "disabling a user must flip is_active"
     );
-    assert_eq!(jwt.revoked_users.lock().unwrap().as_slice(), &[user_id]);
+    assert_eq!(
+        jwt.revoked_users.lock().unwrap().as_slice(),
+        &[user_id],
+        "disabling a user must revoke all their sessions"
+    );
 
-    // Enable user restores active state.
     let enable_req = Request::builder()
         .method(Method::POST)
         .uri(format!("/v1/admin/users/{user_id}/enable"))
@@ -424,10 +447,10 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
             .await
             .unwrap()
             .unwrap()
-            .is_active
+            .is_active,
+        "enabling a user must restore active state"
     );
 
-    // Force global session revocation.
     let revoke_req = Request::builder()
         .method(Method::POST)
         .uri(format!("/v1/admin/users/{user_id}/revoke-sessions"))
@@ -438,9 +461,12 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
         send(&mut internal, revoke_req).await.status(),
         StatusCode::OK
     );
-    assert_eq!(jwt.revoked_users.lock().unwrap().len(), 2);
+    assert_eq!(
+        jwt.revoked_users.lock().unwrap().len(),
+        2,
+        "force global session revocation must record a second revocation"
+    );
 
-    // Invalid user UUID returns 400 JSON error.
     let bad_uuid_req = Request::builder()
         .method(Method::POST)
         .uri("/v1/admin/users/not-a-uuid/revoke-sessions")
@@ -449,6 +475,7 @@ async fn admin_per_app_access_and_user_disable_enable_and_revoke_sessions() {
         .unwrap();
     assert_eq!(
         send(&mut internal, bad_uuid_req).await.status(),
-        StatusCode::BAD_REQUEST
+        StatusCode::BAD_REQUEST,
+        "invalid user UUID must return 400"
     );
 }

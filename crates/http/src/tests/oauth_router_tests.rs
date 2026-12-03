@@ -145,7 +145,6 @@ fn form_post(uri: &str, pairs: &[(&str, &str)], auth_header: Option<&str>) -> Re
 async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
     let (mut router, _repo, _jwt, _user, sso_cookie) = build_app();
 
-    // 1. GET /oauth/authorize with valid central SSO cookie redirects with code + state.
     let auth_req = Request::builder()
         .method(Method::GET)
         .uri(authorize_uri(
@@ -159,7 +158,11 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
         .body(Body::empty())
         .unwrap();
     let auth_resp = send(&mut router, auth_req).await;
-    assert_eq!(auth_resp.status(), StatusCode::FOUND);
+    assert_eq!(
+        auth_resp.status(),
+        StatusCode::FOUND,
+        "valid central SSO cookie must redirect with code + state"
+    );
     assert_eq!(
         auth_resp.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store"
@@ -174,7 +177,6 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
     assert_eq!(state, "csrf-xyz");
     assert!(location.starts_with("https://web.example.com/callback?"));
 
-    // 2. POST /oauth/token (authorization_code) returns JSON access_token, id_token, refresh_token.
     let token_resp = send(
         &mut router,
         form_post(
@@ -190,7 +192,11 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
         ),
     )
     .await;
-    assert_eq!(token_resp.status(), StatusCode::OK);
+    assert_eq!(
+        token_resp.status(),
+        StatusCode::OK,
+        "authorization_code exchange must return JSON access_token, id_token, refresh_token"
+    );
     assert_eq!(
         token_resp.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store"
@@ -202,7 +208,6 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
     assert!(t1["access_token"].as_str().unwrap().contains("public-web"));
     assert!(t1["id_token"].as_str().unwrap().contains("public-web"));
 
-    // 3. POST /oauth/token (refresh_token) rotates the Session and returns fresh JSON tokens.
     let rot_resp = send(
         &mut router,
         form_post(
@@ -216,7 +221,11 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
         ),
     )
     .await;
-    assert_eq!(rot_resp.status(), StatusCode::OK);
+    assert_eq!(
+        rot_resp.status(),
+        StatusCode::OK,
+        "refresh_token grant must rotate the Session and return fresh JSON tokens"
+    );
     let t2 = body_json(rot_resp).await;
     assert!(
         t2.get("id_token").is_none(),
@@ -225,7 +234,6 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
     let rt2 = t2["refresh_token"].as_str().unwrap().to_owned();
     assert_ne!(rt1, rt2);
 
-    // 4. OWASP reuse detection: replaying already-rotated rt1 fails AND revokes the whole Family (killing rt2).
     let reuse_resp = send(
         &mut router,
         form_post(
@@ -239,7 +247,11 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
         ),
     )
     .await;
-    assert_eq!(reuse_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        reuse_resp.status(),
+        StatusCode::BAD_REQUEST,
+        "OWASP reuse detection: replaying already-rotated rt1 must fail"
+    );
     assert_eq!(body_json(reuse_resp).await["error"], "invalid_grant");
 
     let killed_resp = send(
@@ -255,7 +267,11 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
         ),
     )
     .await;
-    assert_eq!(killed_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        killed_resp.status(),
+        StatusCode::BAD_REQUEST,
+        "reuse of rt1 must revoke the whole Family, killing rt2"
+    );
     assert_eq!(body_json(killed_resp).await["error"], "invalid_grant");
 }
 
@@ -263,7 +279,6 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
 async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthenticated_authorize() {
     let (mut router, _repo, _jwt, _user, sso_cookie) = build_app();
 
-    // Unregistered redirect_uri -> 400 (never 302).
     let bad_uri_resp = send(
         &mut router,
         Request::builder()
@@ -280,10 +295,16 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(bad_uri_resp.status(), StatusCode::BAD_REQUEST);
-    assert!(bad_uri_resp.headers().get(header::LOCATION).is_none());
+    assert_eq!(
+        bad_uri_resp.status(),
+        StatusCode::BAD_REQUEST,
+        "unregistered redirect_uri must be rejected"
+    );
+    assert!(
+        bad_uri_resp.headers().get(header::LOCATION).is_none(),
+        "unregistered redirect_uri must never redirect"
+    );
 
-    // `plain` PKCE -> 400.
     let plain_resp = send(
         &mut router,
         Request::builder()
@@ -300,9 +321,12 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(plain_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        plain_resp.status(),
+        StatusCode::BAD_REQUEST,
+        "`plain` PKCE method must be rejected"
+    );
 
-    // Missing PKCE parameters -> 400.
     let missing_pkce = send(
         &mut router,
         Request::builder()
@@ -313,9 +337,12 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(missing_pkce.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        missing_pkce.status(),
+        StatusCode::BAD_REQUEST,
+        "missing PKCE parameters must be rejected"
+    );
 
-    // Missing SSO cookie: browser request redirects to /login with preserved authorize params (never mints a code).
     let unauth_browser = send(
         &mut router,
         Request::builder()
@@ -332,7 +359,11 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(unauth_browser.status(), StatusCode::FOUND);
+    assert_eq!(
+        unauth_browser.status(),
+        StatusCode::FOUND,
+        "missing SSO cookie must redirect the browser to /login with preserved authorize params, never minting a code"
+    );
     let login_loc = unauth_browser
         .headers()
         .get(header::LOCATION)
@@ -351,7 +382,6 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
         "no-referrer"
     );
 
-    // Missing SSO cookie with explicit JSON Accept header -> 401.
     let unauth_json = send(
         &mut router,
         Request::builder()
@@ -368,9 +398,12 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(unauth_json.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        unauth_json.status(),
+        StatusCode::UNAUTHORIZED,
+        "missing SSO cookie with explicit JSON Accept header must return 401"
+    );
 
-    // Invalid redirect_uri without SSO cookie still returns 400 (never redirects to /login).
     let unauth_bad_uri = send(
         &mut router,
         Request::builder()
@@ -386,8 +419,15 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
             .unwrap(),
     )
     .await;
-    assert_eq!(unauth_bad_uri.status(), StatusCode::BAD_REQUEST);
-    assert!(unauth_bad_uri.headers().get(header::LOCATION).is_none());
+    assert_eq!(
+        unauth_bad_uri.status(),
+        StatusCode::BAD_REQUEST,
+        "invalid redirect_uri without SSO cookie must still return 400"
+    );
+    assert!(
+        unauth_bad_uri.headers().get(header::LOCATION).is_none(),
+        "invalid redirect_uri must never redirect to /login"
+    );
 }
 
 #[tokio::test]
@@ -397,7 +437,6 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         .await
         .unwrap();
 
-    // Mint auth code for public-web.
     let auth_resp = send(
         &mut router,
         Request::builder()
@@ -423,7 +462,6 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
             .unwrap(),
     );
 
-    // First exchange succeeds.
     let first = send(
         &mut router,
         form_post(
@@ -439,13 +477,16 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         ),
     )
     .await;
-    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(
+        first.status(),
+        StatusCode::OK,
+        "first authorization code exchange must succeed"
+    );
     let rt = body_json(first).await["refresh_token"]
         .as_str()
         .unwrap()
         .to_owned();
 
-    // Replay same authorization code -> 400 invalid_grant AND revokes the minted Family.
     let replay = send(
         &mut router,
         form_post(
@@ -461,10 +502,13 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         ),
     )
     .await;
-    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        replay.status(),
+        StatusCode::BAD_REQUEST,
+        "replayed authorization code must be rejected and revoke the minted Family"
+    );
     assert_eq!(body_json(replay).await["error"], "invalid_grant");
 
-    // Refresh token minted on first exchange is now dead.
     let dead = send(
         &mut router,
         form_post(
@@ -478,9 +522,12 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         ),
     )
     .await;
-    assert_eq!(dead.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        dead.status(),
+        StatusCode::BAD_REQUEST,
+        "refresh token minted on first exchange must be dead after code replay"
+    );
 
-    // Cross-client refresh attack: mint for public-web, present to private-cli -> fails AND kills public-web family.
     let auth2 = send(
         &mut router,
         Request::builder()
@@ -538,10 +585,13 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         ),
     )
     .await;
-    assert_eq!(cross.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        cross.status(),
+        StatusCode::BAD_REQUEST,
+        "cross-client refresh (minted for public-web, presented to private-cli) must fail"
+    );
     assert_eq!(body_json(cross).await["error"], "invalid_grant");
 
-    // Original client's refresh token was revoked by Reuse detection.
     let after_cross = send(
         &mut router,
         form_post(
@@ -555,9 +605,12 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         ),
     )
     .await;
-    assert_eq!(after_cross.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        after_cross.status(),
+        StatusCode::BAD_REQUEST,
+        "original client's refresh token must be revoked by Reuse detection"
+    );
 
-    // Presenting an OAuth client's refresh token as the central SSO cookie on /v1/auth/refresh fails with 401.
     let sso_abuse = send(
         &mut router,
         Request::builder()
@@ -569,14 +622,17 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
             .unwrap(),
     )
     .await;
-    assert_eq!(sso_abuse.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        sso_abuse.status(),
+        StatusCode::UNAUTHORIZED,
+        "an OAuth client's refresh token presented as the central SSO cookie on /v1/auth/refresh must fail"
+    );
 }
 
 #[tokio::test]
 async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
     let (mut router, repo, jwt, user, sso_cookie) = build_app();
 
-    // 1. Unlisted user on restricted client -> 403 Forbidden before minting any code.
     let denied = send(
         &mut router,
         Request::builder()
@@ -593,10 +649,16 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
             .unwrap(),
     )
     .await;
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    assert!(!jwt.has_any_auth_codes());
+    assert_eq!(
+        denied.status(),
+        StatusCode::FORBIDDEN,
+        "unlisted user on restricted client must be forbidden"
+    );
+    assert!(
+        !jwt.has_any_auth_codes(),
+        "no code may be minted for an unlisted user"
+    );
 
-    // 2. Grant access -> authorize + token succeeds; revoke access -> refresh fails with 403 access_denied.
     repo.grant_user_app_access(user.id, "private-cli")
         .await
         .unwrap();
@@ -616,7 +678,11 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
             .unwrap(),
     )
     .await;
-    assert_eq!(granted.status(), StatusCode::FOUND);
+    assert_eq!(
+        granted.status(),
+        StatusCode::FOUND,
+        "granted user must be able to authorize on restricted client"
+    );
     let (priv_code, _) = extract_code_and_state(
         granted
             .headers()
@@ -640,7 +706,11 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(priv_tok.status(), StatusCode::OK);
+    assert_eq!(
+        priv_tok.status(),
+        StatusCode::OK,
+        "granted user must be able to exchange the code on restricted client"
+    );
     let priv_rt = body_json(priv_tok).await["refresh_token"]
         .as_str()
         .unwrap()
@@ -662,10 +732,13 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(revoked_refresh.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        revoked_refresh.status(),
+        StatusCode::FORBIDDEN,
+        "refresh after revoking app access must fail with 403 access_denied"
+    );
     assert_eq!(body_json(revoked_refresh).await["error"], "access_denied");
 
-    // 3. Confidential client via HTTP Basic auth + duplicate auth rejection + POST /oauth/revoke.
     let conf_auth = send(
         &mut router,
         Request::builder()
@@ -695,7 +768,6 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         BASE64_STANDARD.encode(format!("backend-conf:{CONF_SECRET}"))
     );
 
-    // Dual auth (Basic + body client_secret) rejected per RFC 6749 §2.3.1.
     let dual = send(
         &mut router,
         form_post(
@@ -711,10 +783,13 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(dual.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        dual.status(),
+        StatusCode::BAD_REQUEST,
+        "dual auth (Basic + body client_secret) must be rejected per RFC 6749 §2.3.1"
+    );
     assert_eq!(body_json(dual).await["error"], "invalid_request");
 
-    // Wrong Basic secret rejected with 401 invalid_client + WWW-Authenticate.
     let bad_basic = format!(
         "Basic {}",
         BASE64_STANDARD.encode("backend-conf:wrong-secret")
@@ -733,16 +808,20 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(unauth_client.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        unauth_client.status(),
+        StatusCode::UNAUTHORIZED,
+        "wrong Basic secret must be rejected with 401 invalid_client"
+    );
     assert!(
         unauth_client
             .headers()
             .get(header::WWW_AUTHENTICATE)
-            .is_some()
+            .is_some(),
+        "wrong Basic secret must carry WWW-Authenticate"
     );
     assert_eq!(body_json(unauth_client).await["error"], "invalid_client");
 
-    // Valid Basic auth succeeds.
     let conf_tok = send(
         &mut router,
         form_post(
@@ -757,18 +836,25 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(conf_tok.status(), StatusCode::OK);
+    assert_eq!(
+        conf_tok.status(),
+        StatusCode::OK,
+        "valid Basic auth must succeed"
+    );
     let conf_json = body_json(conf_tok).await;
     let conf_rt = conf_json["refresh_token"].as_str().unwrap().to_owned();
     let conf_id_token = conf_json["id_token"].as_str().unwrap().to_owned();
 
-    // POST /oauth/revoke invalidates the refresh family.
     let revoke_resp = send(
         &mut router,
         form_post("/oauth/revoke", &[("token", &conf_rt)], Some(&basic_header)),
     )
     .await;
-    assert_eq!(revoke_resp.status(), StatusCode::OK);
+    assert_eq!(
+        revoke_resp.status(),
+        StatusCode::OK,
+        "POST /oauth/revoke must succeed for the authenticated client"
+    );
     let post_revoke = send(
         &mut router,
         form_post(
@@ -778,10 +864,12 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         ),
     )
     .await;
-    assert_eq!(post_revoke.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        post_revoke.status(),
+        StatusCode::BAD_REQUEST,
+        "POST /oauth/revoke must invalidate the refresh family"
+    );
 
-    // 4. GET /oauth/logout rejects unregistered post_logout_redirect_uri with 400 (no redirect)
-    //    AND preserves the SSO session.
     let bad_logout = send(
         &mut router,
         Request::builder()
@@ -792,8 +880,15 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
             .unwrap(),
     )
     .await;
-    assert_eq!(bad_logout.status(), StatusCode::BAD_REQUEST);
-    assert!(bad_logout.headers().get(header::LOCATION).is_none());
+    assert_eq!(
+        bad_logout.status(),
+        StatusCode::BAD_REQUEST,
+        "unregistered post_logout_redirect_uri must be rejected"
+    );
+    assert!(
+        bad_logout.headers().get(header::LOCATION).is_none(),
+        "unregistered post_logout_redirect_uri must not redirect"
+    );
 
     let still_active = send(
         &mut router,
@@ -817,8 +912,6 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         "rejected logout must not clear or revoke the SSO session"
     );
 
-    // 5. GET /oauth/logout with registered post_logout_redirect_uri + id_token_hint clears cookie,
-    //    revokes the SSO family, and redirects.
     let mut logout_url = Url::parse("https://auth.example.com/oauth/logout").unwrap();
     logout_url
         .query_pairs_mut()
@@ -842,7 +935,11 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
             .unwrap(),
     )
     .await;
-    assert_eq!(ok_logout.status(), StatusCode::FOUND);
+    assert_eq!(
+        ok_logout.status(),
+        StatusCode::FOUND,
+        "logout with registered post_logout_redirect_uri + id_token_hint must redirect"
+    );
     assert_eq!(
         ok_logout.headers().get(header::LOCATION).unwrap(),
         "https://backend.example.com/logged-out?state=logout-ok"
@@ -855,7 +952,7 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         .unwrap();
     assert!(
         set_cookie.starts_with("refresh_token=;"),
-        "cookie={set_cookie}"
+        "logout must clear the SSO cookie, cookie={set_cookie}"
     );
     assert!(set_cookie.contains("Max-Age=-1"), "cookie={set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "cookie={set_cookie}");
@@ -863,7 +960,6 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
     assert!(set_cookie.contains("SameSite=Lax"), "cookie={set_cookie}");
     assert!(!set_cookie.contains("Domain="), "cookie={set_cookie}");
 
-    // Follow-up GET /oauth/authorize with the logged-out SSO cookie must redirect to /login and clear the stale cookie (never minting a code).
     let post_logout = send(
         &mut router,
         Request::builder()
@@ -903,7 +999,7 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
         .unwrap();
     assert!(
         cleared_stale.starts_with("refresh_token=;") && cleared_stale.contains("Max-Age=-1"),
-        "cookie={cleared_stale}"
+        "follow-up authorize with the logged-out SSO cookie must clear the stale cookie, cookie={cleared_stale}"
     );
 }
 
@@ -912,15 +1008,14 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
 {
     let (mut router, repo, _jwt, _user, sso_cookie) = build_app();
 
-    // Seed a confidential client whose secret contains literal `&` and space (testing `+` / `%26` / `%2B`).
-    let special_secret = "secret&with+plus and=chars-32-bytes-minimum!!";
+    let secret_with_reserved_characters = "secret&with+plus and=chars-32-bytes-minimum!!";
     repo.seed_client(
         "special-conf",
         "https://special.example.com/cb",
         None,
         AccessMode::Open,
         ClientType::Confidential,
-        Some(special_secret),
+        Some(secret_with_reserved_characters),
     );
 
     async fn mint_web_code(router: &mut axum::Router, cookie: &str) -> String {
@@ -951,7 +1046,6 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         .0
     }
 
-    // 1. Wrong PKCE code_verifier -> 400 invalid_grant, and single-use code is burned.
     let c1 = mint_web_code(&mut router, &sso_cookie).await;
     let bad_pkce = send(
         &mut router,
@@ -971,7 +1065,11 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(bad_pkce.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bad_pkce.status(),
+        StatusCode::BAD_REQUEST,
+        "wrong PKCE code_verifier must be rejected"
+    );
     assert_eq!(body_json(bad_pkce).await["error"], "invalid_grant");
     let retry_c1 = send(
         &mut router,
@@ -988,9 +1086,12 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(retry_c1.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        retry_c1.status(),
+        StatusCode::BAD_REQUEST,
+        "single-use code must be burned by the failed PKCE attempt"
+    );
 
-    // 2. Mismatched redirect_uri at /oauth/token -> 400 invalid_grant.
     let c2 = mint_web_code(&mut router, &sso_cookie).await;
     let bad_uri = send(
         &mut router,
@@ -1007,10 +1108,13 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(bad_uri.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bad_uri.status(),
+        StatusCode::BAD_REQUEST,
+        "mismatched redirect_uri at /oauth/token must be rejected"
+    );
     assert_eq!(body_json(bad_uri).await["error"], "invalid_grant");
 
-    // 3. Mismatched client_id at /oauth/token -> 400 invalid_grant.
     let c3 = mint_web_code(&mut router, &sso_cookie).await;
     let bad_cid = send(
         &mut router,
@@ -1027,11 +1131,13 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(bad_cid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bad_cid.status(),
+        StatusCode::BAD_REQUEST,
+        "mismatched client_id at /oauth/token must be rejected"
+    );
     assert_eq!(body_json(bad_cid).await["error"], "invalid_grant");
 
-    // 4. HTTP Basic auth edge cases:
-    //    - Forged `&garbage` suffix on valid confidential secret MUST be rejected (no `&` truncation!).
     let forged_basic = format!(
         "Basic {}",
         BASE64_STANDARD.encode(format!("backend-conf:{CONF_SECRET}&forged=1"))
@@ -1050,10 +1156,13 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(forged_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        forged_resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "forged `&garbage` suffix on a valid confidential secret must be rejected (no `&` truncation)"
+    );
     assert_eq!(body_json(forged_resp).await["error"], "invalid_client");
 
-    //    - Malformed percent-encoding `%ZZ` rejected with 401.
     let bad_pct = format!("Basic {}", BASE64_STANDARD.encode("backend-conf:bad%ZZ"));
     let bad_pct_resp = send(
         &mut router,
@@ -1069,9 +1178,12 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(bad_pct_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        bad_pct_resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "malformed percent-encoding `%ZZ` must be rejected"
+    );
 
-    //    - Public client sending `Basic base64("public-web:")` rejected with 401 invalid_client.
     let pub_basic = format!("Basic {}", BASE64_STANDARD.encode("public-web:"));
     let pub_basic_resp = send(
         &mut router,
@@ -1087,9 +1199,12 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(pub_basic_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        pub_basic_resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "public client sending `Basic base64(\"public-web:\")` must be rejected with invalid_client"
+    );
 
-    //    - Case-insensitive `basic ` scheme + RFC 6749 percent-encoded `%26`/`%2B`/`+` succeeds!
     let auth_sp = send(
         &mut router,
         Request::builder()
@@ -1133,20 +1248,26 @@ async fn owasp_token_exchange_negative_controls_and_basic_auth_special_chars_and
         ),
     )
     .await;
-    assert_eq!(sp_tok.status(), StatusCode::OK);
+    assert_eq!(
+        sp_tok.status(),
+        StatusCode::OK,
+        "case-insensitive `basic ` scheme + RFC 6749 percent-encoded `%26`/`%2B`/`+` must succeed"
+    );
     let sp_rt = body_json(sp_tok).await["refresh_token"]
         .as_str()
         .unwrap()
         .to_owned();
 
-    // 5. Unauthenticated POST /oauth/revoke for a confidential client's token returns 200 OK
-    //    (non-oracle per RFC 7009 §2.2) WITHOUT revoking the family.
     let unauth_revoke = send(
         &mut router,
         form_post("/oauth/revoke", &[("token", &sp_rt)], None),
     )
     .await;
-    assert_eq!(unauth_revoke.status(), StatusCode::OK);
+    assert_eq!(
+        unauth_revoke.status(),
+        StatusCode::OK,
+        "unauthenticated revoke must return 200 OK (non-oracle per RFC 7009 §2.2)"
+    );
     let still_refreshable = send(
         &mut router,
         form_post(

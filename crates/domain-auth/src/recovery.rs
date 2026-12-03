@@ -72,16 +72,8 @@ pub mod crypto {
     /// multiple of the alphabet length, avoiding modulo bias entirely.
     fn generate_single_code() -> String {
         let mut code = String::with_capacity(CODE_LENGTH);
-        // Mask to the largest power-of-two ≤ 255 that is a multiple of the
-        // alphabet length, so rejection keeps the distribution uniform.
         let alphabet_len = ALPHABET.len();
-        let mut mask = 1usize;
-        while mask * 2 <= 255 {
-            mask *= 2;
-        }
-        while !mask.is_multiple_of(alphabet_len) {
-            mask -= 1;
-        }
+        let mask = unbiased_rejection_bound(alphabet_len);
 
         while code.len() < CODE_LENGTH {
             let mut buf = [0u8; CODE_LENGTH];
@@ -125,5 +117,14 @@ pub mod crypto {
         hasher.update(code.as_bytes());
         let actual = hasher.finalize();
         actual.as_slice().ct_eq(expected).into()
+    }
+
+    /// Largest multiple of `alphabet_len` not above the largest power of two
+    /// that fits in a byte. Random bytes below this bound map uniformly onto
+    /// the alphabet with `% alphabet_len`, so rejection keeps the
+    /// distribution unbiased.
+    fn unbiased_rejection_bound(alphabet_len: usize) -> usize {
+        let largest_byte_power_of_two = 1usize << (u8::BITS - 1);
+        largest_byte_power_of_two - largest_byte_power_of_two % alphabet_len
     }
 }

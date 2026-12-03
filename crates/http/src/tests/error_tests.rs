@@ -16,8 +16,7 @@ async fn extract_status(err: HttpError) -> u16 {
     err.into_response().status().as_u16()
 }
 
-// --- OWASP OTG-ERR-001: sensitive detail never reaches HTTP body ---
-
+/// OWASP OTG-ERR-001: sensitive detail never reaches the HTTP body.
 #[tokio::test]
 async fn internal_server_hides_detail() {
     let detail = "postgres: password authentication failed for user 'admin'";
@@ -52,11 +51,11 @@ async fn service_unavailable_hides_infra_detail() {
     assert!(!msg.contains("5432"));
 }
 
+/// Circuit-breaker-open is classified into `DomainError::ServiceUnavailable` at the infra
+/// boundary (see infra_postgres/infra_jwt's classify_repo_error), so it yields the same 503
+/// and generic message as any other degraded-dependency condition.
 #[tokio::test]
 async fn circuit_breaker_open_hides_detail() {
-    // Circuit-breaker-open is classified into `DomainError::ServiceUnavailable`
-    // at the infra boundary (see infra_postgres/infra_jwt's classify_repo_error) —
-    // same 503 + generic message as any other degraded-dependency condition.
     let msg = extract_message(HttpError::from(DomainError::ServiceUnavailable(
         "redis-pool".into(),
     )))
@@ -65,8 +64,7 @@ async fn circuit_breaker_open_hides_detail() {
     assert!(!msg.contains("redis-pool"));
 }
 
-// --- OWASP OTG-ERR-002: safe domain messages pass through unchanged ---
-
+/// OWASP OTG-ERR-002: safe domain messages pass through unchanged.
 #[tokio::test]
 async fn not_found_passes_safe_message() {
     let msg = extract_message(HttpError::not_found("user not found")).await;
@@ -91,10 +89,9 @@ async fn bad_request_passes_safe_message() {
     assert_eq!(msg, "username must be at least 3 characters");
 }
 
-// --- Invalid session-id uuid: no parse internals in 400 body (see
-// domain_auth::AuthService::get_user_and_session, which constructs this variant
-// explicitly on Uuid::try_parse failure) ---
-
+/// An invalid session-id uuid must not leak parse internals in the 400 body.
+/// `domain_auth::AuthService::get_user_and_session` constructs this variant explicitly on
+/// `Uuid::try_parse` failure.
 #[tokio::test]
 async fn uuid_error_gives_safe_bad_request() {
     let msg = extract_message(HttpError::bad_request("Invalid identifier format")).await;
@@ -102,8 +99,6 @@ async fn uuid_error_gives_safe_bad_request() {
     assert!(!msg.contains("invalid"));
     assert!(!msg.contains("UUID"));
 }
-
-// --- HTTP status codes ---
 
 #[tokio::test]
 async fn status_codes_correct() {

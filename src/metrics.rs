@@ -6,6 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
+use infra_postgres::PoolStats;
 use rs_repository_utils::{
     CircuitBreakerState, HealthIndicator, RepositoryObserver, ServiceHealth,
 };
@@ -25,8 +26,8 @@ static DB_QUERY_DURATION: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| 
 static DB_POOL_CONNECTIONS: LazyLock<prometheus::GaugeVec> = LazyLock::new(|| {
     prometheus::register_gauge_vec!(
         "db_pool_connections",
-        "Number of database pool connections",
-        &["state"] // active, idle, max
+        "Number of database pool connections by state (active, idle, max)",
+        &["state"]
     )
     .unwrap()
 });
@@ -70,7 +71,7 @@ static CIRCUIT_BREAKER_STATE: LazyLock<prometheus::GaugeVec> = LazyLock::new(|| 
     .unwrap()
 });
 
-pub fn update_db_pool_stats(active: usize, idle: usize, max: usize) {
+pub fn update_db_pool_stats(PoolStats { active, idle, max }: PoolStats) {
     DB_POOL_CONNECTIONS
         .with_label_values(&["active"])
         .set(active as f64);

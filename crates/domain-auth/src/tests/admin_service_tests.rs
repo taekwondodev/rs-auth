@@ -250,7 +250,6 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
         client: ClientContext::default(),
     };
 
-    // Open client allows active user without explicit grant.
     assert!(
         svc.authorize_oauth(authorize(
             "public-app",
@@ -258,10 +257,10 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
             &sso_cookie
         ))
         .await
-        .is_ok()
+        .is_ok(),
+        "open client must allow an active user without an explicit grant"
     );
 
-    // Restricted client rejects unlisted user with Forbidden.
     let denied = svc
         .authorize_oauth(authorize(
             "internal-app",
@@ -269,9 +268,11 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
             &sso_cookie,
         ))
         .await;
-    assert!(matches!(denied, Err(DomainError::Forbidden(_))));
+    assert!(
+        matches!(denied, Err(DomainError::Forbidden(_))),
+        "restricted client must reject an unlisted user with Forbidden"
+    );
 
-    // Granting allows access; revoking denies it again.
     svc.grant_user_app_access(admin_id, "internal-app", user_id, &ClientContext::default())
         .await
         .unwrap();
@@ -282,29 +283,33 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
             &sso_cookie
         ))
         .await
-        .is_ok()
+        .is_ok(),
+        "granting access must allow the user into the restricted client"
     );
 
     svc.revoke_user_app_access(admin_id, "internal-app", user_id, &ClientContext::default())
         .await
         .unwrap();
-    assert!(matches!(
-        svc.authorize_oauth(authorize(
-            "internal-app",
-            "https://internal.example.com/cb",
-            &sso_cookie
-        ))
-        .await,
-        Err(DomainError::Forbidden(_))
-    ));
+    assert!(
+        matches!(
+            svc.authorize_oauth(authorize(
+                "internal-app",
+                "https://internal.example.com/cb",
+                &sso_cookie
+            ))
+            .await,
+            Err(DomainError::Forbidden(_))
+        ),
+        "revoking access must deny the user again"
+    );
 
-    // Disabling user sets is_active=false, revokes all sessions, and blocks even open apps.
     svc.disable_user(admin_id, user_id, &ClientContext::default())
         .await
         .unwrap();
     assert_eq!(
         sessions.revoked_users.lock().unwrap().as_slice(),
-        &[user_id]
+        &[user_id],
+        "disabling a user must revoke all of their sessions"
     );
     assert!(
         !repo
@@ -312,19 +317,22 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
             .await
             .unwrap()
             .unwrap()
-            .is_active
+            .is_active,
+        "disabling a user must set is_active=false"
     );
-    assert!(matches!(
-        svc.authorize_oauth(authorize(
-            "public-app",
-            "https://pub.example.com/cb",
-            &sso_cookie
-        ))
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
+    assert!(
+        matches!(
+            svc.authorize_oauth(authorize(
+                "public-app",
+                "https://pub.example.com/cb",
+                &sso_cookie
+            ))
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "a disabled user must be blocked even from open apps"
+    );
 
-    // Re-enabling restores open-app access with a fresh SSO session without re-revoking.
     svc.enable_user(admin_id, user_id, &ClientContext::default())
         .await
         .unwrap();
@@ -337,20 +345,25 @@ async fn open_vs_restricted_app_access_and_user_disable_enforcement() {
             &fresh_cookie
         ))
         .await
-        .is_ok()
+        .is_ok(),
+        "re-enabling must restore open-app access with a fresh SSO session"
     );
 
-    // Standalone revoke_user_sessions revokes sessions without disabling the user.
     svc.revoke_user_sessions(admin_id, user_id, &ClientContext::default())
         .await
         .unwrap();
-    assert_eq!(sessions.revoked_users.lock().unwrap().len(), 2);
+    assert_eq!(
+        sessions.revoked_users.lock().unwrap().len(),
+        2,
+        "re-enabling must not revoke again; only the standalone revoke adds an entry"
+    );
     assert!(
         repo.get_user_by_id(user_id)
             .await
             .unwrap()
             .unwrap()
-            .is_active
+            .is_active,
+        "revoke_user_sessions must not disable the user"
     );
 }
 
@@ -435,8 +448,6 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
     disabled.is_active = false;
     repo.insert_user(disabled);
 
-    // Even if a pre-existing Redis refresh session survives disable_user, refresh
-    // must reject the disabled account and revoke its family.
     let pair = signer.mint_sso_pair(user_id, "alice", Some("fam-surviving"));
     sessions.store_session_sync(
         user_id,
@@ -448,22 +459,27 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
         .refresh(&pair.refresh_token, &ClientContext::default())
         .await
         .unwrap_err();
-    assert!(matches!(refresh_err, DomainError::Unauthorized(_)));
+    assert!(
+        matches!(refresh_err, DomainError::Unauthorized(_)),
+        "refresh must reject a disabled account even if its Redis session survived disable_user"
+    );
     assert_eq!(
         sessions.revoked_families.lock().unwrap().as_slice(),
-        &[(user_id, "fam-surviving".to_string())]
+        &[(user_id, "fam-surviving".to_string())],
+        "refresh by a disabled account must revoke its family"
     );
 
-    // Disabled user holding a short-lived access token cannot begin/finish
-    // credential management or generate/rotate recovery codes.
-    assert!(matches!(
-        svc.begin_add_credential(AddCredentialCommand {
-            user_id,
-            username: "alice".into(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
+    assert!(
+        matches!(
+            svc.begin_add_credential(AddCredentialCommand {
+                user_id,
+                username: "alice".into(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "begin_add_credential must reject a disabled user"
+    );
 
     let add_sid = Uuid::new_v4();
     sessions
@@ -478,48 +494,62 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
         )
         .await
         .unwrap();
-    assert!(matches!(
-        svc.finish_add_credential(FinishAddCredentialCommand {
-            user_id,
-            session_id: add_sid.to_string(),
-            credentials: serde_json::json!({}),
-            name: None,
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
-    assert!(matches!(
-        svc.list_credentials(user_id).await,
-        Err(DomainError::Unauthorized(_))
-    ));
-    assert!(matches!(
-        svc.remove_credential(RemoveCredentialCommand {
-            user_id,
-            cred_id: vec![1, 2, 3],
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
-    assert!(matches!(
-        svc.generate_recovery_codes(ManageRecoveryCodesCommand {
-            user_id,
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
-    assert!(matches!(
-        svc.rotate_recovery_codes(ManageRecoveryCodesCommand {
-            user_id,
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
+    assert!(
+        matches!(
+            svc.finish_add_credential(FinishAddCredentialCommand {
+                user_id,
+                session_id: add_sid.to_string(),
+                credentials: serde_json::json!({}),
+                name: None,
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "finish_add_credential must reject a disabled user"
+    );
+    assert!(
+        matches!(
+            svc.list_credentials(user_id).await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "list_credentials must reject a disabled user"
+    );
+    assert!(
+        matches!(
+            svc.remove_credential(RemoveCredentialCommand {
+                user_id,
+                cred_id: vec![1, 2, 3],
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "remove_credential must reject a disabled user"
+    );
+    assert!(
+        matches!(
+            svc.generate_recovery_codes(ManageRecoveryCodesCommand {
+                user_id,
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "generate_recovery_codes must reject a disabled user"
+    );
+    assert!(
+        matches!(
+            svc.rotate_recovery_codes(ManageRecoveryCodesCommand {
+                user_id,
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "rotate_recovery_codes must reject a disabled user"
+    );
 
-    // In-flight login and recovery finishes also reject disabled accounts.
     let login_sid = Uuid::new_v4();
     sessions
         .store_webauthn_challenge(
@@ -533,17 +563,20 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
         )
         .await
         .unwrap();
-    assert!(matches!(
-        svc.finish_login(FinishCommand {
-            username: "alice".into(),
-            session_id: login_sid.to_string(),
-            credentials: serde_json::json!({}),
-            name: None,
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
+    assert!(
+        matches!(
+            svc.finish_login(FinishCommand {
+                username: "alice".into(),
+                session_id: login_sid.to_string(),
+                credentials: serde_json::json!({}),
+                name: None,
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "finish_login must reject a disabled user"
+    );
 
     let rec_sid = Uuid::new_v4();
     sessions
@@ -558,15 +591,18 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
         )
         .await
         .unwrap();
-    assert!(matches!(
-        svc.finish_recovery(FinishCommand {
-            username: "alice".into(),
-            session_id: rec_sid.to_string(),
-            credentials: serde_json::json!({}),
-            name: None,
-            client: ClientContext::default(),
-        })
-        .await,
-        Err(DomainError::Unauthorized(_))
-    ));
+    assert!(
+        matches!(
+            svc.finish_recovery(FinishCommand {
+                username: "alice".into(),
+                session_id: rec_sid.to_string(),
+                credentials: serde_json::json!({}),
+                name: None,
+                client: ClientContext::default(),
+            })
+            .await,
+            Err(DomainError::Unauthorized(_))
+        ),
+        "finish_recovery must reject a disabled user"
+    );
 }

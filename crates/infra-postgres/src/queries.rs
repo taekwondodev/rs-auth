@@ -13,6 +13,9 @@ pub mod users {
 
 pub mod credentials {
     pub const INSERT: &str = include_str!("sql/credentials_insert.sql");
+    /// Add-credential ceremony only: refuses to store a credential for a user
+    /// that is missing or no longer active (defense in depth on top of the
+    /// access-token check, since the token may outlive a deactivation by its TTL).
     pub const INSERT_OWNED_ACTIVE: &str = include_str!("sql/credentials_insert_owned_active.sql");
     pub const UPDATE_COUNTER: &str = include_str!("sql/credentials_update_counter.sql");
     pub const SELECT_BY_USER: &str = include_str!("sql/credentials_select_by_user.sql");
@@ -22,6 +25,8 @@ pub mod credentials {
 }
 
 pub mod recovery_codes {
+    /// Removes the user's whole batch; `replace_recovery_batch` runs it in the
+    /// same transaction as the inserts and the state upsert.
     pub const DELETE_BY_USER: &str = include_str!("sql/recovery_codes_delete_by_user.sql");
     pub const INSERT: &str = include_str!("sql/recovery_codes_insert.sql");
     pub const SELECT_BY_USER: &str = include_str!("sql/recovery_codes_select_by_user.sql");
@@ -29,8 +34,14 @@ pub mod recovery_codes {
 }
 
 pub mod recovery_state {
+    /// Upserts the per-user lockout and rotation-cooldown state. `attempts` and
+    /// `locked_until` are always overwritten; `last_rotated_at` is kept when
+    /// NULL is passed (lockout writes) and updated only when a timestamp is
+    /// supplied (batch replacement), so a lockout never resets the cooldown.
     pub const UPSERT: &str = include_str!("sql/recovery_state_upsert.sql");
     pub const SELECT_BY_USER: &str = include_str!("sql/recovery_state_select_by_user.sql");
+    /// Resets recovery to a clean slate after a successful recovery: no
+    /// lockout and no rotation cooldown, so a fresh batch can be generated.
     pub const DELETE_BY_USER: &str = include_str!("sql/recovery_state_delete_by_user.sql");
 }
 

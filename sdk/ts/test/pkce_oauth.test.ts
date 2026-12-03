@@ -117,19 +117,21 @@ describe("OAuth 2.1 URL and payload formatting", () => {
     );
     assert.deepEqual(parsed, { code: "auth-code-1", state: "expected-state" });
 
-    // Query string containing `://` inside a param value must NOT be parsed as a full URL.
     const parsedSearch = parseCallbackParams(
       "?code=auth-code-2&state=expected-state&ref=https://docs.example.com/help",
       "expected-state",
     );
-    assert.deepEqual(parsedSearch, { code: "auth-code-2", state: "expected-state" });
+    assert.deepEqual(
+      parsedSearch,
+      { code: "auth-code-2", state: "expected-state" },
+      "a query string with :// inside a param value must not be parsed as a full URL",
+    );
 
     assert.throws(
       () => parseCallbackParams("?code=auth-code-1&state=wrong", "expected-state"),
       (err: unknown) => err instanceof OAuthError && err.error === "invalid_state",
     );
 
-    // Error redirect without matching state is rejected before trusting error_description.
     assert.throws(
       () =>
         parseCallbackParams(
@@ -137,9 +139,9 @@ describe("OAuth 2.1 URL and payload formatting", () => {
           "expected-state",
         ),
       (err: unknown) => err instanceof OAuthError && err.error === "invalid_state",
+      "an error redirect without matching state is rejected before trusting error_description",
     );
 
-    // Error redirect with matching state and a URL in error_description surfaces OAuthError cleanly.
     assert.throws(
       () =>
         parseCallbackParams(
@@ -150,6 +152,7 @@ describe("OAuth 2.1 URL and payload formatting", () => {
         err instanceof OAuthError &&
         err.error === "access_denied" &&
         err.errorDescription === "See https://auth.example.com/help",
+      "an error redirect with matching state surfaces the OAuthError, URL included",
     );
   });
 

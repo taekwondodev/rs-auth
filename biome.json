@@ -10,7 +10,8 @@
       "sdk/ts/tsconfig.json",
       "sdk/ts/tsconfig.ui.json",
       "sdk/ts/src/**/*.ts",
-      "sdk/ts/test/**/*.ts"
+      "sdk/ts/test/**/*.ts",
+      "sdk/ts/scripts/**/*.ts"
     ]
   },
   "formatter": {

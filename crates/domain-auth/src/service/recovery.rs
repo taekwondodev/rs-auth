@@ -79,6 +79,9 @@ where
     }
 
     /// Verifies a presented recovery code for a user identified by username.
+    ///
+    /// A locked-out user is rejected before any hashing, so the lockout window
+    /// offers neither a verification oracle nor wasted work.
     pub async fn verify_recovery_code(
         &self,
         cmd: VerifyRecoveryCodeCommand,
@@ -95,10 +98,11 @@ where
             .await?
             .ok_or(DomainError::Unauthorized("invalid recovery code"))?;
 
-        // Locked? Reject without hashing — no oracle, no wasted work.
-        if let Some(locked_until) = state.lockout.locked_until
-            && Utc::now() < locked_until
-        {
+        let locked_out = state
+            .lockout
+            .locked_until
+            .is_some_and(|locked_until| Utc::now() < locked_until);
+        if locked_out {
             SecurityEvent::RecoveryFailed {
                 user_id: user.id,
                 reason: "recovery path locked",

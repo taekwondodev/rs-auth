@@ -49,9 +49,10 @@ fn test_decode_credential_id_roundtrip() {
 
 #[test]
 fn test_decode_credential_id_rejects_padded_standard_base64() {
-    // Standard base64 uses '+' and '/' which are illegal in URLs; the
-    // decoder must refuse them rather than silently misdecode.
-    assert!(decode_credential_id("AQIDBA==").is_err());
+    assert!(
+        decode_credential_id("AQIDBA==").is_err(),
+        "standard base64 uses '+' and '/' which are illegal in URLs; the decoder must refuse them rather than silently misdecode"
+    );
 }
 
 #[test]

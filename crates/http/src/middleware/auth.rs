@@ -27,7 +27,6 @@ where
         let token = extract_bearer_token(parts).inspect_err(|_| {
             SecurityEvent::Unauthorized { client: &client }.emit();
         })?;
-        // Pure synchronous EdDSA verification — zero I/O.
         let claims = state.token_signer.verify_access(token).inspect_err(|_| {
             SecurityEvent::TokenRejected {
                 reason: "invalid or expired access token",

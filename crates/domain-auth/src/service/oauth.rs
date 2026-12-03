@@ -347,6 +347,10 @@ where
     /// 2. Single indexed Postgres query (`get_oauth_refresh_context`: client + user + app access)
     /// 3. Single atomic Redis `rotate_session` Lua call (enforces binding, head `jti`,
     ///    `user_revoked_before`, and family-wide reuse detection)
+    ///
+    /// When the refresh token cannot be decoded, the client is still
+    /// authenticated first so RFC 6749 `401 invalid_client` always takes
+    /// precedence over grant errors.
     pub async fn refresh_oauth_token(
         &self,
         cmd: RefreshOAuthTokenCommand,
@@ -360,8 +364,6 @@ where
         };
 
         let Some(claims) = decoded else {
-            // Cold error path: still authenticate the client first so RFC 6749
-            // `401 invalid_client` always takes precedence over grant errors.
             let Some(oauth_client) = self.auth_repo.get_oauth_client(&cmd.client_id).await? else {
                 SecurityEvent::OAuthTokenRejected {
                     client_id: &cmd.client_id,
@@ -498,6 +500,9 @@ where
     /// presented client-bound refresh token. Unknown, malformed, or already
     /// revoked tokens succeed quietly (`Ok(())`) after client authentication so
     /// the endpoint never acts as a token-validity oracle.
+    ///
+    /// Refresh sessions not owned by an OAuth client (central SSO sessions) are
+    /// never revoked through this unauthenticated public path.
     pub async fn revoke_oauth_token(
         &self,
         cmd: RevokeOAuthTokenCommand,
@@ -545,8 +550,6 @@ where
             }
         } else {
             let Some(owning_client) = self.auth_repo.get_oauth_client(&claims.aud).await? else {
-                // Never revoke non-OAuth (central SSO) refresh sessions through
-                // the unauthenticated public OAuth revocation path.
                 return Ok(());
             };
             if owning_client.client_type == ClientType::Confidential {

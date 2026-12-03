@@ -25,7 +25,6 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .expect("LIVE_DATABASE_URL must be set to run live Postgres integration tests");
     let pg_cfg: tokio_postgres::Config = url.parse().expect("valid LIVE_DATABASE_URL");
 
-    // 1. Run full V1..V8 migration suite (including V7 ML-DSA + V8 drop webauthn_sessions).
     let (mut mig_client, mig_conn) = pg_cfg
         .connect(NoTls)
         .await
@@ -38,9 +37,12 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .expect("V1..V8 migrations must succeed");
     drop(mig_client);
     let _ = mig_task.await;
-    assert_eq!(report.applied.len() + report.skipped.len(), 8);
+    assert_eq!(
+        report.applied.len() + report.skipped.len(),
+        8,
+        "full V1..V8 suite (including V7 ML-DSA and V8 drop webauthn_sessions) must be accounted for"
+    );
 
-    // 2. Verify V8 actually dropped `webauthn_sessions`.
     let mgr = Manager::from_config(
         pg_cfg,
         NoTls,
@@ -61,7 +63,6 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
     );
     drop(client);
 
-    // 3. Exercise `Repository::get_oauth_refresh_context` across all join states.
     let cb = Arc::new(CircuitBreaker::new(
         "database",
         CircuitBreakerConfig::default(),
@@ -73,7 +74,8 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         repo.get_oauth_refresh_context("no-such-client", unknown_user)
             .await
             .unwrap()
-            .is_none()
+            .is_none(),
+        "unknown client must yield no refresh context"
     );
 
     let client_id = format!("pq-refresh-{}", Uuid::new_v4().simple());
@@ -90,17 +92,21 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
     .await
     .expect("create restricted ML-DSA-65 client");
 
-    // Existing client + missing user -> Some(ctx) with user = None, has_app_access = false.
     let missing_user_ctx = repo
         .get_oauth_refresh_context(&client_id, unknown_user)
         .await
         .unwrap()
         .expect("existing client returns Some");
     assert_eq!(missing_user_ctx.client.signing_alg, SigningAlg::MlDsa65);
-    assert!(missing_user_ctx.user.is_none());
-    assert!(!missing_user_ctx.has_app_access);
+    assert!(
+        missing_user_ctx.user.is_none(),
+        "existing client with a missing user must yield user = None"
+    );
+    assert!(
+        !missing_user_ctx.has_app_access,
+        "existing client with a missing user must have no app access"
+    );
 
-    // Seed user and test restricted access grant -> revoke -> user disable.
     let username = format!("alice_{}", Uuid::new_v4().simple());
     let user = match repo.create_user(&username).await.unwrap() {
         RegistrationOutcome::Created(u) | RegistrationOutcome::Resumed(u) => u,
@@ -112,7 +118,10 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .unwrap()
         .expect("context returned");
     assert_eq!(before_grant.user.as_ref().unwrap().id, user.id);
-    assert!(!before_grant.has_app_access);
+    assert!(
+        !before_grant.has_app_access,
+        "restricted client must deny access before a grant"
+    );
 
     repo.grant_user_app_access(user.id, &client_id)
         .await
@@ -122,7 +131,10 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .await
         .unwrap()
         .expect("context returned");
-    assert!(after_grant.has_app_access);
+    assert!(
+        after_grant.has_app_access,
+        "granted user must have app access"
+    );
     assert!(after_grant.user.as_ref().unwrap().is_active);
 
     repo.revoke_user_app_access(user.id, &client_id)
@@ -133,7 +145,10 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .await
         .unwrap()
         .expect("context returned");
-    assert!(!after_revoke.has_app_access);
+    assert!(
+        !after_revoke.has_app_access,
+        "revoked user must lose app access"
+    );
 
     repo.set_user_active(user.id, false).await.unwrap();
     let after_disable = repo
@@ -141,5 +156,8 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .await
         .unwrap()
         .expect("context returned");
-    assert!(!after_disable.user.as_ref().unwrap().is_active);
+    assert!(
+        !after_disable.user.as_ref().unwrap().is_active,
+        "disabled user must be reported inactive"
+    );
 }

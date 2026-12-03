@@ -25,6 +25,7 @@ When running Docker builds or live container checks locally, use OrbStack (`orb 
 - Keep a single `DomainError` per bounded context and convert infrastructure errors at each adapter boundary (see [ADR-0002](docs/adr/0002-domain-error-boundary-conversion.md)).
 - Use `&'static str` for client-visible `DomainError` variants (`NotFound`, `Conflict`, `Unauthorized`, `Forbidden`) and sanitize external library or JSON parse rejections at the boundary so internal details never leak to HTTP clients.
 - Evaluate compiler warnings and remove unused code instead of suppressing warnings.
+- Write code that explains itself: no plain comments (`//`, `/* */`, SQL `--`). Express intent through names, types, extracted helpers, named constants, and assertion messages; put rationale and spec references in doc comments (`///`, `//!`, JSDoc `/** */`). Enforced by `tests/no_code_comments.rs` (Rust and `src/sql` queries; applied migrations are exempt) and `npm run lint` (TypeScript, `ui.js`, `ui.css`).
 
 ## Architecture boundaries
 

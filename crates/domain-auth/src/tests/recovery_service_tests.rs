@@ -164,8 +164,10 @@ async fn verify_success_returns_user_but_does_not_consume() {
         .expect("correct code verifies");
 
     assert_eq!(result.id, user.id);
-    // Recovery batch remains intact until `complete_recovery`.
-    assert!(repo.get_recovery_state(user.id).await.unwrap().is_some());
+    assert!(
+        repo.get_recovery_state(user.id).await.unwrap().is_some(),
+        "recovery batch must remain intact until `complete_recovery`"
+    );
 }
 
 #[tokio::test]
@@ -298,22 +300,35 @@ async fn complete_recovery_invalidates_batch_and_allows_regeneration() {
         .await
         .expect("first generation succeeds");
 
-    // Simulate atomic recovery completion removing batch & state.
-    repo.recovery.lock().unwrap().remove(&user.id);
+    simulate_atomic_recovery_completion(&repo, user.id);
 
     svc.generate_recovery_codes(cmd(user.id))
         .await
         .expect("regeneration after recovery succeeds");
 }
 
+fn simulate_atomic_recovery_completion(repo: &InMemoryRepo, user_id: UserId) {
+    repo.recovery.lock().unwrap().remove(&user_id);
+}
+
+/// WebAuthn authenticator data flags: user present (UP), user verified (UV)
+/// and attested credential data included (AT).
+const UP_UV_AT_FLAGS: u8 = 0x45;
+
+const ZERO_AAGUID: [u8; 16] = [0; 16];
+
 /// Builds a valid WebAuthn `none` attestation credential for `localhost` /
 /// `http://localhost:8080` using the P-256 generator point `G` (COSE ES256),
 /// exercising the full `finish_recovery` path end-to-end.
+///
+/// The public key is the COSE_Key map
+/// `{1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: G.x, -3: G.y}`, and the
+/// attestation object is the CBOR map
+/// `{"fmt": "none", "attStmt": {}, "authData": bstr(auth_data)}`.
 fn build_valid_registration_credential(challenge_b64: &str) -> serde_json::Value {
     let cred_id = [0x42u8; 16];
     let rp_id_hash = Sha256::digest(b"localhost");
 
-    // COSE_Key: {1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: G.x, -3: G.y}
     let gx: [u8; 32] = [
         0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40,
         0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98,
@@ -332,14 +347,13 @@ fn build_valid_registration_credential(challenge_b64: &str) -> serde_json::Value
 
     let mut auth_data = Vec::with_capacity(32 + 1 + 4 + 16 + 2 + cred_id.len() + cose_key.len());
     auth_data.extend_from_slice(&rp_id_hash);
-    auth_data.push(0x45); // UP | UV | AT
+    auth_data.push(UP_UV_AT_FLAGS);
     auth_data.extend_from_slice(&0u32.to_be_bytes());
-    auth_data.extend_from_slice(&[0u8; 16]); // zero AAGUID
+    auth_data.extend_from_slice(&ZERO_AAGUID);
     auth_data.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
     auth_data.extend_from_slice(&cred_id);
     auth_data.extend_from_slice(&cose_key);
 
-    // CBOR map: {"fmt": "none", "attStmt": {}, "authData": bstr(auth_data)}
     let mut att_obj = Vec::with_capacity(32 + auth_data.len());
     att_obj.push(0xa3);
     att_obj.extend_from_slice(&[0x63, b'f', b'm', b't', 0x64, b'n', b'o', b'n', b'e']);
@@ -389,10 +403,8 @@ async fn finish_recovery_enrolls_passkey_invalidates_batch_and_revokes_active_se
         .unwrap()
         .insert(user.id, state_with_code(&code));
 
-    // Seed an active central SSO session belonging to a lost device.
-    let old_sso_refresh = sessions.issue_sso_cookie(signer.as_ref(), &user);
+    let lost_device_sso_refresh = sessions.issue_sso_cookie(signer.as_ref(), &user);
 
-    // 1. Begin recovery ceremony.
     let (begin, _) = svc
         .begin_recovery(VerifyRecoveryCodeCommand {
             username: "alice".into(),
@@ -405,7 +417,6 @@ async fn finish_recovery_enrolls_passkey_invalidates_batch_and_revokes_active_se
         .as_str()
         .expect("WebAuthn challenge present");
 
-    // 2. Complete recovery with a valid WebAuthn attestation.
     let credentials = build_valid_registration_credential(challenge_b64);
     svc.finish_recovery(FinishCommand {
         username: "alice".into(),
@@ -417,19 +428,26 @@ async fn finish_recovery_enrolls_passkey_invalidates_batch_and_revokes_active_se
     .await
     .expect("finish_recovery succeeds");
 
-    // 3. Recovery batch is invalidated and new credential was enrolled.
-    assert!(repo.get_recovery_state(user.id).await.unwrap().is_none());
-    assert_eq!(repo.list_credentials(user.id).await.unwrap().len(), 1);
+    assert!(
+        repo.get_recovery_state(user.id).await.unwrap().is_none(),
+        "recovery batch must be invalidated"
+    );
+    assert_eq!(
+        repo.list_credentials(user.id).await.unwrap().len(),
+        1,
+        "new credential must be enrolled"
+    );
 
-    // 4. All active sessions for the recovered user were revoked (#21):
-    //    lost-device refresh token is immediately rejected.
     assert!(
         sessions.revoked_users.lock().unwrap().contains(&user.id),
         "finish_recovery must call revoke_user_sessions"
     );
     let refresh_err = svc
-        .refresh(&old_sso_refresh, &ClientContext::default())
+        .refresh(&lost_device_sso_refresh, &ClientContext::default())
         .await
         .expect_err("lost-device session must not survive account recovery");
-    assert!(matches!(refresh_err, DomainError::Unauthorized(_)));
+    assert!(
+        matches!(refresh_err, DomainError::Unauthorized(_)),
+        "lost-device refresh token must be rejected immediately (#21)"
+    );
 }

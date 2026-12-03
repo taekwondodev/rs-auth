@@ -65,15 +65,17 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
     let ttl: i64 = conn.ttl(format!("auth_code:{code_hash}")).await.unwrap();
     assert!((1..=60).contains(&ttl), "ttl={ttl}");
 
-    // First atomic consumption returns Consumed(record).
     let fam_id = Uuid::new_v4().to_string();
     let first = store
         .consume_authorization_code(&code_hash, &fam_id)
         .await
         .unwrap();
-    assert_eq!(first, AuthCodeConsumeOutcome::Consumed(record));
+    assert_eq!(
+        first,
+        AuthCodeConsumeOutcome::Consumed(record),
+        "first atomic consumption must return the stored record"
+    );
 
-    // Second consumption returns Replayed with the exact minted family_id.
     let second = store
         .consume_authorization_code(&code_hash, "unused-fam")
         .await
@@ -83,10 +85,10 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
         AuthCodeConsumeOutcome::Replayed {
             user_id,
             family_id: fam_id,
-        }
+        },
+        "second consumption must report a replay with the exact minted family_id"
     );
 
-    // Pre-revocation auth code is rejected after revoke_user_sessions.
     let pre_code = format!("pre-{}", Uuid::new_v4());
     let pre_record = AuthorizationCodeRecord {
         user_id,
@@ -108,7 +110,11 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
         .consume_authorization_code(&pre_code, "fam-after")
         .await
         .unwrap();
-    assert_eq!(after_revoke, AuthCodeConsumeOutcome::NotFound);
+    assert_eq!(
+        after_revoke,
+        AuthCodeConsumeOutcome::NotFound,
+        "auth code issued before revoke_user_sessions must be rejected"
+    );
 }
 
 #[tokio::test]
@@ -118,7 +124,6 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
     let user_id = UserId::new(Uuid::new_v4());
     let ctx = ClientContext::default();
 
-    // 1. Mint and store an OAuth client session for app-a.
     let fam1 = Uuid::new_v4().to_string();
     let t1 = crypto
         .mint_oauth_tokens(&OAuthTokenParams {
@@ -142,7 +147,6 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
         .await
         .unwrap();
 
-    // Cross-client validation (app-b) fails AND revokes app-a's family.
     assert!(
         store
             .verify_session_binding(
@@ -155,7 +159,8 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
                 &ctx
             )
             .await
-            .is_err()
+            .is_err(),
+        "cross-client validation (app-b) must fail"
     );
     assert!(
         store
@@ -170,11 +175,9 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             )
             .await
             .is_err(),
-        "cross-client presentation must trigger Reuse detection (revoke_family)"
+        "cross-client presentation must trigger Reuse detection (revoke_family) and revoke app-a's family"
     );
 
-    // 2. Concurrent refresh rotation on the SAME valid refresh token: at most one succeeds,
-    //    the losing contender revokes the entire family, and neither minted token survives.
     let fam2 = Uuid::new_v4().to_string();
     let initial = crypto
         .mint_oauth_tokens(&OAuthTokenParams {
@@ -258,7 +261,8 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
                 &ctx
             )
             .await
-            .is_err()
+            .is_err(),
+        "losing contender revokes the entire family so neither minted token survives"
     );
     assert!(
         store
@@ -272,7 +276,8 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
                 &ctx
             )
             .await
-            .is_err()
+            .is_err(),
+        "losing contender revokes the entire family so neither minted token survives"
     );
 }
 
@@ -283,7 +288,6 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
     let user_id = UserId::new(Uuid::new_v4());
     let ctx = ClientContext::default();
 
-    // 1. Seed legacy pre-upgrade String keys (`session:{jti}` = "1", `family:{fid}` = jti).
     let legacy_pair = crypto.mint_sso_pair(user_id, "alice", None);
     let _: () = conn
         .set_ex(format!("session:{}", legacy_pair.refresh_jti), "1", 300)
@@ -305,8 +309,6 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
         .await
         .unwrap();
 
-    // Validating a legacy String session cleanly returns Unauthorized (never WRONGTYPE 500)
-    // and cleans up the legacy keys.
     let legacy_err = store
         .verify_session_binding(
             &VerifySessionParams {
@@ -319,17 +321,19 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
         )
         .await
         .unwrap_err();
-    assert!(matches!(
-        legacy_err,
-        domain_auth::DomainError::Unauthorized(_)
-    ));
+    assert!(
+        matches!(legacy_err, domain_auth::DomainError::Unauthorized(_)),
+        "legacy String session must return Unauthorized, never WRONGTYPE 500"
+    );
     let legacy_exists: bool = conn
         .exists(format!("session:{}", legacy_pair.refresh_jti))
         .await
         .unwrap();
-    assert!(!legacy_exists);
+    assert!(
+        !legacy_exists,
+        "validating a legacy String session must clean up the legacy keys"
+    );
 
-    // Seed another legacy String family and verify revoke_user_sessions handles it without WRONGTYPE.
     let legacy_pair2 = crypto.mint_sso_pair(user_id, "alice", None);
     let _: () = conn
         .set_ex(format!("session:{}", legacy_pair2.refresh_jti), "1", 300)
@@ -356,10 +360,11 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
         .exists(format!("session:{}", legacy_pair2.refresh_jti))
         .await
         .unwrap();
-    assert!(!legacy2_exists);
+    assert!(
+        !legacy2_exists,
+        "revoke_user_sessions must handle legacy String families without WRONGTYPE"
+    );
 
-    // 2. Immediate re-login (a few ms after revoke_user_sessions, still within the same second!)
-    //    succeeds because `user_revoked_before` uses millisecond precision.
     tokio::time::sleep(Duration::from_millis(5)).await;
     let sso_pair = crypto.mint_sso_pair(user_id, "alice", None);
     store
@@ -383,9 +388,8 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
             &ctx,
         )
         .await
-        .expect("re-login after revoke_user_sessions must survive within the same second");
+        .expect("re-login a few ms after revoke_user_sessions must survive within the same second because `user_revoked_before` uses millisecond precision");
 
-    // 3. Scoped revoke_oauth_family CANNOT revoke a central SSO family even if client_id matches SSO_AUDIENCE.
     store
         .revoke_oauth_family(user_id, &sso_pair.refresh_family_id, SSO_AUDIENCE)
         .await
@@ -401,9 +405,8 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
             &ctx,
         )
         .await
-        .expect("revoke_oauth_family must never revoke a central SSO family");
+        .expect("scoped revoke_oauth_family must never revoke a central SSO family even if client_id matches SSO_AUDIENCE");
 
-    // 4. WebAuthn challenge is stored with TTL and atomically consumed once via GETDEL.
     let challenge_id = Uuid::new_v4();
     let challenge = WebAuthnChallenge {
         user_id,

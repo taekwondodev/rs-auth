@@ -34,7 +34,6 @@ where
         };
 
         let exclude_credentials = match &kind {
-            // A fresh user holds no credentials yet; skip the listing query.
             RegistrationKind::Fresh => Vec::new(),
             RegistrationKind::Resumed => self.existing_credential_ids(user.id).await?,
         };

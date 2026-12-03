@@ -38,10 +38,6 @@ macro_rules! impl_validated_json_request {
     };
 }
 
-// ============================================================================
-// Validation Helpers
-// ============================================================================
-
 const MAX_USERNAME_LEN: usize = 64;
 const MAX_CREDENTIAL_NAME_LEN: usize = 64;
 

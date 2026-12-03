@@ -249,8 +249,6 @@ fn test_finish_request_all_fields_invalid() {
     assert!(result.is_err());
 }
 
-// --- Username max length ---
-
 #[test]
 fn test_begin_request_username_too_long() {
     let request = BeginRequest {
@@ -269,8 +267,6 @@ fn test_begin_request_username_at_max_length() {
     };
     assert!(request.validate().is_ok());
 }
-
-// --- Username charset ---
 
 #[test]
 fn test_begin_request_username_html_chars_rejected() {
@@ -304,8 +300,6 @@ fn test_begin_request_username_valid_chars() {
     }
 }
 
-// --- Unknown fields rejected (serde deny_unknown_fields) ---
-
 #[test]
 fn test_begin_request_role_field_rejected() {
     let json = r#"{"username":"alice","role":"admin"}"#;
@@ -324,10 +318,7 @@ fn test_finish_request_unknown_field_rejected() {
     assert!(serde_json::from_str::<FinishRequest>(json).is_err());
 }
 
-// ---------------------------------------------------------------------------
-// FinishCredentialRequest (add-passkey ceremony)
-// ---------------------------------------------------------------------------
-
+/// Builds a `FinishCredentialRequest` for the add-passkey ceremony.
 fn finish_credential_request(body: serde_json::Value) -> FinishCredentialRequest {
     serde_json::from_value(body).expect("valid JSON body")
 }
@@ -353,11 +344,13 @@ fn test_finish_credential_request_valid_with_name() {
 
 #[test]
 fn test_finish_credential_request_rejects_missing_session_id() {
-    // A missing required field fails at deserialization, before validation.
     let result = serde_json::from_value::<FinishCredentialRequest>(serde_json::json!({
         "credentials": {"id": "AQID", "rawId": "AQID", "type": "public-key"}
     }));
-    assert!(result.is_err());
+    assert!(
+        result.is_err(),
+        "a missing required field must fail at deserialization, before validation"
+    );
 }
 
 #[test]
@@ -388,14 +381,15 @@ fn test_finish_credential_request_rejects_too_long_name() {
 
 #[test]
 fn test_finish_credential_request_rejects_unknown_fields() {
-    // deny_unknown_fields: a username here would mean the client is trying
-    // to bind the ceremony to a different account than the Bearer token.
     let result = serde_json::from_value::<FinishCredentialRequest>(serde_json::json!({
         "username": "mallory",
         "session_id": "550e8400-e29b-41d4-a716-446655440000",
         "credentials": {"id": "AQID", "rawId": "AQID", "type": "public-key"}
     }));
-    assert!(result.is_err());
+    assert!(
+        result.is_err(),
+        "deny_unknown_fields: a username would bind the ceremony to a different account than the Bearer token"
+    );
 }
 
 #[test]
@@ -434,51 +428,60 @@ fn test_recovery_verify_request_valid() {
 
 #[test]
 fn test_recovery_verify_request_rejects_wrong_code_length() {
-    // Recovery codes are exactly 16 chars — anything else is malformed.
     for bad in ["short", "7WkP2s9fB4qXcD6eA7WkP2s"] {
         let request = RecoveryVerifyRequest {
             username: "john_doe".into(),
             recovery_code: bad.into(),
         };
-        assert!(matches!(
-            request.validate(),
-            Err(HttpError(DomainError::BadRequest(_)))
-        ));
+        assert!(
+            matches!(
+                request.validate(),
+                Err(HttpError(DomainError::BadRequest(_)))
+            ),
+            "recovery codes are exactly 16 chars, so {bad:?} must be rejected as malformed"
+        );
     }
 }
 
 #[test]
 fn test_recovery_verify_request_rejects_invalid_characters() {
-    // Ambiguous/forbidden chars (0/O/1/I/l) are not in the recovery alphabet.
     let request = RecoveryVerifyRequest {
         username: "john_doe".into(),
         recovery_code: "0O1Il2s9fB4qXcD6".into(),
     };
-    assert!(matches!(
-        request.validate(),
-        Err(HttpError(DomainError::BadRequest(_)))
-    ));
+    assert!(
+        matches!(
+            request.validate(),
+            Err(HttpError(DomainError::BadRequest(_)))
+        ),
+        "ambiguous chars (0/O/1/I/l) are not in the recovery alphabet"
+    );
 }
 
 #[test]
 fn test_recovery_verify_request_rejects_bad_username() {
     let request = RecoveryVerifyRequest {
-        username: "jo".into(), // < 3 chars
+        username: "jo".into(),
         recovery_code: "7WkP2s9fB4qXcD6e".into(),
     };
-    assert!(matches!(
-        request.validate(),
-        Err(HttpError(DomainError::BadRequest(_)))
-    ));
+    assert!(
+        matches!(
+            request.validate(),
+            Err(HttpError(DomainError::BadRequest(_)))
+        ),
+        "usernames shorter than 3 chars must be rejected"
+    );
 }
 
 #[test]
 fn test_recovery_verify_request_rejects_unknown_fields() {
-    // deny_unknown_fields: no extraneous keys on the recovery surface.
     let result = serde_json::from_value::<RecoveryVerifyRequest>(serde_json::json!({
         "username": "john_doe",
         "recovery_code": "7WkP2s9fB4qXcD6e",
         "role": "admin"
     }));
-    assert!(result.is_err());
+    assert!(
+        result.is_err(),
+        "deny_unknown_fields: no extraneous keys on the recovery surface"
+    );
 }

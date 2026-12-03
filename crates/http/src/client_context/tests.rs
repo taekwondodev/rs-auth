@@ -60,9 +60,11 @@ mod connect_info {
 
     #[test]
     fn ignores_x_real_ip_header() {
-        // A client-supplied `x-real-ip` must never be trusted — only
-        // `ConnectInfo` (the real TCP peer) counts.
         let parts = make_parts(&[("x-real-ip", "198.51.100.1")]);
-        assert_eq!(extract_ip(&parts), None);
+        assert_eq!(
+            extract_ip(&parts),
+            None,
+            "a client-supplied `x-real-ip` must never be trusted; only `ConnectInfo` (the real TCP peer) counts"
+        );
     }
 }

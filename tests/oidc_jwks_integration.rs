@@ -117,7 +117,6 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
     let (mut router, jwt) = build_app(ACTIVE_SECRET, &[]);
     let user_id = UserId::from(Uuid::new_v4());
 
-    // 1. Discover issuer and jwks_uri from /.well-known/openid-configuration.
     let discovery = get_json(&mut router, "/.well-known/openid-configuration").await;
     let issuer = discovery["issuer"].as_str().expect("issuer string");
     assert_eq!(issuer, PUBLIC_URL);
@@ -130,10 +129,13 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
         serde_json::json!(["EdDSA", "ML-DSA-44", "ML-DSA-65"])
     );
 
-    // 2. Fetch public keys from /.well-known/jwks.json (1 OKP + 2 AKP for active generation).
     let jwks_json = get_json(&mut router, "/.well-known/jwks.json").await;
     let raw_keys = jwks_json["keys"].as_array().expect("keys array");
-    assert_eq!(raw_keys.len(), 3);
+    assert_eq!(
+        raw_keys.len(),
+        3,
+        "active generation must publish 1 OKP + 2 AKP keys"
+    );
     assert_eq!(raw_keys[0]["kty"], "OKP");
     assert_eq!(raw_keys[1]["kty"], "AKP");
     assert_eq!(raw_keys[1]["alg"], "ML-DSA-44");
@@ -143,7 +145,6 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
     let jwks: JwkSet = serde_json::from_value(jwks_json).expect("valid RFC 7517 JwkSet");
     assert_eq!(jwks.keys.len(), 3);
 
-    // 3. Mint an access token and verify it statelessly using the published JWK.
     let pair = jwt.mint_sso_pair(user_id, "alice", None);
     let claims = verify_token_against_jwks(&pair.access_token, &jwks, issuer);
     assert_eq!(claims.sub, user_id);
@@ -156,19 +157,21 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
 async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement() {
     let user_id = UserId::from(Uuid::new_v4());
 
-    // Mint a token before rotation with PREVIOUS_SECRET.
     let (_, pre_rotation_jwt) = build_app(PREVIOUS_SECRET, &[]);
     let old_token = pre_rotation_jwt
         .mint_sso_pair(user_id, "alice", None)
         .access_token;
     let old_kid = decode_header(&*old_token).unwrap().kid.unwrap();
 
-    // During rotation: both active and previous keys are published in JWKS (3 algs x 2 generations).
     let (mut rotated_router, rotated_jwt) = build_app(ACTIVE_SECRET, &[PREVIOUS_SECRET]);
     let rotated_jwks: JwkSet =
         serde_json::from_value(get_json(&mut rotated_router, "/.well-known/jwks.json").await)
             .unwrap();
-    assert_eq!(rotated_jwks.keys.len(), 6);
+    assert_eq!(
+        rotated_jwks.keys.len(),
+        6,
+        "during rotation both active and previous keys are published (3 algs x 2 generations)"
+    );
 
     let new_token = rotated_jwt
         .mint_sso_pair(user_id, "alice", None)
@@ -176,14 +179,19 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
     verify_token_against_jwks(&old_token, &rotated_jwks, PUBLIC_URL);
     verify_token_against_jwks(&new_token, &rotated_jwks, PUBLIC_URL);
 
-    // After retirement: old kid disappears from JWKS and fails server verification.
     let (mut retired_router, retired_jwt) = build_app(ACTIVE_SECRET, &[]);
     let retired_jwks: JwkSet =
         serde_json::from_value(get_json(&mut retired_router, "/.well-known/jwks.json").await)
             .unwrap();
     assert_eq!(retired_jwks.keys.len(), 3);
-    assert!(retired_jwks.find(&old_kid).is_none());
-    assert!(retired_jwt.verify_access(&old_token).is_err());
+    assert!(
+        retired_jwks.find(&old_kid).is_none(),
+        "after retirement the old kid must disappear from JWKS"
+    );
+    assert!(
+        retired_jwt.verify_access(&old_token).is_err(),
+        "after retirement the old token must fail server verification"
+    );
     verify_token_against_jwks(&new_token, &retired_jwks, PUBLIC_URL);
 }
 
@@ -220,7 +228,6 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
         },
     );
 
-    // 1. Mint a real central SSO refresh cookie and obtain an auth code via GET /oauth/authorize.
     let sso_pair = signer.mint_sso_pair(user_id, "alice", None);
     sessions.store_session_sync(
         user_id,
@@ -263,7 +270,6 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
         .unwrap()
         .to_owned();
 
-    // 2. Exchange authorization code via POST /oauth/token through the real Axum router.
     let token_req = Request::builder()
         .method(Method::POST)
         .uri("/oauth/token")
@@ -286,7 +292,6 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     let access_token = token_json["access_token"].as_str().unwrap();
     let id_token = token_json["id_token"].as_str().unwrap();
 
-    // 3. Verify both minted tokens statelessly against GET /.well-known/jwks.json.
     let jwks: JwkSet =
         serde_json::from_value(get_json(&mut router, "/.well-known/jwks.json").await).unwrap();
 
@@ -314,11 +319,11 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     assert_eq!(id_claims.preferred_username, "alice");
     assert_eq!(id_claims.nonce.as_deref(), Some("nonce-xyz"));
 
-    // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.
-    assert!(signer.verify_access(access_token).is_err());
+    assert!(
+        signer.verify_access(access_token).is_err(),
+        "OAuth access token (`at+jwt`) must never validate as a central SSO access token"
+    );
 
-    // 5. Verify the real rs-auth-minted OAuth access token through the standalone
-    //    `rs-auth-verifier` crate against the live `/.well-known/jwks.json` payload.
     struct RouterJwksFetcher(serde_json::Value);
     impl rs_auth_verifier::JwksFetcher for RouterJwksFetcher {
         async fn fetch_jwks(
@@ -343,11 +348,13 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     assert_eq!(verified.audience(), "mobile-app");
     assert_eq!(verified.issuer(), PUBLIC_URL);
 
-    // ID token (typ: "JWT") must be rejected by default by rs-auth-verifier.
-    assert!(matches!(
-        verifier.verify(id_token).await,
-        Err(rs_auth_verifier::VerifierError::InvalidTokenType)
-    ));
+    assert!(
+        matches!(
+            verifier.verify(id_token).await,
+            Err(rs_auth_verifier::VerifierError::InvalidTokenType)
+        ),
+        "ID token (typ: \"JWT\") must be rejected by default by rs-auth-verifier"
+    );
 }
 
 #[tokio::test]
@@ -473,7 +480,6 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
             serde_json::from_slice(&hdr_bytes).expect("valid JSON JWS header")
         };
 
-        // Locate active and previous `kty: "AKP"` kids for `alg` in the live JWKS.
         let akp_kids: Vec<&str> = jwks_raw["keys"]
             .as_array()
             .unwrap()
@@ -489,19 +495,30 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
         let active_akp_kid = akp_kids[0];
         let previous_akp_kid = akp_kids[1];
 
-        // Assert minted tokens actually use the client's configured ML-DSA algorithm,
-        // expected typ, and active AKP kid.
         let access_hdr = decode_raw_header(access_token);
-        assert_eq!(access_hdr["alg"], alg.as_str());
+        assert_eq!(
+            access_hdr["alg"],
+            alg.as_str(),
+            "access token must use the client's configured ML-DSA algorithm"
+        );
         assert_eq!(access_hdr["typ"], "at+jwt");
-        assert_eq!(access_hdr["kid"], active_akp_kid);
+        assert_eq!(
+            access_hdr["kid"], active_akp_kid,
+            "access token must be signed with the active AKP kid"
+        );
 
         let id_hdr = decode_raw_header(id_token);
-        assert_eq!(id_hdr["alg"], alg.as_str());
+        assert_eq!(
+            id_hdr["alg"],
+            alg.as_str(),
+            "ID token must use the client's configured ML-DSA algorithm"
+        );
         assert_eq!(id_hdr["typ"], "JWT");
-        assert_eq!(id_hdr["kid"], active_akp_kid);
+        assert_eq!(
+            id_hdr["kid"], active_akp_kid,
+            "ID token must be signed with the active AKP kid"
+        );
 
-        // Access token verifies statelessly through rs-auth-verifier against live AKP JWKS.
         let verifier = rs_auth_verifier::JwksVerifier::with_fetcher(
             rs_auth_verifier::VerifierConfig::new(PUBLIC_URL, client_id).unwrap(),
             RouterJwksFetcher(jwks_raw.clone()),
@@ -515,22 +532,25 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
         assert_eq!(verified.audience(), client_id);
         assert_eq!(verified.issuer(), PUBLIC_URL);
 
-        // ID token verifies via decode_id_token_hint and is rejected by rs-auth-verifier (wrong typ).
         let id_claims = signer
             .decode_id_token_hint(id_token)
             .unwrap_or_else(|e| panic!("decode_id_token_hint failed for {alg}: {e}"));
         assert_eq!(id_claims.sub, user_id);
         assert_eq!(id_claims.aud, client_id);
         assert_eq!(id_claims.nonce.as_deref(), Some("nonce-pq"));
-        assert!(matches!(
-            verifier.verify(id_token).await,
-            Err(rs_auth_verifier::VerifierError::InvalidTokenType)
-        ));
+        assert!(
+            matches!(
+                verifier.verify(id_token).await,
+                Err(rs_auth_verifier::VerifierError::InvalidTokenType)
+            ),
+            "ID token must be rejected by rs-auth-verifier for its wrong typ"
+        );
 
-        // OAuth at+jwt token must never be accepted as a central SSO access token.
-        assert!(signer.verify_access(access_token).is_err());
+        assert!(
+            signer.verify_access(access_token).is_err(),
+            "OAuth at+jwt token must never be accepted as a central SSO access token"
+        );
 
-        // Previous-generation ML-DSA token verifies against the rotated JWKS and fails once retired.
         let (_, pre_rotation_signer) = build_app(PREVIOUS_SECRET, &[]);
         let old_tokens = pre_rotation_signer
             .mint_oauth_tokens(&OAuthTokenParams {

@@ -82,6 +82,8 @@ struct RawJwsHeader {
     typ: Option<String>,
     #[serde(default)]
     kid: Option<String>,
+    /// RFC 7515 §4.1.11: no critical extensions are supported and an empty list
+    /// is invalid, so a token carrying any `crit` header is rejected.
     #[serde(default)]
     crit: Option<Vec<String>>,
 }
@@ -628,7 +630,6 @@ fn parse_jws_parts_and_header(
     let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
         .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
 
-    // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
     if header.crit.is_some() {
         return Err(DomainError::Unauthorized("Invalid token"));
     }
@@ -658,14 +659,13 @@ where
         DomainError::Internal(anyhow::anyhow!("failed to serialize JWS payload: {e}"))
     })?;
 
-    // Base64url-no-pad length is ceil(n * 4 / 3); pre-allocate exact final JWT size.
-    let b64_len = |n: usize| (n * 4).div_ceil(3);
+    let base64url_no_pad_len = |n: usize| (n * 4).div_ceil(3);
     let mut token = String::with_capacity(
-        b64_len(header_json.len())
+        base64url_no_pad_len(header_json.len())
             + 1
-            + b64_len(payload_json.len())
+            + base64url_no_pad_len(payload_json.len())
             + 1
-            + b64_len(expected_sig_len),
+            + base64url_no_pad_len(expected_sig_len),
     );
     BASE64_URL_SAFE_NO_PAD.encode_string(&header_json, &mut token);
     token.push('.');

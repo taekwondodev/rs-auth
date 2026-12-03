@@ -145,7 +145,6 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
     let mut router = test_router();
 
     for path in ["/v1/auth/refresh", "/v1/auth/logout"] {
-        // 1. Missing both Origin and Sec-Fetch-Site -> 403 Forbidden (fail-closed).
         let missing = send(
             &mut router,
             Request::builder()
@@ -155,9 +154,12 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(missing.status(), StatusCode::FORBIDDEN, "path={path}");
+        assert_eq!(
+            missing.status(),
+            StatusCode::FORBIDDEN,
+            "missing Origin and Sec-Fetch-Site must fail closed, path={path}"
+        );
 
-        // 2. Sibling subdomain same-site POST (the exact SameSite=Lax CSRF vector) -> 403.
         let sibling = send(
             &mut router,
             Request::builder()
@@ -169,9 +171,12 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(sibling.status(), StatusCode::FORBIDDEN, "path={path}");
+        assert_eq!(
+            sibling.status(),
+            StatusCode::FORBIDDEN,
+            "sibling-subdomain same-site POST (the exact SameSite=Lax CSRF vector) must be forbidden, path={path}"
+        );
 
-        // 3. Sec-Fetch-Site: same-site / cross-site / none -> 403.
         for bad_site in ["same-site", "cross-site", "none"] {
             let resp = send(
                 &mut router,
@@ -186,11 +191,10 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
             assert_eq!(
                 resp.status(),
                 StatusCode::FORBIDDEN,
-                "path={path}, site={bad_site}"
+                "Sec-Fetch-Site other than same-origin must be forbidden, path={path}, site={bad_site}"
             );
         }
 
-        // 4. Origin: null or mismatched origin even with Sec-Fetch-Site: same-origin -> 403.
         for bad_origin in [
             "null",
             "https://evil.example.com",
@@ -211,11 +215,10 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
             assert_eq!(
                 resp.status(),
                 StatusCode::FORBIDDEN,
-                "path={path}, origin={bad_origin}"
+                "null or mismatched Origin must be forbidden even with Sec-Fetch-Site: same-origin, path={path}, origin={bad_origin}"
             );
         }
 
-        // 5. Duplicate Origin or Sec-Fetch-Site headers -> 403 (anti-smuggling).
         let dup_origin = send(
             &mut router,
             Request::builder()
@@ -227,7 +230,11 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(dup_origin.status(), StatusCode::FORBIDDEN, "path={path}");
+        assert_eq!(
+            dup_origin.status(),
+            StatusCode::FORBIDDEN,
+            "duplicate Origin headers must be forbidden (anti-smuggling), path={path}"
+        );
 
         let dup_site = send(
             &mut router,
@@ -240,9 +247,12 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(dup_site.status(), StatusCode::FORBIDDEN, "path={path}");
+        assert_eq!(
+            dup_site.status(),
+            StatusCode::FORBIDDEN,
+            "duplicate Sec-Fetch-Site headers must be forbidden (anti-smuggling), path={path}"
+        );
 
-        // 6. Valid Origin alone, Sec-Fetch-Site: same-origin alone, or both -> allowed past guard.
         let expected_non_403 = if path == "/v1/auth/logout" {
             StatusCode::OK
         } else {
@@ -259,7 +269,11 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(origin_only.status(), expected_non_403, "path={path}");
+        assert_eq!(
+            origin_only.status(),
+            expected_non_403,
+            "valid Origin alone must pass the guard, path={path}"
+        );
 
         let site_only = send(
             &mut router,
@@ -271,7 +285,11 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(site_only.status(), expected_non_403, "path={path}");
+        assert_eq!(
+            site_only.status(),
+            expected_non_403,
+            "Sec-Fetch-Site: same-origin alone must pass the guard, path={path}"
+        );
 
         let both_valid = send(
             &mut router,
@@ -284,7 +302,11 @@ async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
                 .unwrap(),
         )
         .await;
-        assert_eq!(both_valid.status(), expected_non_403, "path={path}");
+        assert_eq!(
+            both_valid.status(),
+            expected_non_403,
+            "valid Origin and Sec-Fetch-Site together must pass the guard, path={path}"
+        );
     }
 }
 

@@ -25,8 +25,8 @@ const RP_ID_HASH_AUTH_EXAMPLE_COM: [u8; 32] = [
     154, 110, 47, 88, 242, 139, 150, 209, 126, 7, 51,
 ];
 
-fn build_none_attestation_credentials(challenge: &str, cred_id: &[u8]) -> serde_json::Value {
-    // NIST P-256 generator G = (Gx, Gy).
+/// COSE EC2 ES256 key map `{1: 2, 3: -7, -1: 1, -2: Gx, -3: Gy}` for the NIST P-256 generator `G = (Gx, Gy)`.
+fn p256_generator_cose_key() -> Vec<u8> {
     const GX: [u8; 32] = [
         0x6B, 0x17, 0xD1, 0xF2, 0xE1, 0x2C, 0x42, 0x47, 0xF8, 0xBC, 0xE6, 0xE5, 0x63, 0xA4, 0x40,
         0xF2, 0x77, 0x03, 0x7D, 0x81, 0x2D, 0xEB, 0x33, 0xA0, 0xF4, 0xA1, 0x39, 0x45, 0xD8, 0x98,
@@ -38,24 +38,33 @@ fn build_none_attestation_credentials(challenge: &str, cred_id: &[u8]) -> serde_
         0x51, 0xF5,
     ];
 
-    // COSE EC2 ES256 key map: {1: 2, 3: -7, -1: 1, -2: Gx, -3: Gy}.
     let mut cose_key = Vec::with_capacity(77);
     cose_key.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
     cose_key.extend_from_slice(&GX);
     cose_key.extend_from_slice(&[0x22, 0x58, 0x20]);
     cose_key.extend_from_slice(&GY);
+    cose_key
+}
 
-    // Authenticator data: rpIdHash(32) || flags(UP|UV|AT=0x45) || signCount(4) || aaguid(16) || credIdLen(2) || credId || coseKey.
+/// Authenticator data layout:
+/// `rpIdHash(32) || flags(UP|UV|AT) || signCount(4) || aaguid(16) || credIdLen(2) || credId || coseKey`.
+fn attested_credential_auth_data(cred_id: &[u8], cose_key: &[u8]) -> Vec<u8> {
+    const FLAGS_UP_UV_AT: u8 = 0x45;
+    const ZERO_AAGUID: [u8; 16] = [0; 16];
+
     let mut auth_data = Vec::with_capacity(55 + cred_id.len() + cose_key.len());
     auth_data.extend_from_slice(&RP_ID_HASH_AUTH_EXAMPLE_COM);
-    auth_data.push(0x45);
+    auth_data.push(FLAGS_UP_UV_AT);
     auth_data.extend_from_slice(&0u32.to_be_bytes());
-    auth_data.extend_from_slice(&[0u8; 16]);
+    auth_data.extend_from_slice(&ZERO_AAGUID);
     auth_data.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
     auth_data.extend_from_slice(cred_id);
-    auth_data.extend_from_slice(&cose_key);
+    auth_data.extend_from_slice(cose_key);
+    auth_data
+}
 
-    // CBOR map: {"fmt": "none", "attStmt": {}, "authData": bstr(auth_data)}.
+/// CBOR map `{"fmt": "none", "attStmt": {}, "authData": bstr(auth_data)}`.
+fn none_attestation_object(auth_data: &[u8]) -> Vec<u8> {
     let mut att_obj = Vec::with_capacity(32 + auth_data.len());
     att_obj.push(0xa3);
     att_obj.push(0x63);
@@ -70,7 +79,14 @@ fn build_none_attestation_credentials(challenge: &str, cred_id: &[u8]) -> serde_
     assert!(auth_data.len() < 256);
     att_obj.push(0x58);
     att_obj.push(auth_data.len() as u8);
-    att_obj.extend_from_slice(&auth_data);
+    att_obj.extend_from_slice(auth_data);
+    att_obj
+}
+
+fn build_none_attestation_credentials(challenge: &str, cred_id: &[u8]) -> serde_json::Value {
+    let cose_key = p256_generator_cose_key();
+    let auth_data = attested_credential_auth_data(cred_id, &cose_key);
+    let att_obj = none_attestation_object(&auth_data);
 
     let client_data = serde_json::json!({
         "type": "webauthn.create",
@@ -297,7 +313,6 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
         .append_pair("nonce", "nonce-123");
     let authorize_path = format!("{}?{}", auth_url.path(), auth_url.query().unwrap());
 
-    // 1. Unauthenticated browser hitting /oauth/authorize -> 302 to /login?return_to=...
     let unauth_resp = send(
         &mut router,
         Request::builder()
@@ -308,7 +323,11 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
             .unwrap(),
     )
     .await;
-    assert_eq!(unauth_resp.status(), StatusCode::FOUND);
+    assert_eq!(
+        unauth_resp.status(),
+        StatusCode::FOUND,
+        "unauthenticated browser hitting /oauth/authorize must be redirected to /login?return_to=..."
+    );
     assert_eq!(
         unauth_resp.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store"
@@ -334,7 +353,6 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
         .expect("return_to query param");
     assert!(return_to.starts_with("/oauth/authorize?"));
 
-    // 2. Loading /login preserves return_to in data-return-to and propagates it to /register.
     let login_resp = send(
         &mut router,
         Request::builder()
@@ -346,11 +364,16 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
     .await;
     assert_eq!(login_resp.status(), StatusCode::OK);
     let login_html = body_text(login_resp).await;
-    assert!(login_html.contains("data-return-to=\"/oauth/authorize?"));
-    assert!(login_html.contains("href=\"/register?return_to="));
+    assert!(
+        login_html.contains("data-return-to=\"/oauth/authorize?"),
+        "/login must preserve return_to in data-return-to"
+    );
+    assert!(
+        login_html.contains("href=\"/register?return_to="),
+        "/login must propagate return_to to /register"
+    );
     assert!(login_html.contains("href=\"/recovery?return_to="));
 
-    // 3. Navigating to /register with the same return_to preserves it for post-registration resume.
     let register_location = login_location.replacen("/login?", "/register?", 1);
     let register_resp = send(
         &mut router,
@@ -363,9 +386,11 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
     .await;
     assert_eq!(register_resp.status(), StatusCode::OK);
     let register_html = body_text(register_resp).await;
-    assert!(register_html.contains("data-return-to=\"/oauth/authorize?"));
+    assert!(
+        register_html.contains("data-return-to=\"/oauth/authorize?"),
+        "/register must preserve return_to for post-registration resume"
+    );
 
-    // 4. Two concurrent/pre-registration begin calls for "alice" (victim + attacker).
     let begin_victim_resp = send(
         &mut router,
         Request::builder()
@@ -394,8 +419,6 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
     let begin_attacker: serde_json::Value =
         serde_json::from_str(&body_text(begin_attacker_resp).await).unwrap();
 
-    // 5. Victim completes POST /v1/auth/register/finish -> 200 OK, CentralSso session stored,
-    //    and host-only Secure HttpOnly SameSite=Lax refresh_token cookie set.
     let victim_creds = build_none_attestation_credentials(
         begin_victim["options"]["publicKey"]["challenge"]
             .as_str()
@@ -420,7 +443,11 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
             .unwrap(),
     )
     .await;
-    assert_eq!(finish_victim_resp.status(), StatusCode::OK);
+    assert_eq!(
+        finish_victim_resp.status(),
+        StatusCode::OK,
+        "victim completing registration must succeed"
+    );
     let set_cookie = finish_victim_resp
         .headers()
         .get(header::SET_COOKIE)
@@ -435,14 +462,19 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
     assert!(set_cookie.contains("HttpOnly"), "cookie={set_cookie}");
     assert!(set_cookie.contains("Secure"), "cookie={set_cookie}");
     assert!(set_cookie.contains("SameSite=Lax"), "cookie={set_cookie}");
-    assert!(!set_cookie.contains("Domain="), "cookie={set_cookie}");
-    assert_eq!(jwt.sso_session_count(), 1);
+    assert!(
+        !set_cookie.contains("Domain="),
+        "SSO cookie must be host-only, cookie={set_cookie}"
+    );
+    assert_eq!(
+        jwt.sso_session_count(),
+        1,
+        "victim registration must store a CentralSso session"
+    );
     assert_eq!(repo.total_credentials(), 1);
 
     let sso_cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
 
-    // 6. OWASP regression: attacker replaying the pre-registered session after activation
-    //    must fail with 409 Conflict, enroll no credential, and mint no SSO cookie.
     let attacker_creds = build_none_attestation_credentials(
         begin_attacker["options"]["publicKey"]["challenge"]
             .as_str()
@@ -466,18 +498,29 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
             .unwrap(),
     )
     .await;
-    assert_eq!(finish_attacker_resp.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        finish_attacker_resp.status(),
+        StatusCode::CONFLICT,
+        "OWASP regression: attacker replaying the pre-registered session after activation must fail with 409 Conflict"
+    );
     assert!(
         finish_attacker_resp
             .headers()
             .get(header::SET_COOKIE)
-            .is_none()
+            .is_none(),
+        "failed attacker registration must mint no SSO cookie"
     );
-    assert_eq!(jwt.sso_session_count(), 1);
-    assert_eq!(repo.total_credentials(), 1);
+    assert_eq!(
+        jwt.sso_session_count(),
+        1,
+        "failed attacker registration must not create another SSO session"
+    );
+    assert_eq!(
+        repo.total_credentials(),
+        1,
+        "failed attacker registration must enroll no credential"
+    );
 
-    // 7. Browser resumes return_to with the SSO cookie established by finish_register ->
-    //    redirects to the registered client callback with authorization code + original state.
     let resumed_resp = send(
         &mut router,
         Request::builder()
@@ -488,7 +531,11 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
             .unwrap(),
     )
     .await;
-    assert_eq!(resumed_resp.status(), StatusCode::FOUND);
+    assert_eq!(
+        resumed_resp.status(),
+        StatusCode::FOUND,
+        "resuming return_to with the SSO cookie must redirect to the registered client callback"
+    );
     let callback_location = resumed_resp
         .headers()
         .get(header::LOCATION)
@@ -508,7 +555,8 @@ async fn unauthenticated_oauth_authorize_redirects_to_login_and_resumes_after_re
     );
     assert_eq!(
         cb_params.get("state").map(String::as_str),
-        Some("csrf-flow-1")
+        Some("csrf-flow-1"),
+        "callback must carry the original state"
     );
 }
 
@@ -560,7 +608,6 @@ async fn branding_values_are_html_escaped_and_logo_origin_is_scoped_in_csp() {
         "escaped username prefill missing: {html}"
     );
 
-    // Primary color is normalized to lowercase and served in /assets/theme.css.
     let theme_resp = send(
         &mut router,
         Request::builder()
@@ -577,10 +624,10 @@ async fn branding_values_are_html_escaped_and_logo_origin_is_scoped_in_csp() {
     );
     assert_eq!(
         body_text(theme_resp).await,
-        ":root{--ui-primary:#10b981;}\n"
+        ":root{--ui-primary:#10b981;}\n",
+        "primary color must be normalized to lowercase and served in /assets/theme.css"
     );
 
-    // Relative logo URLs bypass Url::parse and must still be HTML-attribute-escaped.
     let rel_branding = UiBrandingConfig::new(
         "Acme",
         Some(r#"/assets/logo.svg?a=1&b="><script>alert(1)</script>"#),
@@ -608,7 +655,7 @@ async fn branding_values_are_html_escaped_and_logo_origin_is_scoped_in_csp() {
         rel_html.contains(
             r#"<img class="brand-logo" src="/assets/logo.svg?a=1&amp;b=&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;" alt="Acme">"#
         ),
-        "relative logo_url not properly attribute-escaped: {rel_html}"
+        "relative logo URLs bypass Url::parse and must still be HTML-attribute-escaped: {rel_html}"
     );
 }
 
@@ -652,17 +699,18 @@ async fn hostile_return_to_values_are_dropped_to_prevent_open_redirects() {
 
 #[test]
 fn branding_config_env_lookup_and_validation_rejects_unsafe_inputs() {
-    // Falls back to WEBAUTHN_RP_NAME when UI_SERVICE_NAME is unset.
     let from_rp = UiBrandingConfig::from_lookup(|k| match k {
         "WEBAUTHN_RP_NAME" => Some("My RP".to_owned()),
         _ => None,
     })
     .unwrap();
-    assert_eq!(from_rp.service_name, "My RP");
+    assert_eq!(
+        from_rp.service_name, "My RP",
+        "must fall back to WEBAUTHN_RP_NAME when UI_SERVICE_NAME is unset"
+    );
     assert_eq!(from_rp.logo_url, None);
     assert_eq!(from_rp.primary_color, "#2563eb");
 
-    // UI_SERVICE_NAME takes precedence over WEBAUTHN_RP_NAME; relative logo path stays same-origin.
     let explicit = UiBrandingConfig::from_lookup(|k| match k {
         "WEBAUTHN_RP_NAME" => Some("My RP".to_owned()),
         "UI_SERVICE_NAME" => Some("Acme Auth".to_owned()),
@@ -671,12 +719,18 @@ fn branding_config_env_lookup_and_validation_rejects_unsafe_inputs() {
         _ => None,
     })
     .unwrap();
-    assert_eq!(explicit.service_name, "Acme Auth");
+    assert_eq!(
+        explicit.service_name, "Acme Auth",
+        "UI_SERVICE_NAME must take precedence over WEBAUTHN_RP_NAME"
+    );
     assert_eq!(explicit.logo_url.as_deref(), Some("/static/logo.png"));
-    assert_eq!(explicit.logo_csp_origin(), None);
+    assert_eq!(
+        explicit.logo_csp_origin(),
+        None,
+        "relative logo path must stay same-origin"
+    );
     assert_eq!(explicit.primary_color, "#0f9");
 
-    // Unsafe logo URLs (including CSP metacharacters in hostnames) rejected.
     for bad_logo in [
         "javascript:alert(1)",
         "data:image/svg+xml,<svg/>",
@@ -689,11 +743,10 @@ fn branding_config_env_lookup_and_validation_rejects_unsafe_inputs() {
     ] {
         assert!(
             UiBrandingConfig::new("Acme", Some(bad_logo), "#2563eb").is_err(),
-            "bad logo_url should fail: {bad_logo}"
+            "unsafe logo_url (including CSP metacharacters in hostnames) must be rejected: {bad_logo}"
         );
     }
 
-    // CSS injection / malformed primary colors rejected.
     for bad_color in [
         "red",
         "#2563eb; background: url(https://evil.example.com)",
@@ -703,7 +756,7 @@ fn branding_config_env_lookup_and_validation_rejects_unsafe_inputs() {
     ] {
         assert!(
             UiBrandingConfig::new("Acme", None, bad_color).is_err(),
-            "bad primary_color should fail: {bad_color}"
+            "CSS injection or malformed primary_color must be rejected: {bad_color}"
         );
     }
 }

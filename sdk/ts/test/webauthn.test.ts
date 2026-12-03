@@ -260,8 +260,11 @@ describe("PasskeyClient /v1/auth/* ceremonies", () => {
     await client.addCredential("sso-at-1", { name: "Phone" });
     assert.equal(requests[4]!.auth, "Bearer sso-at-1");
     assert.equal(requests[5]!.url, "https://auth.example.com/v1/auth/credentials/finish");
-    // FinishCredentialRequest denies unknown fields: username must NOT be sent.
-    assert.equal("username" in (requests[5]!.body as Record<string, unknown>), false);
+    assert.equal(
+      "username" in (requests[5]!.body as Record<string, unknown>),
+      false,
+      "FinishCredentialRequest denies unknown fields, so username must not be sent",
+    );
     assert.equal((requests[5]!.body as Record<string, unknown>).name, "Phone");
 
     const creds = await client.listCredentials("sso-at-1");

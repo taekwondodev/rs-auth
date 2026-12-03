@@ -99,6 +99,13 @@ pub struct Repository {
     base: BaseRepository,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolStats {
+    pub active: usize,
+    pub idle: usize,
+    pub max: usize,
+}
+
 impl Repository {
     pub fn new(
         db: Pool,
@@ -110,13 +117,23 @@ impl Repository {
         }
     }
 
-    pub fn pool_stats(&self) -> (usize, usize, usize) {
+    pub fn pool_stats(&self) -> PoolStats {
         let status = self.base.pool().status();
-        (
-            status.size - status.available,
-            status.available,
-            status.max_size,
-        )
+        PoolStats {
+            active: status.size - status.available,
+            idle: status.available,
+            max: status.max_size,
+        }
+    }
+
+    /// Takes a row lock on the user so concurrent credential mutations for the
+    /// same user run one at a time. Returns the number of locked rows (0 when
+    /// the user does not exist).
+    async fn lock_user_for_update(
+        tx: &tokio_postgres::Transaction<'_>,
+        user_id: uuid::Uuid,
+    ) -> anyhow::Result<u64> {
+        Ok(tx.execute(queries::users::LOCK_BY_ID, &[&user_id]).await?)
     }
 
     async fn activate_user(
@@ -329,26 +346,24 @@ impl UserStore for Repository {
         }
     }
 
+    /// The user row lock keeps the last-credential guard and the delete from
+    /// interleaving with a concurrent removal; without it two removals could
+    /// both observe more than one credential and delete down to zero.
+    ///
+    /// Ownership is checked before the last-credential guard so an id that was
+    /// never the user's is always `NotFound`, regardless of how many
+    /// credentials the user holds.
     async fn remove_credential(&self, user_id: UserId, cred_id: &[u8]) -> Result<(), DomainError> {
         let outcome: anyhow::Result<RemoveOutcome> = self
             .base
             .with_transaction("delete", "credentials", |mut client| async move {
                 let tx = client.transaction().await?;
 
-                // Serialize per-user credential mutations: the last-credential
-                // guard's count and the delete must not interleave with a
-                // concurrent remove for the same user, or both could observe
-                // count>1 and delete down to zero.
-                let locked = tx
-                    .execute(queries::users::LOCK_BY_ID, &[&user_id.into_inner()])
-                    .await?;
+                let locked = Repository::lock_user_for_update(&tx, user_id.into_inner()).await?;
                 if locked == 0 {
                     return Ok(RemoveOutcome::NotFound);
                 }
 
-                // Ownership first: an id that was never the user's is a 404
-                // regardless of how many credentials they hold. Existence and
-                // count travel in one round trip.
                 let row = tx
                     .query_one(
                         queries::credentials::EXISTS_COUNT_BY_USER,
@@ -410,6 +425,8 @@ impl UserStore for Repository {
         Ok(())
     }
 
+    /// Locks the user and activates it only while still `pending` and active,
+    /// so concurrent `finish_register` calls enroll at most one credential.
     async fn complete_registration(
         &self,
         user_id: UserId,
@@ -422,10 +439,7 @@ impl UserStore for Repository {
             .base
             .with_transaction("insert", "credentials", |mut client| async move {
                 let tx = client.transaction().await?;
-                // Serialize concurrent finish_register calls for the same user and
-                // atomically require status = 'pending' AND is_active = TRUE before
-                // enrolling the credential or activating the account.
-                tx.execute(queries::users::LOCK_BY_ID, &[&uid]).await?;
+                Repository::lock_user_for_update(&tx, uid).await?;
                 let activated = tx
                     .execute(queries::users::ACTIVATE_PENDING, &[&uid])
                     .await?;
@@ -445,6 +459,12 @@ impl UserStore for Repository {
         }
     }
 
+    /// Atomically swaps the whole batch and records the rotation timestamp used
+    /// for the cooldown.
+    ///
+    /// The lockout counters are reset as well: generating or rotating codes is
+    /// an action authenticated by a passkey, not part of a recovery-code
+    /// failure sequence.
     async fn replace_recovery_batch(
         &self,
         user_id: UserId,
@@ -456,9 +476,6 @@ impl UserStore for Repository {
             .with_transaction("insert", "recovery_codes", |mut client| async move {
                 let tx = client.transaction().await?;
 
-                // Replace the old batch and the state atomically: delete the
-                // existing codes, insert the new ones, and record the rotation
-                // timestamp so the service can enforce the cooldown.
                 tx.execute(rc_queries::DELETE_BY_USER, &[&user_id]).await?;
                 for code in codes {
                     tx.execute(
@@ -467,17 +484,13 @@ impl UserStore for Repository {
                     )
                     .await?;
                 }
-                // Reset the lockout counters on batch replacement: generation
-                // and rotation are authenticated actions (the user proved
-                // identity via a passkey), so starting the recovery path fresh
-                // with zero attempts is correct — a successful login/rotation
-                // is not a recovery-code failure sequence.
+                let reset_lockout = RecoveryLockout::default();
                 tx.execute(
                     rs_queries::UPSERT,
                     &[
                         &user_id,
-                        &(0_i32),
-                        &Option::<DateTime<Utc>>::None,
+                        &(reset_lockout.attempts as i32),
+                        &reset_lockout.locked_until,
                         &last_rotated_at,
                     ],
                 )
@@ -490,6 +503,9 @@ impl UserStore for Repository {
             .map_err(classify_repo_error)
     }
 
+    /// Returns `None` when the user has neither recovery codes nor a rotation
+    /// timestamp (including unknown users), meaning recovery codes were never
+    /// configured.
     async fn get_recovery_state(
         &self,
         user_id: UserId,
@@ -522,10 +538,8 @@ impl UserStore for Repository {
                 };
                 state.codes = codes;
 
-                // A user with no recovery rows at all — no batch, no state row
-                // (or an unknown user) — reports None so the service can treat
-                // it as "no recovery codes configured".
-                if state.codes.is_empty() && state.last_rotated_at.is_none() {
+                let never_configured = state.codes.is_empty() && state.last_rotated_at.is_none();
+                if never_configured {
                     Ok::<_, anyhow::Error>(None)
                 } else {
                     Ok(Some(state))
@@ -535,6 +549,8 @@ impl UserStore for Repository {
             .map_err(classify_repo_error)
     }
 
+    /// Enrolls the new passkey and invalidates the entire batch together with
+    /// the recovery state in one transaction, so a code is never half used.
     async fn complete_recovery(
         &self,
         user_id: UserId,
@@ -548,12 +564,9 @@ impl UserStore for Repository {
             .with_transaction("insert", "recovery", |mut client| async move {
                 let tx = client.transaction().await?;
 
-                // Enroll the fresh passkey.
                 Repository::create_credential(&tx, user_id.into(), passkey, name).await?;
                 Repository::activate_user(&tx, username).await?;
 
-                // Invalidate the entire batch and reset the recovery state in
-                // the same transaction — a code can never be "half used".
                 tx.execute(rc_queries::CLEAR_BY_USER, &[&user_id]).await?;
                 tx.execute(rs_queries::DELETE_BY_USER, &[&user_id]).await?;
 
@@ -568,6 +581,8 @@ impl UserStore for Repository {
         }
     }
 
+    /// Leaves `last_rotated_at` untouched: it is owned by
+    /// [`Self::replace_recovery_batch`].
     async fn set_recovery_lockout(
         &self,
         user_id: UserId,
@@ -576,9 +591,8 @@ impl UserStore for Repository {
         let user_id = user_id.into_inner();
         self.base
             .execute_with_circuit_breaker("update", "recovery_state", |db| async move {
+                let preserve_last_rotated_at = Option::<DateTime<Utc>>::None;
                 let client = db.get().await?;
-                // Upsert preserving last_rotated_at (unset here — it is owned
-                // by the batch-replacement path).
                 client
                     .execute(
                         rs_queries::UPSERT,
@@ -586,7 +600,7 @@ impl UserStore for Repository {
                             &user_id,
                             &(lockout.attempts as i32),
                             &lockout.locked_until,
-                            &Option::<DateTime<Utc>>::None,
+                            &preserve_last_rotated_at,
                         ],
                     )
                     .await?;
