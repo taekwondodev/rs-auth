@@ -201,7 +201,7 @@ pub trait AuthRepository: Send + Sync {
         &self,
         name: &str,
         key_hash: &[u8],
-        scopes: &[Box<str>],
+        scopes: &[String],
     ) -> impl Future<Output = Result<AdminApiKey, DomainError>> + Send;
 }
 
@@ -345,10 +345,10 @@ pub trait JwtService: Send + Sync {
 /// the actual JWT encoding happens inside `infra_jwt::Jwt::generate_token_pair*`.
 #[derive(Debug)]
 pub struct TokenPair {
-    pub access_token: Box<str>,
-    pub refresh_token: Box<str>,
-    pub refresh_jti: Box<str>,
-    pub refresh_family_id: Box<str>,
+    pub access_token: String,
+    pub refresh_token: String,
+    pub refresh_jti: String,
+    pub refresh_family_id: String,
     pub refresh_exp: i64,
 }
 
@@ -378,11 +378,11 @@ pub struct OAuthTokenParams<'a> {
 /// minted by `JwtService::generate_oauth_tokens`.
 #[derive(Debug)]
 pub struct OAuthTokenSet {
-    pub access_token: Box<str>,
-    pub id_token: Box<str>,
-    pub refresh_token: Box<str>,
+    pub access_token: String,
+    pub id_token: String,
+    pub refresh_token: String,
     pub expires_in: u64,
-    pub refresh_jti: Box<str>,
-    pub refresh_family_id: Box<str>,
+    pub refresh_jti: String,
+    pub refresh_family_id: String,
     pub refresh_exp: i64,
 }

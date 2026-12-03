@@ -12,11 +12,11 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeedOAuthClientEntry {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
     #[serde(default)]
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<String>,
     #[serde(default)]
     pub access_mode: AccessMode,
     #[serde(default)]
@@ -24,7 +24,7 @@ pub struct SeedOAuthClientEntry {
     #[serde(default)]
     pub signing_alg: SigningAlg,
     #[serde(default)]
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
 }
 
 impl fmt::Debug for SeedOAuthClientEntry {
@@ -47,7 +47,7 @@ impl fmt::Debug for SeedOAuthClientEntry {
 
 #[derive(Default)]
 pub struct StartupSeedConfig {
-    pub bootstrap_admin_api_key: Option<Box<str>>,
+    pub bootstrap_admin_api_key: Option<String>,
     pub oauth_clients: Vec<SeedOAuthClientCommand>,
 }
 
@@ -79,9 +79,7 @@ impl StartupSeedConfig {
         F: Fn(&str) -> Option<String>,
         R: Fn(&str) -> anyhow::Result<String>,
     {
-        let bootstrap_admin_api_key = get_env("ADMIN_BOOTSTRAP_API_KEY")
-            .filter(|v| !v.is_empty())
-            .map(String::into_boxed_str);
+        let bootstrap_admin_api_key = get_env("ADMIN_BOOTSTRAP_API_KEY").filter(|v| !v.is_empty());
 
         let inline_json = get_env("OAUTH_SEED_CLIENTS").filter(|v| !v.trim().is_empty());
         let file_path = get_env("OAUTH_SEED_CLIENTS_FILE").filter(|v| !v.trim().is_empty());

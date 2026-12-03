@@ -1,6 +1,6 @@
 //! Business/HTTP-facing Prometheus counters + the `/metrics` axum handler and
 //! `axum_prometheus` layer. Low-level infra counters (db/redis timing, circuit
-//! breaker state) live in `domain_auth::metrics` instead — see that module's docs.
+//! breaker state) live in `rs-server`'s `metrics` module instead.
 use std::sync::LazyLock;
 
 use axum::{http::StatusCode, response::IntoResponse};

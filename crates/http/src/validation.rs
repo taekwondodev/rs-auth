@@ -279,7 +279,7 @@ pub fn validate_redirect_uri(uri: &str, field: &str) -> Result<(), HttpError> {
 }
 
 pub fn validate_redirect_uris(
-    uris: &[Box<str>],
+    uris: &[String],
     field: &str,
     allow_empty: bool,
 ) -> Result<(), HttpError> {
@@ -296,7 +296,7 @@ pub fn validate_redirect_uris(
     let mut seen = std::collections::HashSet::with_capacity(uris.len());
     for uri in uris {
         validate_redirect_uri(uri, field)?;
-        if !seen.insert(uri.as_ref()) {
+        if !seen.insert(uri.as_str()) {
             return Err(HttpError::bad_request(format!(
                 "{field} contains duplicate URI: {uri}"
             )));

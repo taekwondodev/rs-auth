@@ -1,5 +1,5 @@
 //! Pure process bootstrap — no axum/routing concerns, so it lives in the bin
-//! crate rather than `http` (which only keeps the `http_trace_layer!` macro).
+//! crate rather than `http` (which only keeps `middleware::tracing::http_trace_layer`).
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 pub fn init_tracing() {

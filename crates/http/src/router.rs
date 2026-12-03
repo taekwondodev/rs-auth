@@ -7,12 +7,13 @@ use tower::ServiceBuilder;
 #[cfg(feature = "openapi")]
 use utoipa::OpenApi;
 #[cfg(feature = "openapi")]
-use utoipa_axum::router::OpenApiRouter;
-#[cfg(feature = "openapi")]
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
-    admin_handler, handler, http_trace_layer, middleware::metrics, oauth_handler, state::AppState,
+    admin_handler, handler,
+    middleware::{metrics, tracing::http_trace_layer},
+    oauth_handler,
+    state::AppState,
 };
 
 #[cfg(feature = "openapi")]
@@ -76,60 +77,6 @@ use crate::{
 )]
 struct ApiDoc;
 
-#[cfg(feature = "openapi")]
-pub fn create_router<R, J>(state: AppState<R, J>) -> axum::Router
-where
-    R: AuthRepository + 'static,
-    J: JwtService + 'static,
-{
-    let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
-        .route("/v1/auth/register/begin", post(handler::begin_register))
-        .route("/v1/auth/register/finish", post(handler::finish_register))
-        .route("/v1/auth/login/begin", post(handler::begin_login))
-        .route("/v1/auth/login/finish", post(handler::finish_login))
-        .route(
-            "/v1/auth/credentials/begin",
-            post(handler::begin_add_credential),
-        )
-        .route(
-            "/v1/auth/credentials/finish",
-            post(handler::finish_add_credential),
-        )
-        .route("/v1/auth/credentials", get(handler::list_credentials))
-        .route(
-            "/v1/auth/credentials/{cred_id}",
-            delete(handler::remove_credential),
-        )
-        .route(
-            "/v1/auth/recovery/generate",
-            post(handler::generate_recovery_codes),
-        )
-        .route(
-            "/v1/auth/recovery/rotate",
-            post(handler::rotate_recovery_codes),
-        )
-        .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
-        .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
-        .route("/v1/auth/refresh", post(handler::refresh))
-        .route("/v1/auth/logout", post(handler::logout))
-        .route("/.well-known/jwks.json", get(handler::jwks))
-        .route(
-            "/.well-known/openid-configuration",
-            get(handler::openid_configuration),
-        )
-        .route("/oauth/authorize", get(oauth_handler::authorize))
-        .route("/oauth/token", post(oauth_handler::token))
-        .route("/oauth/revoke", post(oauth_handler::revoke))
-        .route("/oauth/logout", get(oauth_handler::logout))
-        .with_state(state)
-        .split_for_parts();
-
-    let router = router.merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", api));
-
-    finalize_router(router)
-}
-
-#[cfg(not(feature = "openapi"))]
 pub fn create_router<R, J>(state: AppState<R, J>) -> axum::Router
 where
     R: AuthRepository + 'static,
@@ -176,13 +123,13 @@ where
         .route("/oauth/logout", get(oauth_handler::logout))
         .with_state(state);
 
-    finalize_router(router)
-}
+    #[cfg(feature = "openapi")]
+    let router = router
+        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()));
 
-fn finalize_router(router: axum::Router) -> axum::Router {
     let service_builder = ServiceBuilder::new()
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(http_trace_layer!())
+        .layer(http_trace_layer())
         .layer(metrics::create_prometheus_layer());
 
     router.layer(service_builder)
@@ -233,5 +180,5 @@ where
         .route("/metrics", get(metrics::metrics_handler))
         .merge(admin_router)
         .with_state(state)
-        .layer(http_trace_layer!())
+        .layer(http_trace_layer())
 }

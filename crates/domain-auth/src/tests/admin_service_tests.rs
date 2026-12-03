@@ -234,7 +234,7 @@ impl AuthRepository for FakeRepo {
         new_client: &NewOAuthClient,
     ) -> Result<OAuthClient, DomainError> {
         let mut guard = self.clients.lock().unwrap();
-        if guard.contains_key(new_client.client_id.as_ref()) {
+        if guard.contains_key(&new_client.client_id) {
             return Err(DomainError::Conflict("OAuth client already exists"));
         }
         let now = Utc::now();
@@ -250,7 +250,7 @@ impl AuthRepository for FakeRepo {
             created_at: now,
             updated_at: now,
         };
-        guard.insert(client.client_id.as_ref().to_owned(), client.clone());
+        guard.insert(client.client_id.clone(), client.clone());
         Ok(client)
     }
 
@@ -272,7 +272,7 @@ impl AuthRepository for FakeRepo {
             created_at: now,
             updated_at: now,
         };
-        guard.insert(client.client_id.as_ref().to_owned(), client.clone());
+        guard.insert(client.client_id.clone(), client.clone());
         Ok(client)
     }
 
@@ -381,7 +381,7 @@ impl AuthRepository for FakeRepo {
         &self,
         name: &str,
         key_hash: &[u8],
-        scopes: &[Box<str>],
+        scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         let mut guard = self.admin_keys.lock().unwrap();
         if let Some(existing) = guard.get_mut(key_hash) {
@@ -910,7 +910,7 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
     assert!(matches!(
         svc.finish_add_credential(FinishAddCredentialCommand {
             user_id,
-            session_id: Uuid::new_v4().to_string().into_boxed_str(),
+            session_id: Uuid::new_v4().to_string(),
             credentials: serde_json::json!({}),
             name: None,
             client: ClientContext::default(),
@@ -949,7 +949,7 @@ async fn disabled_user_cannot_refresh_or_mutate_credentials_or_recovery_codes() 
     ));
 
     // In-flight login and recovery finishes also reject disabled accounts.
-    let session_id = Uuid::new_v4().to_string().into_boxed_str();
+    let session_id = Uuid::new_v4().to_string();
     assert!(matches!(
         svc.finish_login(FinishCommand {
             username: "alice".into(),

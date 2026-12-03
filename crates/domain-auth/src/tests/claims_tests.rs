@@ -30,8 +30,8 @@ fn access_claims_fields_set_correctly() {
 
     assert_eq!(claims.sub(), &id);
     assert_eq!(claims.username(), username);
-    assert_eq!(claims.iss.as_ref(), ISSUER);
-    assert_eq!(claims.aud.as_ref(), AUDIENCE);
+    assert_eq!(claims.iss, ISSUER);
+    assert_eq!(claims.aud, AUDIENCE);
     assert!(claims.exp > claims.iat);
 }
 

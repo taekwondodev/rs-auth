@@ -66,15 +66,15 @@ fn access_token_roundtrip_preserves_claims_and_emits_kid_and_alg() {
     assert_eq!(header.typ.as_deref(), Some("JWT"));
 
     let PublicJwk::Okp { kid, alg, crv, .. } = &c.public_jwks()[0];
-    assert_eq!(header.kid.as_deref(), Some(kid.as_ref()));
+    assert_eq!(header.kid.as_deref(), Some(kid.as_str()));
     assert_eq!(*alg, SigningAlg::EdDsa);
-    assert_eq!(crv.as_ref(), "Ed25519");
+    assert_eq!(*crv, "Ed25519");
 
     let decoded = c.decode_access(&token).unwrap();
     assert_eq!(decoded.sub, id);
-    assert_eq!(decoded.username.as_ref(), username);
-    assert_eq!(decoded.iss.as_ref(), ISSUER);
-    assert_eq!(decoded.aud.as_ref(), AUDIENCE);
+    assert_eq!(decoded.username, username);
+    assert_eq!(decoded.iss, ISSUER);
+    assert_eq!(decoded.aud, AUDIENCE);
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn ed25519_thumbprint_matches_rfc8037_appendix_a3_vector() {
     // Independent known-answer vector from RFC 8037 Appendix A.2 / A.3.
     let rfc_x = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
     let rfc_thumbprint = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k";
-    assert_eq!(ed25519_jwk_thumbprint(rfc_x).as_ref(), rfc_thumbprint);
+    assert_eq!(ed25519_jwk_thumbprint(rfc_x), rfc_thumbprint);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn access_token_mismatched_alg_with_valid_kid_rejected() {
     // Algorithm confusion probe: craft an HS256 token carrying the active
     // Ed25519 key's `kid` and signed with the Ed25519 public key bytes.
     let PublicJwk::Okp { kid, x, .. } = &c.public_jwks()[0];
-    let pub_bytes = BASE64_URL_SAFE_NO_PAD.decode(x.as_ref()).unwrap();
+    let pub_bytes = BASE64_URL_SAFE_NO_PAD.decode(x).unwrap();
 
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("JWT".to_string());
@@ -353,8 +353,8 @@ fn id_token_roundtrip_and_expired_hint_verification() {
         .unwrap();
     let decoded = c.decode_id_token_hint(&token).unwrap();
     assert_eq!(decoded.sub, id);
-    assert_eq!(decoded.aud.as_ref(), "web-client");
-    assert_eq!(decoded.preferred_username.as_ref(), username);
+    assert_eq!(decoded.aud, "web-client");
+    assert_eq!(decoded.preferred_username, username);
     assert_eq!(decoded.nonce.as_deref(), Some("nonce-abc"));
 
     // OIDC RP-Initiated Logout 1.0 §2: expired id_token_hint still verifies signature + iss.
@@ -362,10 +362,7 @@ fn id_token_roundtrip_and_expired_hint_verification() {
     let expired = c
         .encode_id_token_with_alg(&claims, SigningAlg::EdDsa)
         .unwrap();
-    assert_eq!(
-        c.decode_id_token_hint(&expired).unwrap().aud.as_ref(),
-        "web-client"
-    );
+    assert_eq!(c.decode_id_token_hint(&expired).unwrap().aud, "web-client");
 
     // Client-bound refresh token decodes via decode_refresh_unchecked_any_aud but
     // is rejected by SSO-pinned decode_refresh_unchecked.
@@ -380,7 +377,7 @@ fn id_token_roundtrip_and_expired_hint_verification() {
     let rt = c.encode_refresh(&client_refresh);
     assert!(c.decode_refresh_unchecked(&rt).is_err());
     let any = c.decode_refresh_unchecked_any_aud(&rt, true).unwrap();
-    assert_eq!(any.aud.as_ref(), "web-client");
+    assert_eq!(any.aud, "web-client");
 }
 
 #[test]

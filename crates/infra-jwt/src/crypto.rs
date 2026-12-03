@@ -21,12 +21,12 @@ const REFRESH_TOKEN_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const MIN_SECRET_LEN: usize = 32;
 
 struct ActiveAccessKey {
-    kid: Box<str>,
+    kid: String,
     encoding_key: EncodingKey,
 }
 
 struct ActiveRefreshKey {
-    kid: Box<str>,
+    kid: String,
     encoding_key: EncodingKey,
 }
 
@@ -41,14 +41,14 @@ struct ActiveRefreshKey {
 /// `domain_auth::AccessTokenClaims`/`RefreshTokenClaims`'s public fields — the
 /// claim structs themselves carry none of this (ADR-0005).
 pub struct JwtCrypto {
-    pub(crate) issuer: Box<str>,
-    pub(crate) audience: Box<str>,
+    pub(crate) issuer: String,
+    pub(crate) audience: String,
     active_access_keys: HashMap<SigningAlg, ActiveAccessKey>,
-    access_verification_keys: HashMap<SigningAlg, HashMap<Box<str>, DecodingKey>>,
-    supported_signing_algs: Box<[SigningAlg]>,
-    public_jwks: Box<[PublicJwk]>,
+    access_verification_keys: HashMap<SigningAlg, HashMap<String, DecodingKey>>,
+    supported_signing_algs: Vec<SigningAlg>,
+    public_jwks: Vec<PublicJwk>,
     active_refresh_key: ActiveRefreshKey,
-    refresh_verification_keys: HashMap<Box<str>, DecodingKey>,
+    refresh_verification_keys: HashMap<String, DecodingKey>,
     pub(crate) access_token_duration: Duration,
     pub(crate) refresh_token_duration: Duration,
 }
@@ -89,7 +89,7 @@ impl JwtCrypto {
         let active_gen = derive_generation(active_secret);
 
         let mut active_access_keys = HashMap::new();
-        let mut access_verification_keys: HashMap<SigningAlg, HashMap<Box<str>, DecodingKey>> =
+        let mut access_verification_keys: HashMap<SigningAlg, HashMap<String, DecodingKey>> =
             HashMap::new();
         let mut public_jwks = Vec::with_capacity(1 + previous_secrets.len());
         let mut refresh_verification_keys = HashMap::with_capacity(1 + previous_secrets.len());
@@ -130,7 +130,7 @@ impl JwtCrypto {
             let ed_map = access_verification_keys
                 .entry(SigningAlg::EdDsa)
                 .or_default();
-            if ed_map.contains_key(prev_gen.ed25519.kid.as_ref()) {
+            if ed_map.contains_key(&prev_gen.ed25519.kid) {
                 return Err(format!(
                     "duplicate EdDSA key id '{}' in JWT key ring",
                     prev_gen.ed25519.kid
@@ -139,7 +139,7 @@ impl JwtCrypto {
             ed_map.insert(prev_gen.ed25519.kid, prev_gen.ed25519.decoding_key);
             public_jwks.push(prev_gen.ed25519.public_jwk);
 
-            if refresh_verification_keys.contains_key(prev_gen.refresh.kid.as_ref()) {
+            if refresh_verification_keys.contains_key(&prev_gen.refresh.kid) {
                 return Err(format!(
                     "duplicate HS256 refresh key id '{}' in JWT key ring",
                     prev_gen.refresh.kid
@@ -148,15 +148,15 @@ impl JwtCrypto {
             refresh_verification_keys.insert(prev_gen.refresh.kid, prev_gen.refresh.decoding_key);
         }
 
-        let supported_signing_algs = vec![SigningAlg::EdDsa].into_boxed_slice();
+        let supported_signing_algs = vec![SigningAlg::EdDsa];
 
         Ok(Self {
-            issuer: issuer.into(),
-            audience: audience.into(),
+            issuer: issuer.to_owned(),
+            audience: audience.to_owned(),
             active_access_keys,
             access_verification_keys,
             supported_signing_algs,
-            public_jwks: public_jwks.into_boxed_slice(),
+            public_jwks,
             active_refresh_key,
             refresh_verification_keys,
             access_token_duration: ACCESS_TOKEN_DURATION,
@@ -164,7 +164,7 @@ impl JwtCrypto {
         })
     }
 
-    pub fn encode_access(&self, claims: &AccessTokenClaims) -> Box<str> {
+    pub fn encode_access(&self, claims: &AccessTokenClaims) -> String {
         self.encode_access_with_alg(claims, SigningAlg::EdDsa)
             .expect("EdDSA active signing key is always configured")
     }
@@ -173,7 +173,7 @@ impl JwtCrypto {
         &self,
         claims: &AccessTokenClaims,
         alg: SigningAlg,
-    ) -> Result<Box<str>, DomainError> {
+    ) -> Result<String, DomainError> {
         self.encode_access_with_alg_and_typ(claims, alg, "JWT")
     }
 
@@ -184,7 +184,7 @@ impl JwtCrypto {
         &self,
         claims: &AccessTokenClaims,
         alg: SigningAlg,
-    ) -> Result<Box<str>, DomainError> {
+    ) -> Result<String, DomainError> {
         self.encode_access_with_alg_and_typ(claims, alg, "at+jwt")
     }
 
@@ -193,7 +193,7 @@ impl JwtCrypto {
         claims: &AccessTokenClaims,
         alg: SigningAlg,
         typ: &str,
-    ) -> Result<Box<str>, DomainError> {
+    ) -> Result<String, DomainError> {
         let active = self.active_access_keys.get(&alg).ok_or_else(|| {
             DomainError::Internal(anyhow::anyhow!(
                 "no active signing key configured for algorithm {alg}"
@@ -202,10 +202,9 @@ impl JwtCrypto {
 
         let mut header = Header::new(to_jwt_alg(alg));
         header.typ = Some(typ.to_string());
-        header.kid = Some(active.kid.to_string());
+        header.kid = Some(active.kid.clone());
 
         encode(&header, claims, &active.encoding_key)
-            .map(String::into_boxed_str)
             .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode JWT: {e}")))
     }
 
@@ -260,7 +259,7 @@ impl JwtCrypto {
         &self,
         claims: &IdTokenClaims,
         alg: SigningAlg,
-    ) -> Result<Box<str>, DomainError> {
+    ) -> Result<String, DomainError> {
         let active = self.active_access_keys.get(&alg).ok_or_else(|| {
             DomainError::Internal(anyhow::anyhow!(
                 "no active signing key configured for algorithm {alg}"
@@ -269,10 +268,9 @@ impl JwtCrypto {
 
         let mut header = Header::new(to_jwt_alg(alg));
         header.typ = Some("JWT".to_string());
-        header.kid = Some(active.kid.to_string());
+        header.kid = Some(active.kid.clone());
 
         encode(&header, claims, &active.encoding_key)
-            .map(String::into_boxed_str)
             .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode ID token: {e}")))
     }
 
@@ -332,14 +330,13 @@ impl JwtCrypto {
         Ok(token_data.claims)
     }
 
-    pub fn encode_refresh(&self, claims: &RefreshTokenClaims) -> Box<str> {
+    pub fn encode_refresh(&self, claims: &RefreshTokenClaims) -> String {
         let mut header = Header::new(Algorithm::HS256);
         header.typ = Some("JWT".to_string());
-        header.kid = Some(self.active_refresh_key.kid.to_string());
+        header.kid = Some(self.active_refresh_key.kid.clone());
 
         encode(&header, claims, &self.active_refresh_key.encoding_key)
             .expect("Expected Refresh token claims")
-            .into_boxed_str()
     }
 
     /// Decodes and verifies signature/issuer/audience/expiry only — no
@@ -348,7 +345,7 @@ impl JwtCrypto {
     /// that needs the full `Jwt` (crypto + redis), not just `JwtCrypto`.
     pub fn decode_refresh_unchecked(&self, token: &str) -> Result<RefreshTokenClaims, DomainError> {
         let claims = self.decode_refresh_unchecked_any_aud(token, true)?;
-        if claims.aud.as_ref() != self.audience.as_ref() {
+        if claims.aud != self.audience {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
         Ok(claims)
@@ -414,14 +411,14 @@ impl JwtCrypto {
 }
 
 struct DerivedEd25519 {
-    kid: Box<str>,
+    kid: String,
     encoding_key: EncodingKey,
     decoding_key: DecodingKey,
     public_jwk: PublicJwk,
 }
 
 struct DerivedRefresh {
-    kid: Box<str>,
+    kid: String,
     encoding_key: EncodingKey,
     decoding_key: DecodingKey,
 }
@@ -449,9 +446,7 @@ fn derive_generation(secret: &[u8]) -> DerivedGeneration {
     let signing_key = SigningKey::from_bytes(&access_key_bytes);
     let verifying_key = signing_key.verifying_key();
 
-    let x = BASE64_URL_SAFE_NO_PAD
-        .encode(verifying_key.to_bytes())
-        .into_boxed_str();
+    let x = BASE64_URL_SAFE_NO_PAD.encode(verifying_key.to_bytes());
     let ed_kid = ed25519_jwk_thumbprint(&x);
 
     let ed_encoding_key = EncodingKey::from_ed_pem(&ed25519_to_pem(&signing_key))
@@ -462,13 +457,11 @@ fn derive_generation(secret: &[u8]) -> DerivedGeneration {
     let public_jwk = PublicJwk::Okp {
         kid: ed_kid.clone(),
         alg: SigningAlg::EdDsa,
-        crv: "Ed25519".into(),
+        crv: "Ed25519",
         x,
     };
 
-    let refresh_kid = BASE64_URL_SAFE_NO_PAD
-        .encode(refresh_kid_bytes)
-        .into_boxed_str();
+    let refresh_kid = BASE64_URL_SAFE_NO_PAD.encode(refresh_kid_bytes);
     let refresh_encoding_key = EncodingKey::from_secret(&refresh_key_bytes)
         .expect("Failed to create encoding key from refresh secret");
     let refresh_decoding_key = DecodingKey::from_secret(&refresh_key_bytes)
@@ -491,10 +484,10 @@ fn derive_generation(secret: &[u8]) -> DerivedGeneration {
 
 /// Computes the deterministic RFC 7638 / RFC 8037 SHA-256 JWK Thumbprint
 /// (`base64url(SHA-256({"crv":"Ed25519","kty":"OKP","x":"<x>"}))`).
-pub(crate) fn ed25519_jwk_thumbprint(x: &str) -> Box<str> {
+pub(crate) fn ed25519_jwk_thumbprint(x: &str) -> String {
     let canonical = format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#);
     let digest = Sha256::digest(canonical.as_bytes());
-    BASE64_URL_SAFE_NO_PAD.encode(digest).into_boxed_str()
+    BASE64_URL_SAFE_NO_PAD.encode(digest)
 }
 
 const fn to_jwt_alg(alg: SigningAlg) -> Algorithm {

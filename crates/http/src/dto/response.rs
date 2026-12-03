@@ -18,7 +18,7 @@ pub struct BeginResponse {
         feature = "openapi",
         schema(example = "550e8400-e29b-41d4-a716-446655440000")
     )]
-    pub session_id: Box<str>,
+    pub session_id: String,
 }
 
 impl From<domain_auth::BeginResult> for BeginResponse {
@@ -43,7 +43,7 @@ pub struct MessageResponse {
         feature = "openapi",
         schema(example = "Operation completed successfully")
     )]
-    pub message: Cow<'static, str>,
+    pub message: &'static str,
 }
 
 impl From<domain_auth::MessageResult> for MessageResponse {
@@ -62,7 +62,7 @@ pub struct RecoveryCodesResponse {
         feature = "openapi",
         schema(example = json!(["7WkP2s9fB4qXcD6e", "H3mRqZ8wT5yUaV2b"]))
     )]
-    pub codes: Vec<Box<str>>,
+    pub codes: Vec<String>,
 }
 
 impl From<domain_auth::RecoveryCodesResult> for RecoveryCodesResponse {
@@ -87,14 +87,14 @@ impl IntoResponse for MessageResponse {
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct TokenResponse {
     #[cfg_attr(feature = "openapi", schema(example = "Login completed successfully"))]
-    pub message: Cow<'static, str>,
+    pub message: &'static str,
     #[cfg_attr(
         feature = "openapi",
         schema(
             example = "v4.public.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ"
         )
     )]
-    pub access_token: Box<str>,
+    pub access_token: String,
 }
 
 impl From<domain_auth::TokenResult> for TokenResponse {
@@ -118,10 +118,10 @@ impl IntoResponse for TokenResponse {
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct CredentialResponse {
     #[cfg_attr(feature = "openapi", schema(example = "AQIDBAUGBwgJCgsMDQ4PEA"))]
-    pub id: Box<str>,
+    pub id: String,
     #[cfg_attr(feature = "openapi", schema(example = "MacBook Pro"))]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
     #[cfg_attr(feature = "openapi", schema(example = "2026-08-17T12:00:00Z"))]
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[cfg_attr(feature = "openapi", schema(example = "2026-08-17T12:00:00Z"))]
@@ -133,7 +133,7 @@ impl From<domain_auth::Credential> for CredentialResponse {
     fn from(c: domain_auth::Credential) -> Self {
         use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
         Self {
-            id: URL_SAFE_NO_PAD.encode(&c.id).into_boxed_str(),
+            id: URL_SAFE_NO_PAD.encode(&c.id),
             name: c.name,
             created_at: c.created_at,
             last_used_at: c.last_used_at,
@@ -145,7 +145,7 @@ impl From<domain_auth::Credential> for CredentialResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct HealthResponse {
     #[cfg_attr(feature = "openapi", schema(example = "2024-01-01T12:00:00Z"))]
-    pub timestamp: Box<str>,
+    pub timestamp: String,
     pub checks: HealthChecks,
 }
 
@@ -174,7 +174,7 @@ impl HealthResponse {
         let redis = r.checks.remove("redis").unwrap_or_else(missing);
 
         Self {
-            timestamp: chrono::Utc::now().to_rfc3339().into_boxed_str(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
             checks: HealthChecks {
                 database: database.into(),
                 redis: redis.into(),
@@ -202,7 +202,7 @@ pub struct ServiceHealth {
     #[cfg_attr(feature = "openapi", schema(example = "healthy"))]
     pub status: HealthStatus,
     #[cfg_attr(feature = "openapi", schema(example = "Connected successfully"))]
-    pub message: Box<str>,
+    pub message: String,
     #[cfg_attr(feature = "openapi", schema(example = 150))]
     pub response_time_ms: Option<u64>,
 }
@@ -211,7 +211,7 @@ impl From<rs_repository_utils::ServiceHealth> for ServiceHealth {
     fn from(s: rs_repository_utils::ServiceHealth) -> Self {
         Self {
             status: s.status.into(),
-            message: s.message,
+            message: s.message.into_string(),
             response_time_ms: s.response_time_ms,
         }
     }
@@ -252,7 +252,7 @@ pub enum JwkResponse {
     #[serde(rename = "OKP")]
     Okp {
         #[cfg_attr(feature = "openapi", schema(example = "Ed25519"))]
-        crv: Box<str>,
+        crv: &'static str,
         #[serde(rename = "use")]
         #[cfg_attr(feature = "openapi", schema(example = "sig"))]
         key_use: &'static str,
@@ -262,12 +262,12 @@ pub enum JwkResponse {
             feature = "openapi",
             schema(example = "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k")
         )]
-        kid: Box<str>,
+        kid: String,
         #[cfg_attr(
             feature = "openapi",
             schema(example = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")
         )]
-        x: Box<str>,
+        x: String,
     },
 }
 
@@ -275,7 +275,7 @@ impl From<&domain_auth::PublicJwk> for JwkResponse {
     fn from(jwk: &domain_auth::PublicJwk) -> Self {
         match jwk {
             domain_auth::PublicJwk::Okp { kid, alg, crv, x } => Self::Okp {
-                crv: crv.clone(),
+                crv,
                 key_use: "sig",
                 alg: alg.as_str(),
                 kid: kid.clone(),
@@ -361,10 +361,10 @@ impl OidcConfigurationResponse {
 /// Admin API. Never includes `client_secret_hash`.
 #[derive(Debug, Serialize)]
 pub struct OAuthClientResponse {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
     pub access_mode: AccessMode,
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
@@ -404,7 +404,7 @@ pub struct CreatedOAuthClientResponse {
     #[serde(flatten)]
     pub client: OAuthClientResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
 }
 
 impl From<domain_auth::CreatedOAuthClientResult> for CreatedOAuthClientResponse {
@@ -420,13 +420,13 @@ impl From<domain_auth::CreatedOAuthClientResult> for CreatedOAuthClientResponse 
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct OAuthTokenResponse {
-    pub access_token: Box<str>,
+    pub access_token: String,
     #[cfg_attr(feature = "openapi", schema(example = "Bearer"))]
     pub token_type: &'static str,
     #[cfg_attr(feature = "openapi", schema(example = 300))]
     pub expires_in: u64,
-    pub id_token: Box<str>,
-    pub refresh_token: Box<str>,
+    pub id_token: String,
+    pub refresh_token: String,
 }
 
 impl From<domain_auth::OAuthTokenResult> for OAuthTokenResponse {

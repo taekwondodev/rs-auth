@@ -3,10 +3,6 @@ name = "infra-postgres"
 version = "1.0.0"
 edition = "2024"
 
-[features]
-default = []
-strict = []
-
 [dependencies]
 domain-auth = { workspace = true }
 tokio = { workspace = true }

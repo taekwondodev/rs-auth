@@ -7,8 +7,8 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 pub struct ServerConfig {
-    pub bind_addr: Box<str>,
-    pub internal_bind_addr: Box<str>,
+    pub bind_addr: String,
+    pub internal_bind_addr: String,
 }
 
 impl ServerConfig {
@@ -17,8 +17,8 @@ impl ServerConfig {
         let internal_port: u16 = env::var("INTERNAL_PORT").unwrap().parse().unwrap();
 
         Self {
-            bind_addr: format!("0.0.0.0:{server_port}").into_boxed_str(),
-            internal_bind_addr: format!("0.0.0.0:{internal_port}").into_boxed_str(),
+            bind_addr: format!("0.0.0.0:{server_port}"),
+            internal_bind_addr: format!("0.0.0.0:{internal_port}"),
         }
     }
 }
@@ -29,10 +29,8 @@ impl ServerConfig {
 /// that's what keeps it off the public internet while still reachable
 /// container-to-container (e.g. by Prometheus or internal admin tooling).
 pub async fn start_servers(public_app: Router, internal_app: Router, config: &ServerConfig) {
-    let public_listener = TcpListener::bind(&*config.bind_addr).await.unwrap();
-    let internal_listener = TcpListener::bind(&*config.internal_bind_addr)
-        .await
-        .unwrap();
+    let public_listener = TcpListener::bind(&config.bind_addr).await.unwrap();
+    let internal_listener = TcpListener::bind(&config.internal_bind_addr).await.unwrap();
 
     tracing::info!("Server listening on http://{}", config.bind_addr);
 

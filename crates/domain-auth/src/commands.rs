@@ -13,17 +13,17 @@ use crate::{
 /// shape.
 #[derive(Debug, Clone)]
 pub struct BeginCommand {
-    pub username: Box<str>,
+    pub username: String,
 }
 
 /// Plain domain command, mapped from `http`'s `FinishRequest`.
 #[derive(Debug, Clone)]
 pub struct FinishCommand {
-    pub username: Box<str>,
-    pub session_id: Box<str>,
+    pub username: String,
+    pub session_id: String,
     pub credentials: serde_json::Value,
     /// Optional human-readable label for the freshly registered passkey.
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
     pub client: ClientContext,
 }
 
@@ -32,15 +32,15 @@ pub struct FinishCommand {
 #[derive(Debug, Clone)]
 pub struct AddCredentialCommand {
     pub user_id: UserId,
-    pub username: Box<str>,
+    pub username: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct FinishAddCredentialCommand {
     pub user_id: UserId,
-    pub session_id: Box<str>,
+    pub session_id: String,
     pub credentials: serde_json::Value,
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
     pub client: ClientContext,
 }
 
@@ -66,21 +66,21 @@ pub struct ManageRecoveryCodesCommand {
 /// only path back into an account whose every authenticator is lost.
 #[derive(Debug, Clone)]
 pub struct VerifyRecoveryCodeCommand {
-    pub username: Box<str>,
-    pub code: Box<str>,
+    pub username: String,
+    pub code: String,
     pub client: ClientContext,
 }
 
 #[derive(Clone)]
 pub struct CreateOAuthClientCommand {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
     pub access_mode: AccessMode,
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
     pub client: ClientContext,
 }
 
@@ -105,10 +105,10 @@ impl fmt::Debug for CreateOAuthClientCommand {
 
 #[derive(Debug, Clone)]
 pub struct UpdateOAuthClientCommand {
-    pub client_id: Box<str>,
-    pub name: Option<Box<str>>,
-    pub redirect_uris: Option<Vec<Box<str>>>,
-    pub post_logout_redirect_uris: Option<Vec<Box<str>>>,
+    pub client_id: String,
+    pub name: Option<String>,
+    pub redirect_uris: Option<Vec<String>>,
+    pub post_logout_redirect_uris: Option<Vec<String>>,
     pub access_mode: Option<AccessMode>,
     pub signing_alg: Option<SigningAlg>,
     pub client: ClientContext,
@@ -116,14 +116,14 @@ pub struct UpdateOAuthClientCommand {
 
 #[derive(Clone)]
 pub struct SeedOAuthClientCommand {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
     pub access_mode: AccessMode,
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
 }
 
 impl fmt::Debug for SeedOAuthClientCommand {
@@ -147,15 +147,15 @@ impl fmt::Debug for SeedOAuthClientCommand {
 /// Domain command for `GET /oauth/authorize`.
 #[derive(Clone)]
 pub struct OAuthAuthorizeCommand {
-    pub response_type: Box<str>,
-    pub client_id: Box<str>,
-    pub redirect_uri: Box<str>,
-    pub code_challenge: Box<str>,
-    pub code_challenge_method: Box<str>,
-    pub state: Box<str>,
-    pub scope: Option<Box<str>>,
-    pub nonce: Option<Box<str>>,
-    pub sso_refresh_token: Option<Box<str>>,
+    pub response_type: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub code_challenge: String,
+    pub code_challenge_method: String,
+    pub state: String,
+    pub scope: Option<String>,
+    pub nonce: Option<String>,
+    pub sso_refresh_token: Option<String>,
     pub client: ClientContext,
 }
 
@@ -177,11 +177,11 @@ impl fmt::Debug for OAuthAuthorizeCommand {
 /// Domain command for `POST /oauth/token` (`grant_type=authorization_code`).
 #[derive(Clone)]
 pub struct ExchangeAuthorizationCodeCommand {
-    pub code: Box<str>,
-    pub client_id: Box<str>,
-    pub redirect_uri: Box<str>,
-    pub code_verifier: Box<str>,
-    pub client_secret: Option<Box<str>>,
+    pub code: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub code_verifier: String,
+    pub client_secret: Option<String>,
     pub client: ClientContext,
 }
 
@@ -204,9 +204,9 @@ impl fmt::Debug for ExchangeAuthorizationCodeCommand {
 /// Domain command for `POST /oauth/token` (`grant_type=refresh_token`).
 #[derive(Clone)]
 pub struct RefreshOAuthTokenCommand {
-    pub refresh_token: Box<str>,
-    pub client_id: Box<str>,
-    pub client_secret: Option<Box<str>>,
+    pub refresh_token: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
     pub client: ClientContext,
 }
 
@@ -227,9 +227,9 @@ impl fmt::Debug for RefreshOAuthTokenCommand {
 /// Domain command for `POST /oauth/revoke` (RFC 7009).
 #[derive(Clone)]
 pub struct RevokeOAuthTokenCommand {
-    pub token: Box<str>,
-    pub client_id: Option<Box<str>>,
-    pub client_secret: Option<Box<str>>,
+    pub token: String,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
     pub client: ClientContext,
 }
 
@@ -250,11 +250,11 @@ impl fmt::Debug for RevokeOAuthTokenCommand {
 /// Domain command for `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0).
 #[derive(Clone)]
 pub struct OAuthLogoutCommand {
-    pub post_logout_redirect_uri: Option<Box<str>>,
-    pub client_id: Option<Box<str>>,
-    pub id_token_hint: Option<Box<str>>,
-    pub state: Option<Box<str>>,
-    pub sso_refresh_token: Option<Box<str>>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub client_id: Option<String>,
+    pub id_token_hint: Option<String>,
+    pub state: Option<String>,
+    pub sso_refresh_token: Option<String>,
     pub client: ClientContext,
 }
 

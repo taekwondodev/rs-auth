@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::fmt;
 
 use crate::model::OAuthClient;
@@ -8,7 +7,7 @@ use crate::model::OAuthClient;
 #[derive(Debug)]
 pub struct BeginResult {
     pub options: serde_json::Value,
-    pub session_id: Box<str>,
+    pub session_id: String,
 }
 
 /// Distinguishes a fresh registration from one resuming an incomplete
@@ -24,13 +23,13 @@ pub enum RegistrationKind {
 
 #[derive(Debug)]
 pub struct MessageResult {
-    pub message: Cow<'static, str>,
+    pub message: &'static str,
 }
 
 #[derive(Debug)]
 pub struct TokenResult {
-    pub message: Cow<'static, str>,
-    pub access_token: Box<str>,
+    pub message: &'static str,
+    pub access_token: String,
 }
 
 /// The plaintext recovery-code batch, returned to the caller exactly once at
@@ -38,7 +37,7 @@ pub struct TokenResult {
 /// again — `http` maps these into the wire response and discards them.
 #[derive(Debug)]
 pub struct RecoveryCodesResult {
-    pub codes: Vec<Box<str>>,
+    pub codes: Vec<String>,
 }
 
 /// Result of creating a new OAuth client via the Admin API. When the client is
@@ -46,7 +45,7 @@ pub struct RecoveryCodesResult {
 /// the one-time generated plaintext secret.
 pub struct CreatedOAuthClientResult {
     pub client: OAuthClient,
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
 }
 
 impl fmt::Debug for CreatedOAuthClientResult {
@@ -64,9 +63,9 @@ impl fmt::Debug for CreatedOAuthClientResult {
 /// Result of `AuthService::authorize_oauth`: validated redirect destination and
 /// single-use authorization code to emit in the `302 Found` `Location` query.
 pub struct OAuthAuthorizeResult {
-    pub redirect_uri: Box<str>,
-    pub code: Box<str>,
-    pub state: Box<str>,
+    pub redirect_uri: String,
+    pub code: String,
+    pub state: String,
 }
 
 impl fmt::Debug for OAuthAuthorizeResult {
@@ -81,11 +80,11 @@ impl fmt::Debug for OAuthAuthorizeResult {
 
 /// Result of `POST /oauth/token` (`authorization_code` or `refresh_token` grant).
 pub struct OAuthTokenResult {
-    pub access_token: Box<str>,
+    pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
-    pub id_token: Box<str>,
-    pub refresh_token: Box<str>,
+    pub id_token: String,
+    pub refresh_token: String,
 }
 
 impl fmt::Debug for OAuthTokenResult {
@@ -104,6 +103,6 @@ impl fmt::Debug for OAuthTokenResult {
 /// redirect URI (and optional `state` to echo back).
 #[derive(Debug)]
 pub struct OAuthLogoutResult {
-    pub redirect_uri: Option<Box<str>>,
-    pub state: Option<Box<str>>,
+    pub redirect_uri: Option<String>,
+    pub state: Option<String>,
 }

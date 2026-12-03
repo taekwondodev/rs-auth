@@ -57,20 +57,19 @@ impl FromStr for SigningAlg {
 pub enum PublicJwk {
     /// Octet Key Pair (RFC 8037) — e.g. `Ed25519` for `EdDSA`.
     Okp {
-        kid: Box<str>,
+        kid: String,
         alg: SigningAlg,
-        crv: Box<str>,
-        x: Box<str>,
+        crv: &'static str,
+        x: String,
     },
 }
 
-/// Plain domain entity — no row-mapping concerns. See `infra_postgres::UserRow`
-/// for the persistence-layer shadow struct that maps into this type.
+/// Plain domain entity with no persistence-layer concerns.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,
-    pub username: Box<str>,
-    pub status: Box<str>,
+    pub username: String,
+    pub status: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub is_active: bool,
@@ -86,19 +85,18 @@ pub enum RegistrationOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
     pub id: Vec<u8>,
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
-/// Plain domain entity — no row-mapping concerns. See
-/// `infra_postgres::WebAuthnSessionRow` for the persistence-layer shadow struct.
+/// Plain domain entity with no persistence-layer concerns.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebAuthnSession {
     pub id: Uuid,
     pub user_id: UserId,
     pub data: serde_json::Value,
-    pub purpose: Box<str>,
+    pub purpose: String,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
 }
@@ -179,10 +177,10 @@ impl FromStr for ClientType {
 /// Registered OAuth 2.1 / OIDC client application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthClient {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
     pub access_mode: AccessMode,
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
@@ -194,10 +192,10 @@ pub struct OAuthClient {
 /// Data payload used when persisting a new or seeded `OAuthClient`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewOAuthClient {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
     pub access_mode: AccessMode,
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
@@ -207,9 +205,9 @@ pub struct NewOAuthClient {
 /// Partial update payload for `PATCH /v1/admin/clients/{client_id}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OAuthClientPatch {
-    pub name: Option<Box<str>>,
-    pub redirect_uris: Option<Vec<Box<str>>>,
-    pub post_logout_redirect_uris: Option<Vec<Box<str>>>,
+    pub name: Option<String>,
+    pub redirect_uris: Option<Vec<String>>,
+    pub post_logout_redirect_uris: Option<Vec<String>>,
     pub access_mode: Option<AccessMode>,
     pub signing_alg: Option<SigningAlg>,
 }
@@ -236,9 +234,9 @@ pub mod admin_scopes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminApiKey {
     pub id: Uuid,
-    pub name: Box<str>,
+    pub name: String,
     pub key_hash: Vec<u8>,
-    pub scopes: Vec<Box<str>>,
+    pub scopes: Vec<String>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
@@ -251,7 +249,7 @@ impl AdminApiKey {
     pub fn has_scope(&self, required: &str) -> bool {
         self.scopes
             .iter()
-            .any(|s| &**s == admin_scopes::ALL || &**s == required)
+            .any(|s| s == admin_scopes::ALL || s == required)
     }
 }
 
@@ -269,12 +267,12 @@ pub enum SessionAudience<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationCodeRecord {
     pub user_id: UserId,
-    pub username: Box<str>,
-    pub client_id: Box<str>,
-    pub redirect_uri: Box<str>,
-    pub code_challenge: Box<str>,
-    pub scope: Option<Box<str>>,
-    pub nonce: Option<Box<str>>,
+    pub username: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub code_challenge: String,
+    pub scope: Option<String>,
+    pub nonce: Option<String>,
     /// Issuance timestamp in Unix milliseconds, checked against
     /// `user_revoked_before:{user_id}` so pre-revocation codes cannot bypass
     /// global session revocation.
@@ -289,10 +287,7 @@ pub enum AuthCodeConsumeOutcome {
     Consumed(AuthorizationCodeRecord),
     /// The authorization code was already consumed earlier; caller MUST revoke
     /// `family_id` and reject the token exchange.
-    Replayed {
-        user_id: UserId,
-        family_id: Box<str>,
-    },
+    Replayed { user_id: UserId, family_id: String },
     /// Unknown or expired authorization code.
     NotFound,
 }

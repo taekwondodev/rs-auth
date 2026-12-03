@@ -50,9 +50,8 @@ pub fn validate_code_challenge_s256(challenge: &str) -> bool {
     {
         return false;
     }
-    URL_SAFE_NO_PAD
-        .decode(challenge)
-        .is_ok_and(|decoded| decoded.len() == SHA256_BYTES)
+    let mut buf = [0u8; SHA256_BYTES];
+    URL_SAFE_NO_PAD.decode_slice(challenge, &mut buf) == Ok(SHA256_BYTES)
 }
 
 /// Validates RFC 7636 §4.1 `code_verifier` grammar: 43..=128 ASCII unreserved
@@ -73,9 +72,10 @@ pub fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) -> bool {
     if !validate_code_verifier(code_verifier) || !validate_code_challenge_s256(expected_challenge) {
         return false;
     }
-    let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-    computed
-        .as_bytes()
-        .ct_eq(expected_challenge.as_bytes())
-        .into()
+    let digest = Sha256::digest(code_verifier.as_bytes());
+    let mut computed = [0u8; S256_CHALLENGE_LEN];
+    let Ok(len) = URL_SAFE_NO_PAD.encode_slice(digest, &mut computed) else {
+        return false;
+    };
+    computed[..len].ct_eq(expected_challenge.as_bytes()).into()
 }

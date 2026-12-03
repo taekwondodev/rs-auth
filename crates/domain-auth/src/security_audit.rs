@@ -4,7 +4,7 @@ use domain_shared::UserId;
 use uuid::Uuid;
 
 /// Plain audit metadata attached to `SecurityEvent`s — no infra/HTTP types
-/// (just `std::net::IpAddr` and `Box<str>`), so it can be threaded through
+/// (just `std::net::IpAddr` and `String`), so it can be threaded through
 /// `domain-auth`'s ports/commands without pulling axum into this crate.
 /// `http` is the only place that knows how to extract it from a real request
 /// (see `http::client_context`); everywhere else it's just data. `Clone` is
@@ -13,7 +13,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Default)]
 pub struct ClientContext {
     pub ip: Option<IpAddr>,
-    pub user_agent: Option<Box<str>>,
+    pub user_agent: Option<String>,
 }
 
 /// Pure tracing-based security audit trail. No infra dependency (tracing only),

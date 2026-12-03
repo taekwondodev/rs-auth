@@ -3,10 +3,6 @@ name = "domain-auth"
 version = "1.0.0"
 edition = "2024"
 
-[features]
-default = []
-strict = []
-
 [dependencies]
 domain-shared = { workspace = true }
 tokio = { workspace = true }
@@ -20,7 +16,5 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
 subtle = { workspace = true }
-prometheus = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-rs-repository-utils = { workspace = true, features = ["health"] }

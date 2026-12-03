@@ -27,12 +27,12 @@ where
     }
 }
 
-pub(crate) fn extract_user_agent(parts: &Parts) -> Option<Box<str>> {
+pub(crate) fn extract_user_agent(parts: &Parts) -> Option<String> {
     parts
         .headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
-        .map(Box::from)
+        .map(str::to_owned)
 }
 
 pub(crate) fn extract_ip(parts: &Parts) -> Option<std::net::IpAddr> {

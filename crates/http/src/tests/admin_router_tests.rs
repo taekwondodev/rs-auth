@@ -181,7 +181,7 @@ impl AuthRepository for InMemoryRepo {
         new_client: &NewOAuthClient,
     ) -> Result<OAuthClient, DomainError> {
         let mut guard = self.clients.lock().unwrap();
-        if guard.contains_key(new_client.client_id.as_ref()) {
+        if guard.contains_key(&new_client.client_id) {
             return Err(DomainError::Conflict("OAuth client already exists"));
         }
         let now = Utc::now();
@@ -197,7 +197,7 @@ impl AuthRepository for InMemoryRepo {
             created_at: now,
             updated_at: now,
         };
-        guard.insert(client.client_id.as_ref().to_owned(), client.clone());
+        guard.insert(client.client_id.clone(), client.clone());
         Ok(client)
     }
 
@@ -312,7 +312,7 @@ impl AuthRepository for InMemoryRepo {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         unimplemented!()
     }

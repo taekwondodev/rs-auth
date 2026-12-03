@@ -43,9 +43,9 @@ impl CookieService {
     pub fn get_refresh_token_from_jar(
         &self,
         jar: &axum_extra::extract::CookieJar,
-    ) -> Result<Box<str>, HttpError> {
+    ) -> Result<String, HttpError> {
         jar.get(REFRESH_TOKEN_COOKIE_NAME)
-            .map(|cookie| cookie.value().into())
+            .map(|cookie| cookie.value().to_owned())
             .ok_or_else(|| HttpError::unauthorized("Refresh token not found in cookies"))
     }
 

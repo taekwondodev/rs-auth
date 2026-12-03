@@ -6,7 +6,7 @@ const MIN_SECRET_LEN: usize = 32;
 
 #[derive(Debug)]
 pub struct RedisConfig {
-    pub url: Box<str>,
+    pub url: String,
 }
 
 impl RedisConfig {
@@ -17,13 +17,12 @@ impl RedisConfig {
                 env::var("REDIS_PASSWORD").unwrap(),
                 env::var("REDIS_HOST").unwrap(),
                 env::var("REDIS_PORT").unwrap()
-            )
-            .into_boxed_str(),
+            ),
         }
     }
 
     pub async fn create_conn_manager(&self) -> ConnectionManager {
-        let client = Client::open(&*self.url).unwrap();
+        let client = Client::open(self.url.as_str()).unwrap();
         ConnectionManager::new(client).await.unwrap()
     }
 }
@@ -37,10 +36,10 @@ impl RedisConfig {
 /// `AuthHostConfig::issuer()`) rather than a separate `JWT_ISSUER` env var so
 /// minted tokens and `/.well-known/openid-configuration` cannot drift apart.
 pub struct JwtConfig {
-    secret_key: Box<str>,
-    previous_secret_keys: Vec<Box<str>>,
-    issuer: Box<str>,
-    audience: Box<str>,
+    secret_key: String,
+    previous_secret_keys: Vec<String>,
+    issuer: String,
+    audience: String,
 }
 
 impl fmt::Debug for JwtConfig {
@@ -58,7 +57,7 @@ impl fmt::Debug for JwtConfig {
 }
 
 impl JwtConfig {
-    pub fn from_env(issuer: impl Into<Box<str>>) -> Self {
+    pub fn from_env(issuer: impl Into<String>) -> Self {
         let secret_key = env::var("JWT_SECRET_KEY").expect("JWT_SECRET_KEY must be set");
         let previous_secret_keys = match env::var("JWT_PREVIOUS_SECRET_KEYS") {
             Ok(raw) => parse_previous_secret_keys(&raw)
@@ -75,10 +74,10 @@ impl JwtConfig {
     }
 
     pub fn new(
-        secret_key: impl Into<Box<str>>,
-        previous_secret_keys: Vec<Box<str>>,
-        issuer: impl Into<Box<str>>,
-        audience: impl Into<Box<str>>,
+        secret_key: impl Into<String>,
+        previous_secret_keys: Vec<String>,
+        issuer: impl Into<String>,
+        audience: impl Into<String>,
     ) -> Result<Self, String> {
         let secret_key = secret_key.into();
         if secret_key.len() < MIN_SECRET_LEN {
@@ -103,14 +102,14 @@ impl JwtConfig {
                     "JWT_PREVIOUS_SECRET_KEYS entry #{idx} must be at least {MIN_SECRET_LEN} bytes"
                 ));
             }
-            if prev.as_ref() == secret_key.as_ref() {
+            if prev == &secret_key {
                 return Err(
                     "JWT_PREVIOUS_SECRET_KEYS must not repeat the active JWT_SECRET_KEY".into(),
                 );
             }
             if previous_secret_keys[..idx]
                 .iter()
-                .any(|other| other.as_ref() == prev.as_ref())
+                .any(|other| other == prev)
             {
                 return Err("JWT_PREVIOUS_SECRET_KEYS contains duplicate entries".into());
             }
@@ -128,7 +127,7 @@ impl JwtConfig {
         self.secret_key.as_bytes()
     }
 
-    pub fn previous_secret_keys(&self) -> &[Box<str>] {
+    pub fn previous_secret_keys(&self) -> &[String] {
         &self.previous_secret_keys
     }
 
@@ -141,7 +140,7 @@ impl JwtConfig {
     }
 }
 
-pub(crate) fn parse_previous_secret_keys(raw: &str) -> Result<Vec<Box<str>>, String> {
+pub(crate) fn parse_previous_secret_keys(raw: &str) -> Result<Vec<String>, String> {
     if raw.trim().is_empty() {
         return Ok(Vec::new());
     }

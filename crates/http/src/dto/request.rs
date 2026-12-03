@@ -22,7 +22,7 @@ pub struct BeginRequest {
         feature = "openapi",
         schema(example = "john_doe", min_length = 3, max_length = 64)
     )]
-    pub username: Box<str>,
+    pub username: String,
 }
 
 impl Validatable for BeginRequest {
@@ -45,19 +45,19 @@ impl From<BeginRequest> for domain_auth::BeginCommand {
 #[serde(deny_unknown_fields)]
 pub struct FinishRequest {
     #[cfg_attr(feature = "openapi", schema(example = "john_doe"))]
-    pub username: Box<str>,
+    pub username: String,
     #[cfg_attr(
         feature = "openapi",
         schema(example = "550e8400-e29b-41d4-a716-446655440000")
     )]
-    pub session_id: Box<str>,
+    pub session_id: String,
     #[cfg_attr(
         feature = "openapi",
         schema(example = json!({"id": "AQIDBAUGBwgJCgsMDQ4PEA", "rawId": "AQIDBAUGBwgJCgsMDQ4PEA", "type": "public-key"}))
     )]
     pub credentials: serde_json::Value,
     #[cfg_attr(feature = "openapi", schema(example = "MacBook Pro"))]
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
 }
 
 impl Validatable for FinishRequest {
@@ -96,12 +96,12 @@ pub struct RecoveryVerifyRequest {
         feature = "openapi",
         schema(example = "john_doe", min_length = 3, max_length = 64)
     )]
-    pub username: Box<str>,
+    pub username: String,
     #[cfg_attr(
         feature = "openapi",
         schema(example = "7WkP2s9fB4qXcD6e", min_length = 16, max_length = 16)
     )]
-    pub recovery_code: Box<str>,
+    pub recovery_code: String,
 }
 
 impl Validatable for RecoveryVerifyRequest {
@@ -135,14 +135,14 @@ pub struct FinishCredentialRequest {
         feature = "openapi",
         schema(example = "550e8400-e29b-41d4-a716-446655440000")
     )]
-    pub session_id: Box<str>,
+    pub session_id: String,
     #[cfg_attr(
         feature = "openapi",
         schema(example = json!({"id": "AQIDBAUGBwgJCgsMDQ4PEA", "rawId": "AQIDBAUGBwgJCgsMDQ4PEA", "type": "public-key"}))
     )]
     pub credentials: serde_json::Value,
     #[cfg_attr(feature = "openapi", schema(example = "MacBook Pro"))]
-    pub name: Option<Box<str>>,
+    pub name: Option<String>,
 }
 
 impl Validatable for FinishCredentialRequest {
@@ -160,11 +160,11 @@ impl_validated_json_request!(FinishCredentialRequest);
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateOAuthClientRequest {
-    pub client_id: Box<str>,
-    pub name: Box<str>,
-    pub redirect_uris: Vec<Box<str>>,
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
     #[serde(default)]
-    pub post_logout_redirect_uris: Vec<Box<str>>,
+    pub post_logout_redirect_uris: Vec<String>,
     #[serde(default)]
     pub access_mode: AccessMode,
     #[serde(default)]
@@ -172,7 +172,7 @@ pub struct CreateOAuthClientRequest {
     #[serde(default)]
     pub signing_alg: SigningAlg,
     #[serde(default)]
-    pub client_secret: Option<Box<str>>,
+    pub client_secret: Option<String>,
 }
 
 impl fmt::Debug for CreateOAuthClientRequest {
@@ -229,9 +229,9 @@ impl_validated_json_request!(CreateOAuthClientRequest);
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateOAuthClientRequest {
-    pub name: Option<Box<str>>,
-    pub redirect_uris: Option<Vec<Box<str>>>,
-    pub post_logout_redirect_uris: Option<Vec<Box<str>>>,
+    pub name: Option<String>,
+    pub redirect_uris: Option<Vec<String>>,
+    pub post_logout_redirect_uris: Option<Vec<String>>,
     pub access_mode: Option<AccessMode>,
     pub signing_alg: Option<SigningAlg>,
 }

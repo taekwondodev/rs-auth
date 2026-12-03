@@ -9,12 +9,12 @@ use url::Url;
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 pub struct WebAuthnConfig {
-    pub rp_name: Box<str>,
+    pub rp_name: String,
 }
 
 impl WebAuthnConfig {
     pub fn from_env() -> Self {
-        let rp_name = env::var("WEBAUTHN_RP_NAME").unwrap().into_boxed_str();
+        let rp_name = env::var("WEBAUTHN_RP_NAME").unwrap();
         Self { rp_name }
     }
 

@@ -23,7 +23,7 @@ pub fn verify_api_key(plaintext: &str, expected_hash: &[u8]) -> bool {
     if expected_hash.len() != SHA256_LEN {
         return false;
     }
-    let actual = hash_api_key(plaintext);
+    let actual = Sha256::digest(plaintext.as_bytes());
     actual.as_slice().ct_eq(expected_hash).into()
 }
 

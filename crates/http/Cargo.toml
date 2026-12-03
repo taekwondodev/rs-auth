@@ -5,8 +5,7 @@ edition = "2024"
 
 [features]
 default = []
-strict = []
-openapi = ["dep:utoipa", "dep:utoipa-axum", "dep:utoipa-swagger-ui"]
+openapi = ["dep:utoipa", "dep:utoipa-swagger-ui"]
 
 [dependencies]
 domain-auth = { workspace = true }
@@ -27,7 +26,6 @@ uuid = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
 utoipa = { workspace = true, optional = true }
-utoipa-axum = { workspace = true, optional = true }
 utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]

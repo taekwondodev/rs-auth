@@ -82,7 +82,7 @@ impl InMemoryRepo {
         let now = Utc::now();
         let client = OAuthClient {
             client_id: client_id.into(),
-            name: format!("Client {client_id}").into(),
+            name: format!("Client {client_id}"),
             redirect_uris: vec![redirect_uri.into()],
             post_logout_redirect_uris: post_logout_uri.into_iter().map(Into::into).collect(),
             access_mode,
@@ -293,7 +293,7 @@ impl AuthRepository for InMemoryRepo {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         unimplemented!()
     }
@@ -307,7 +307,7 @@ enum StoredCode {
     },
     Consumed {
         user_id: UserId,
-        family_id: Box<str>,
+        family_id: String,
     },
 }
 
@@ -384,7 +384,7 @@ impl InMemoryJwt {
             SessionAudience::OAuthClient(cid) => cid,
         };
 
-        let valid = claims.aud.as_ref() == expected_aud
+        let valid = claims.aud == expected_aud
             && self
                 .sessions
                 .lock()
@@ -471,9 +471,9 @@ impl JwtService for InMemoryJwt {
             .insert(refresh_token.clone(), refresh_claims.clone());
 
         Ok(OAuthTokenSet {
-            access_token: access_token.into_boxed_str(),
-            id_token: id_token.into_boxed_str(),
-            refresh_token: refresh_token.into_boxed_str(),
+            access_token,
+            id_token,
+            refresh_token,
             expires_in: 300,
             refresh_jti: refresh_claims.jti,
             refresh_family_id: refresh_claims.family_id,
@@ -739,7 +739,7 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         state: "csrf-state-123".into(),
         scope: Some("openid".into()),
         nonce: Some("nonce-456".into()),
-        sso_refresh_token: Some(sso_cookie.clone().into()),
+        sso_refresh_token: Some(sso_cookie.clone()),
         client: ClientContext::default(),
     };
 
@@ -794,14 +794,14 @@ async fn authorize_enforces_exact_redirect_uri_s256_pkce_and_restricted_access_b
         ))
         .await
         .unwrap();
-    assert_eq!(res.state.as_ref(), "csrf-state-123");
+    assert_eq!(res.state, "csrf-state-123");
     let code_hash = hash_authorization_code(&res.code);
     let stored = jwt.codes.lock().unwrap().get(&code_hash).cloned().unwrap();
     match stored {
         StoredCode::Pending { record, ttl_secs } => {
             assert_eq!(ttl_secs, AUTH_CODE_TTL_SECS);
             assert_eq!(record.user_id, user.id);
-            assert_eq!(record.client_id.as_ref(), "private-app");
+            assert_eq!(record.client_id, "private-app");
         }
         StoredCode::Consumed { .. } => panic!("expected pending code"),
     }
@@ -831,7 +831,7 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
             state: "st-1".into(),
             scope: None,
             nonce: Some("nonce-1".into()),
-            sso_refresh_token: Some(sso_cookie.into()),
+            sso_refresh_token: Some(sso_cookie),
             client: ClientContext::default(),
         })
         .await
@@ -938,7 +938,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             state: "st-a".into(),
             scope: None,
             nonce: None,
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -999,7 +999,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             state: "st-a2".into(),
             scope: None,
             nonce: None,
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -1038,7 +1038,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             state: "st-b".into(),
             scope: None,
             nonce: None,
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -1080,7 +1080,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             client_id: Some("app-a".into()),
             id_token_hint: None,
             state: None,
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -1096,7 +1096,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         state: "still-logged-in".into(),
         scope: None,
         nonce: None,
-        sso_refresh_token: Some(sso_cookie.clone().into()),
+        sso_refresh_token: Some(sso_cookie.clone()),
         client: ClientContext::default(),
     })
     .await
@@ -1121,7 +1121,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             client_id: None,
             id_token_hint: Some(bob_idt),
             state: None,
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -1139,7 +1139,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             client_id: None,
             id_token_hint: Some(t1.id_token),
             state: Some("bye-1".into()),
-            sso_refresh_token: Some(sso_cookie.clone().into()),
+            sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
         })
         .await
@@ -1166,7 +1166,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             state: "after-logout".into(),
             scope: None,
             nonce: None,
-            sso_refresh_token: Some(sso_cookie.into()),
+            sso_refresh_token: Some(sso_cookie),
             client: ClientContext::default(),
         })
         .await
@@ -1196,11 +1196,7 @@ async fn exchange_rejects_wrong_pkce_verifier_redirect_uri_and_client_id_and_bur
         None,
     );
 
-    async fn mint(
-        svc: &AuthService<InMemoryRepo, InMemoryJwt>,
-        sso: &str,
-        state: &str,
-    ) -> Box<str> {
+    async fn mint(svc: &AuthService<InMemoryRepo, InMemoryJwt>, sso: &str, state: &str) -> String {
         svc.authorize_oauth(OAuthAuthorizeCommand {
             response_type: "code".into(),
             client_id: "app-a".into(),
@@ -1366,7 +1362,7 @@ async fn reserved_sso_audience_rejected_for_client_creation_and_unauth_confident
             state: "st-c".into(),
             scope: None,
             nonce: None,
-            sso_refresh_token: Some(sso_cookie.into()),
+            sso_refresh_token: Some(sso_cookie),
             client: ClientContext::default(),
         })
         .await

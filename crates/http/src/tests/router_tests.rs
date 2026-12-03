@@ -231,7 +231,7 @@ impl AuthRepository for StubAuthRepository {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         unimplemented!("not exercised by public router tests")
     }
@@ -249,13 +249,13 @@ impl Default for StubJwtService {
                 PublicJwk::Okp {
                     kid: "active-kid".into(),
                     alg: SigningAlg::EdDsa,
-                    crv: "Ed25519".into(),
+                    crv: "Ed25519",
                     x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
                 },
                 PublicJwk::Okp {
                     kid: "previous-kid".into(),
                     alg: SigningAlg::EdDsa,
-                    crv: "Ed25519".into(),
+                    crv: "Ed25519",
                     x: "22qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
                 },
             ],

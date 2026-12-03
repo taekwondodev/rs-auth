@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -131,7 +130,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Registration completed successfully!"),
+            message: "Registration completed successfully!",
         })
     }
 
@@ -151,7 +150,7 @@ where
     pub async fn finish_login(
         &self,
         cmd: FinishCommand,
-    ) -> Result<(TokenResult, Box<str>), DomainError> {
+    ) -> Result<(TokenResult, String), DomainError> {
         let (session_id, user, session) = self
             .get_user_and_session(&cmd.session_id, &cmd.username, "login")
             .await?;
@@ -216,7 +215,7 @@ where
 
         Ok((
             TokenResult {
-                message: Cow::Borrowed("Login completed successfully!"),
+                message: "Login completed successfully!",
                 access_token: token_pair.access_token,
             },
             token_pair.refresh_token,
@@ -250,7 +249,7 @@ where
             .get_user_and_session_by_id(&cmd.session_id, cmd.user_id, "credential_add")
             .await?;
 
-        if !user.is_active || &*user.status != "active" {
+        if !user.is_active || user.status != "active" {
             SecurityEvent::AuthFailure {
                 user_id: user.id,
                 event: "credential_add",
@@ -283,7 +282,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Credential added successfully!"),
+            message: "Credential added successfully!",
         })
     }
 
@@ -308,7 +307,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Credential removed successfully!"),
+            message: "Credential removed successfully!",
         })
     }
 
@@ -341,9 +340,7 @@ where
         }
         .emit();
 
-        Ok(RecoveryCodesResult {
-            codes: codes.into_iter().map(Into::into).collect(),
-        })
+        Ok(RecoveryCodesResult { codes })
     }
 
     /// Rotates the recovery-code batch: generates a fresh one and invalidates
@@ -376,9 +373,7 @@ where
         }
         .emit();
 
-        Ok(RecoveryCodesResult {
-            codes: codes.into_iter().map(Into::into).collect(),
-        })
+        Ok(RecoveryCodesResult { codes })
     }
 
     /// Verifies a presented recovery code for a user identified by username
@@ -556,7 +551,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Account recovery completed successfully!"),
+            message: "Account recovery completed successfully!",
         })
     }
 
@@ -564,7 +559,7 @@ where
         &self,
         refresh_token: &str,
         client: &ClientContext,
-    ) -> Result<(TokenResult, Box<str>), DomainError> {
+    ) -> Result<(TokenResult, String), DomainError> {
         let claims = self
             .jwt_service
             .validate_refresh(refresh_token, client)
@@ -612,7 +607,7 @@ where
 
         Ok((
             TokenResult {
-                message: Cow::Borrowed("Refresh completed successfully!"),
+                message: "Refresh completed successfully!",
                 access_token: token_pair.access_token,
             },
             token_pair.refresh_token,
@@ -626,7 +621,7 @@ where
     ) -> Result<MessageResult, DomainError> {
         if refresh_token.is_empty() {
             return Ok(MessageResult {
-                message: Cow::Borrowed("Logout completed successfully!"),
+                message: "Logout completed successfully!",
             });
         }
 
@@ -645,7 +640,7 @@ where
         }
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Logout completed successfully!"),
+            message: "Logout completed successfully!",
         })
     }
 
@@ -718,7 +713,7 @@ where
         admin_key_id: Uuid,
         cmd: CreateOAuthClientCommand,
     ) -> Result<CreatedOAuthClientResult, DomainError> {
-        if cmd.client_id.as_ref() == self.jwt_service.sso_audience() {
+        if cmd.client_id == self.jwt_service.sso_audience() {
             return Err(DomainError::BadRequest(
                 "client_id is reserved for the central SSO audience".into(),
             ));
@@ -742,7 +737,7 @@ where
             (ClientType::Confidential, None) => {
                 let generated = generate_client_secret();
                 let hash = hash_client_secret(&generated);
-                (Some(hash), Some(generated.into_boxed_str()))
+                (Some(hash), Some(generated))
             }
         };
 
@@ -836,7 +831,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("OAuth client deleted successfully"),
+            message: "OAuth client deleted successfully",
         })
     }
 
@@ -867,7 +862,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Application access granted"),
+            message: "Application access granted",
         })
     }
 
@@ -898,7 +893,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("Application access revoked"),
+            message: "Application access revoked",
         })
     }
 
@@ -916,7 +911,7 @@ where
             .get_user_by_id(user_id)
             .await?
             .ok_or(DomainError::Unauthorized("User not found"))?;
-        if !user.is_active || &*user.status != "active" {
+        if !user.is_active || user.status != "active" {
             return Err(DomainError::Forbidden("User account is disabled"));
         }
 
@@ -973,7 +968,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("User disabled and sessions revoked"),
+            message: "User disabled and sessions revoked",
         })
     }
 
@@ -996,7 +991,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("User enabled"),
+            message: "User enabled",
         })
     }
 
@@ -1022,7 +1017,7 @@ where
         .emit();
 
         Ok(MessageResult {
-            message: Cow::Borrowed("User sessions revoked"),
+            message: "User sessions revoked",
         })
     }
 
@@ -1049,7 +1044,7 @@ where
             ));
         }
         let key_hash = hash_api_key(raw_key);
-        let scopes: [Box<str>; 1] = [admin_scopes::ALL.into()];
+        let scopes = [admin_scopes::ALL.to_owned()];
         self.auth_repo
             .upsert_bootstrap_admin_key("bootstrap", &key_hash, &scopes)
             .await
@@ -1060,7 +1055,7 @@ where
         &self,
         cmd: SeedOAuthClientCommand,
     ) -> Result<OAuthClient, DomainError> {
-        if cmd.client_id.as_ref() == self.jwt_service.sso_audience() {
+        if cmd.client_id == self.jwt_service.sso_audience() {
             return Err(DomainError::BadRequest(
                 "client_id is reserved for the central SSO audience".into(),
             ));
@@ -1116,7 +1111,7 @@ where
         &self,
         cmd: OAuthAuthorizeCommand,
     ) -> Result<OAuthAuthorizeResult, DomainError> {
-        if &*cmd.response_type != "code" {
+        if cmd.response_type != "code" {
             return Err(DomainError::BadRequest(
                 "response_type must be 'code'".into(),
             ));
@@ -1132,11 +1127,7 @@ where
             return Err(DomainError::BadRequest("Unknown client_id".into()));
         };
 
-        if !oauth_client
-            .redirect_uris
-            .iter()
-            .any(|registered| registered.as_ref() == cmd.redirect_uri.as_ref())
-        {
+        if !oauth_client.redirect_uris.contains(&cmd.redirect_uri) {
             SecurityEvent::OAuthAuthorizeRejected {
                 client_id: &oauth_client.client_id,
                 reason: "unregistered redirect_uri",
@@ -1146,7 +1137,7 @@ where
             return Err(DomainError::BadRequest("Unregistered redirect_uri".into()));
         }
 
-        if &*cmd.code_challenge_method != PKCE_METHOD_S256 {
+        if cmd.code_challenge_method != PKCE_METHOD_S256 {
             SecurityEvent::OAuthAuthorizeRejected {
                 client_id: &oauth_client.client_id,
                 reason: "unsupported code_challenge_method",
@@ -1250,7 +1241,7 @@ where
 
         Ok(OAuthAuthorizeResult {
             redirect_uri: record.redirect_uri,
-            code: code.into_boxed_str(),
+            code,
             state: cmd.state,
         })
     }
@@ -1321,7 +1312,7 @@ where
             }
         };
 
-        if record.client_id.as_ref() != oauth_client.client_id.as_ref() {
+        if record.client_id != oauth_client.client_id {
             SecurityEvent::OAuthTokenRejected {
                 client_id: &oauth_client.client_id,
                 reason: "authorization code client_id mismatch",
@@ -1331,7 +1322,7 @@ where
             return Err(DomainError::Unauthorized(ERR_INVALID_GRANT));
         }
 
-        if record.redirect_uri.as_ref() != cmd.redirect_uri.as_ref() {
+        if record.redirect_uri != cmd.redirect_uri {
             SecurityEvent::OAuthTokenRejected {
                 client_id: &oauth_client.client_id,
                 reason: "redirect_uri mismatch",
@@ -1355,7 +1346,7 @@ where
             .auth_repo
             .get_user_by_id(record.user_id)
             .await?
-            .filter(|u| u.is_active && &*u.status == "active")
+            .filter(|u| u.is_active && u.status == "active")
         else {
             SecurityEvent::AuthFailure {
                 user_id: record.user_id,
@@ -1453,7 +1444,7 @@ where
             .auth_repo
             .get_user_by_id(user_id)
             .await?
-            .filter(|u| u.is_active && &*u.status == "active")
+            .filter(|u| u.is_active && u.status == "active")
         else {
             let _ = self
                 .jwt_service
@@ -1570,7 +1561,7 @@ where
         };
 
         if let Some(ref client) = authenticated_client {
-            if client.client_id.as_ref() != claims.aud.as_ref() {
+            if client.client_id != claims.aud {
                 SecurityEvent::OAuthTokenRejected {
                     client_id: &client.client_id,
                     reason: "revoke client_id mismatch",
@@ -1628,7 +1619,7 @@ where
                 .decode_id_token_hint(hint)
                 .map_err(|_| DomainError::BadRequest("Invalid id_token_hint".into()))?;
             if let Some(cid) = cmd.client_id.as_deref()
-                && cid != claims.aud.as_ref()
+                && cid != claims.aud
             {
                 return Err(DomainError::BadRequest(
                     "client_id does not match id_token_hint".into(),
@@ -1666,8 +1657,7 @@ where
 
             if !oauth_client
                 .post_logout_redirect_uris
-                .iter()
-                .any(|registered| registered.as_ref() == redirect_uri.as_ref())
+                .contains(redirect_uri)
             {
                 SecurityEvent::OAuthLogoutRejected {
                     client_id: &oauth_client.client_id,
@@ -1769,7 +1759,7 @@ where
             .get_user_by_id(user_id)
             .await?
             .ok_or(DomainError::Unauthorized("Account disabled"))?;
-        if !user.is_active || &*user.status != "active" {
+        if !user.is_active || user.status != "active" {
             return Err(DomainError::Unauthorized("Account disabled"));
         }
         Ok(user)
@@ -1870,7 +1860,7 @@ where
 
         Ok(BeginResult {
             options: opts,
-            session_id: session_id.to_string().into_boxed_str(),
+            session_id: session_id.to_string(),
         })
     }
 

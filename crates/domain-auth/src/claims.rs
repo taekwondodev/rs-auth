@@ -11,10 +11,10 @@ use uuid::Uuid;
 /// fields; this type carries zero jsonwebtoken/JwtCrypto knowledge.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccessTokenClaims {
-    pub iss: Box<str>,
-    pub aud: Box<str>,
+    pub iss: String,
+    pub aud: String,
     pub sub: UserId,
-    pub username: Box<str>,
+    pub username: String,
     pub iat: i64,
     pub exp: i64,
 }
@@ -31,10 +31,10 @@ impl AccessTokenClaims {
         let exp = now + chrono::Duration::from_std(duration).unwrap();
 
         Self {
-            iss: issuer.into(),
-            aud: audience.into(),
+            iss: issuer.to_owned(),
+            aud: audience.to_owned(),
             sub: user_id,
-            username: username.into_boxed_str(),
+            username,
             iat: now.timestamp(),
             exp: exp.timestamp(),
         }
@@ -55,14 +55,14 @@ impl AccessTokenClaims {
 /// the client's configured `SigningAlg` from the active JWKS key ring.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdTokenClaims {
-    pub iss: Box<str>,
-    pub aud: Box<str>,
+    pub iss: String,
+    pub aud: String,
     pub sub: UserId,
-    pub preferred_username: Box<str>,
+    pub preferred_username: String,
     pub iat: i64,
     pub exp: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub nonce: Option<Box<str>>,
+    pub nonce: Option<String>,
 }
 
 impl IdTokenClaims {
@@ -78,13 +78,13 @@ impl IdTokenClaims {
         let exp = now + chrono::Duration::from_std(duration).unwrap();
 
         Self {
-            iss: issuer.into(),
-            aud: audience.into(),
+            iss: issuer.to_owned(),
+            aud: audience.to_owned(),
             sub: user_id,
-            preferred_username: username.into_boxed_str(),
+            preferred_username: username,
             iat: now.timestamp(),
             exp: exp.timestamp(),
-            nonce: nonce.map(String::into_boxed_str),
+            nonce,
         }
     }
 
@@ -99,12 +99,12 @@ impl IdTokenClaims {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefreshTokenClaims {
-    pub iss: Box<str>,
-    pub aud: Box<str>,
+    pub iss: String,
+    pub aud: String,
     pub sub: UserId,
-    pub username: Box<str>,
-    pub jti: Box<str>,
-    pub family_id: Box<str>,
+    pub username: String,
+    pub jti: String,
+    pub family_id: String,
     pub iat: i64,
     pub exp: i64,
 }
@@ -122,14 +122,12 @@ impl RefreshTokenClaims {
         let exp = now + chrono::Duration::from_std(duration).unwrap();
 
         Self {
-            iss: issuer.into(),
-            aud: audience.into(),
+            iss: issuer.to_owned(),
+            aud: audience.to_owned(),
             sub: user_id,
-            username: username.into_boxed_str(),
+            username,
             jti: Self::generate_jti(),
-            family_id: family_id
-                .unwrap_or_else(|| Uuid::new_v4().to_string())
-                .into_boxed_str(),
+            family_id: family_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
             iat: now.timestamp(),
             exp: exp.timestamp(),
         }
@@ -151,10 +149,8 @@ impl RefreshTokenClaims {
         &self.family_id
     }
 
-    fn generate_jti() -> Box<str> {
+    fn generate_jti() -> String {
         let uuid = Uuid::new_v4();
-        BASE64_URL_SAFE_NO_PAD
-            .encode(uuid.as_bytes())
-            .into_boxed_str()
+        BASE64_URL_SAFE_NO_PAD.encode(uuid.as_bytes())
     }
 }

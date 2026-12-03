@@ -20,7 +20,7 @@ const VARY_HEADERS: [http::HeaderName; 1] = [http::header::ORIGIN];
 #[derive(Debug, Clone)]
 pub struct AuthHostConfig {
     pub public_url: Url,
-    pub rp_id: Box<str>,
+    pub rp_id: String,
 }
 
 impl AuthHostConfig {
@@ -79,10 +79,7 @@ impl AuthHostConfig {
             ));
         }
 
-        Ok(Self {
-            public_url,
-            rp_id: rp_id.into_boxed_str(),
-        })
+        Ok(Self { public_url, rp_id })
     }
 
     pub fn public_url(&self) -> &Url {

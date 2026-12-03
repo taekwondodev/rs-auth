@@ -268,7 +268,7 @@ impl AuthRepository for OAuthTestRepo {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         unimplemented!()
     }
@@ -277,10 +277,7 @@ impl AuthRepository for OAuthTestRepo {
 #[derive(Clone)]
 enum CodeSlot {
     Pending(AuthorizationCodeRecord),
-    Consumed {
-        user_id: UserId,
-        family_id: Box<str>,
-    },
+    Consumed { user_id: UserId, family_id: String },
 }
 
 #[derive(Default)]
@@ -350,7 +347,7 @@ impl OAuthTestJwt {
         };
         let expected_binding = Self::scope_binding(audience);
 
-        let valid = claims.aud.as_ref() == expected_aud
+        let valid = claims.aud == expected_aud
             && self
                 .sessions
                 .lock()
@@ -387,8 +384,8 @@ impl JwtService for OAuthTestJwt {
             .unwrap()
             .insert(rt.clone(), refresh.clone());
         TokenPair {
-            access_token: format!("sso-at-{}", Uuid::new_v4()).into(),
-            refresh_token: rt.into(),
+            access_token: format!("sso-at-{}", Uuid::new_v4()),
+            refresh_token: rt,
             refresh_jti: refresh.jti,
             refresh_family_id: refresh.family_id,
             refresh_exp: refresh.exp,
@@ -415,8 +412,8 @@ impl JwtService for OAuthTestJwt {
             .unwrap()
             .insert(rt.clone(), refresh.clone());
         TokenPair {
-            access_token: format!("sso-at-{}", Uuid::new_v4()).into(),
-            refresh_token: rt.into(),
+            access_token: format!("sso-at-{}", Uuid::new_v4()),
+            refresh_token: rt,
             refresh_jti: refresh.jti,
             refresh_family_id: refresh.family_id,
             refresh_exp: refresh.exp,
@@ -462,9 +459,9 @@ impl JwtService for OAuthTestJwt {
             .insert(rt.clone(), refresh.clone());
 
         Ok(OAuthTokenSet {
-            access_token: at.into(),
-            id_token: idt.into(),
-            refresh_token: rt.into(),
+            access_token: at,
+            id_token: idt,
+            refresh_token: rt,
             expires_in: 300,
             refresh_jti: refresh.jti,
             refresh_family_id: refresh.family_id,

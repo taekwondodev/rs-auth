@@ -21,13 +21,9 @@ where
             .await
             .unwrap();
 
-        let auth_header = extract_auth_header(parts).inspect_err(|_| {
+        let token = extract_bearer_token(parts).inspect_err(|_| {
             SecurityEvent::Unauthorized { client: &client }.emit();
         })?;
-        is_bearer_token(auth_header).inspect_err(|_| {
-            SecurityEvent::Unauthorized { client: &client }.emit();
-        })?;
-        let token = extract_token(auth_header);
         let claims = state
             .jwt_service
             .validate_access(token)
@@ -44,22 +40,11 @@ where
     }
 }
 
-fn extract_auth_header(parts: &Parts) -> Result<&str, HttpError> {
+fn extract_bearer_token(parts: &Parts) -> Result<&str, HttpError> {
     parts
         .headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(|header| header.strip_prefix(BEARER_PREFIX))
         .ok_or_else(|| HttpError::unauthorized(UNAUTHORIZED_MESSAGE))
-}
-
-fn is_bearer_token(auth_header: &str) -> Result<(), HttpError> {
-    if !auth_header.starts_with(BEARER_PREFIX) {
-        return Err(HttpError::unauthorized(UNAUTHORIZED_MESSAGE));
-    }
-
-    Ok(())
-}
-
-fn extract_token(auth_header: &str) -> &str {
-    auth_header.strip_prefix(BEARER_PREFIX).unwrap()
 }

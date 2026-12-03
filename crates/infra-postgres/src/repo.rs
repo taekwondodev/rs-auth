@@ -11,20 +11,15 @@ use domain_auth::{
     User, UserId,
 };
 use rs_repository_utils::{
-    BaseRepository, CircuitBreaker, FromRow, HealthIndicator, RepositoryError, ServiceHealth,
+    BaseRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
+    ServiceHealth,
 };
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::queries::recovery_codes as rc_queries;
 use crate::queries::recovery_state as rs_queries;
-use crate::{
-    queries,
-    row::{
-        AdminApiKeyRow, CredentialRow, OAuthClientRow, RecoveryCodeRow, RecoveryStateRow, UserRow,
-        WebAuthnSessionRow,
-    },
-};
+use crate::{queries, row};
 
 /// True when the error chain contains a Postgres unique-violation (23505) —
 /// e.g. re-registering the same authenticator despite excludeCredentials.
@@ -106,14 +101,23 @@ pub struct Repository {
 }
 
 impl Repository {
-    pub fn new(db: Pool, circuit_breaker: Arc<CircuitBreaker>) -> Self {
+    pub fn new(
+        db: Pool,
+        circuit_breaker: Arc<CircuitBreaker>,
+        observer: Option<Arc<dyn RepositoryObserver>>,
+    ) -> Self {
         Self {
-            base: BaseRepository::new(
-                db,
-                circuit_breaker,
-                domain_auth::metrics::prometheus_observer(),
-            ),
+            base: BaseRepository::new(db, circuit_breaker, observer),
         }
+    }
+
+    pub fn pool_stats(&self) -> (usize, usize, usize) {
+        let status = self.base.pool().status();
+        (
+            status.size - status.available,
+            status.available,
+            status.max_size,
+        )
     }
 
     async fn activate_user(
@@ -153,20 +157,7 @@ impl HealthIndicator for Repository {
     }
 
     fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>> {
-        Box::pin(async move {
-            let status = self.base.pool().status();
-            domain_auth::metrics::update_db_pool_stats(
-                status.size - status.available,
-                status.available,
-                status.max_size,
-            );
-            let breaker_u8 = match self.base.breaker_state() {
-                rs_repository_utils::CircuitBreakerState::Closed => 0,
-                rs_repository_utils::CircuitBreakerState::Open => 1,
-            };
-            domain_auth::metrics::update_circuit_breaker_state("database", breaker_u8);
-            self.base.check_health().await
-        })
+        Box::pin(async move { self.base.check_health().await })
     }
 }
 
@@ -180,14 +171,14 @@ impl AuthRepository for Repository {
                     .query_one(queries::users::UPSERT, &[&username])
                     .await?;
                 let conflicted: bool = row.try_get("conflicted")?;
-                let user: User = UserRow::from_row(&row)?.into();
+                let user = row::user_from_row(&row)?;
                 Ok::<_, anyhow::Error>((conflicted, user))
             })
             .await
             .map_err(classify_repo_error)?;
 
         if conflicted {
-            if &*user.status == "active" {
+            if user.status == "active" {
                 return Err(DomainError::Conflict("Username already exists"));
             }
             return Ok(RegistrationOutcome::Resumed(user));
@@ -215,12 +206,7 @@ impl AuthRepository for Repository {
                     .await?;
 
                 let mapped = match row {
-                    Some(row) => {
-                        let user: User = UserRow::from_row(&row)?.into();
-                        let session: domain_auth::WebAuthnSession =
-                            WebAuthnSessionRow::from_row(&row)?.into();
-                        Some((user, session))
-                    }
+                    Some(r) => Some((row::user_from_row(&r)?, row::webauthn_session_from_row(&r)?)),
                     None => None,
                 };
                 Ok::<_, anyhow::Error>(mapped)
@@ -251,12 +237,7 @@ impl AuthRepository for Repository {
                     .await?;
 
                 let mapped = match row {
-                    Some(row) => {
-                        let user: User = UserRow::from_row(&row)?.into();
-                        let session: domain_auth::WebAuthnSession =
-                            WebAuthnSessionRow::from_row(&row)?.into();
-                        Some((user, session))
-                    }
+                    Some(r) => Some((row::user_from_row(&r)?, row::webauthn_session_from_row(&r)?)),
                     None => None,
                 };
                 Ok::<_, anyhow::Error>(mapped)
@@ -284,7 +265,7 @@ impl AuthRepository for Repository {
                     return Ok::<_, anyhow::Error>(None);
                 }
 
-                let user: User = UserRow::from_row(&rows[0])?.into();
+                let user = row::user_from_row(&rows[0])?;
 
                 let passkeys = rows
                     .iter()
@@ -313,9 +294,7 @@ impl AuthRepository for Repository {
                 let row = client
                     .query_opt(queries::users::SELECT_ACTIVE_BY_USERNAME, &[&username])
                     .await?;
-                let mapped: Option<User> = row
-                    .map(|r| UserRow::from_row(&r).map(User::from))
-                    .transpose()?;
+                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -334,7 +313,7 @@ impl AuthRepository for Repository {
 
                 let credentials = rows
                     .iter()
-                    .map(|row| Ok::<_, anyhow::Error>(CredentialRow::from_row(row)?.into()))
+                    .map(row::credential_from_row)
                     .collect::<anyhow::Result<Vec<_>>>()?;
 
                 Ok::<_, anyhow::Error>(credentials)
@@ -595,11 +574,11 @@ impl AuthRepository for Repository {
 
                 let codes = code_rows
                     .iter()
-                    .map(|row| Ok::<_, anyhow::Error>(RecoveryCodeRow::from_row(row)?.into()))
+                    .map(row::recovery_code_from_row)
                     .collect::<anyhow::Result<Vec<_>>>()?;
 
                 let mut state = match state_row {
-                    Some(row) => RecoveryState::from(RecoveryStateRow::from_row(&row)?),
+                    Some(r) => row::recovery_state_from_row(&r)?,
                     None => RecoveryState {
                         codes: Vec::new(),
                         lockout: RecoveryLockout::default(),
@@ -686,22 +665,9 @@ impl AuthRepository for Repository {
         &self,
         new_client: &NewOAuthClient,
     ) -> Result<OAuthClient, DomainError> {
-        let client_id = new_client.client_id.as_ref().to_owned();
-        let name = new_client.name.as_ref().to_owned();
-        let redirect_uris: Vec<String> = new_client
-            .redirect_uris
-            .iter()
-            .map(|u| u.as_ref().to_owned())
-            .collect();
-        let post_logout_redirect_uris: Vec<String> = new_client
-            .post_logout_redirect_uris
-            .iter()
-            .map(|u| u.as_ref().to_owned())
-            .collect();
         let access_mode = new_client.access_mode.as_str();
         let client_type = new_client.client_type.as_str();
         let signing_alg = new_client.signing_alg.as_str();
-        let client_secret_hash = new_client.client_secret_hash.clone();
 
         self.base
             .execute_with_circuit_breaker("insert", "oauth_clients", |db| async move {
@@ -710,18 +676,18 @@ impl AuthRepository for Repository {
                     .query_one(
                         queries::oauth_clients::INSERT,
                         &[
-                            &client_id,
-                            &name,
-                            &redirect_uris,
-                            &post_logout_redirect_uris,
+                            &new_client.client_id,
+                            &new_client.name,
+                            &new_client.redirect_uris,
+                            &new_client.post_logout_redirect_uris,
                             &access_mode,
                             &client_type,
                             &signing_alg,
-                            &client_secret_hash,
+                            &new_client.client_secret_hash,
                         ],
                     )
                     .await?;
-                let mapped: OAuthClient = OAuthClientRow::from_row(&row)?.try_into()?;
+                let mapped = row::oauth_client_from_row(&row)?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -732,22 +698,9 @@ impl AuthRepository for Repository {
         &self,
         new_client: &NewOAuthClient,
     ) -> Result<OAuthClient, DomainError> {
-        let client_id = new_client.client_id.as_ref().to_owned();
-        let name = new_client.name.as_ref().to_owned();
-        let redirect_uris: Vec<String> = new_client
-            .redirect_uris
-            .iter()
-            .map(|u| u.as_ref().to_owned())
-            .collect();
-        let post_logout_redirect_uris: Vec<String> = new_client
-            .post_logout_redirect_uris
-            .iter()
-            .map(|u| u.as_ref().to_owned())
-            .collect();
         let access_mode = new_client.access_mode.as_str();
         let client_type = new_client.client_type.as_str();
         let signing_alg = new_client.signing_alg.as_str();
-        let client_secret_hash = new_client.client_secret_hash.clone();
 
         self.base
             .execute_with_circuit_breaker("upsert", "oauth_clients", |db| async move {
@@ -756,18 +709,18 @@ impl AuthRepository for Repository {
                     .query_one(
                         queries::oauth_clients::UPSERT_SEED,
                         &[
-                            &client_id,
-                            &name,
-                            &redirect_uris,
-                            &post_logout_redirect_uris,
+                            &new_client.client_id,
+                            &new_client.name,
+                            &new_client.redirect_uris,
+                            &new_client.post_logout_redirect_uris,
                             &access_mode,
                             &client_type,
                             &signing_alg,
-                            &client_secret_hash,
+                            &new_client.client_secret_hash,
                         ],
                     )
                     .await?;
-                let mapped: OAuthClient = OAuthClientRow::from_row(&row)?.try_into()?;
+                let mapped = row::oauth_client_from_row(&row)?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -775,17 +728,13 @@ impl AuthRepository for Repository {
     }
 
     async fn get_oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
-        let client_id = client_id.to_owned();
         self.base
             .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
                 let row = db_client
                     .query_opt(queries::oauth_clients::SELECT_BY_ID, &[&client_id])
                     .await?;
-                let mapped = match row {
-                    Some(row) => Some(OAuthClientRow::from_row(&row)?.try_into()?),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::oauth_client_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -799,10 +748,10 @@ impl AuthRepository for Repository {
                 let rows = db_client
                     .query(queries::oauth_clients::SELECT_ALL, &[])
                     .await?;
-                let mut clients = Vec::with_capacity(rows.len());
-                for row in rows {
-                    clients.push(OAuthClientRow::from_row(&row)?.try_into()?);
-                }
+                let clients = rows
+                    .iter()
+                    .map(row::oauth_client_from_row)
+                    .collect::<anyhow::Result<Vec<_>>>()?;
                 Ok::<_, anyhow::Error>(clients)
             })
             .await
@@ -814,16 +763,6 @@ impl AuthRepository for Repository {
         client_id: &str,
         patch: &OAuthClientPatch,
     ) -> Result<Option<OAuthClient>, DomainError> {
-        let client_id = client_id.to_owned();
-        let name: Option<String> = patch.name.as_deref().map(ToOwned::to_owned);
-        let redirect_uris: Option<Vec<String>> = patch
-            .redirect_uris
-            .as_ref()
-            .map(|uris| uris.iter().map(|u| u.as_ref().to_owned()).collect());
-        let post_logout_redirect_uris: Option<Vec<String>> = patch
-            .post_logout_redirect_uris
-            .as_ref()
-            .map(|uris| uris.iter().map(|u| u.as_ref().to_owned()).collect());
         let access_mode: Option<&'static str> = patch.access_mode.map(|m| m.as_str());
         let signing_alg: Option<&'static str> = patch.signing_alg.map(|a| a.as_str());
 
@@ -835,18 +774,15 @@ impl AuthRepository for Repository {
                         queries::oauth_clients::UPDATE,
                         &[
                             &client_id,
-                            &name,
-                            &redirect_uris,
-                            &post_logout_redirect_uris,
+                            &patch.name,
+                            &patch.redirect_uris,
+                            &patch.post_logout_redirect_uris,
                             &access_mode,
                             &signing_alg,
                         ],
                     )
                     .await?;
-                let mapped = match row {
-                    Some(row) => Some(OAuthClientRow::from_row(&row)?.try_into()?),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::oauth_client_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -854,7 +790,6 @@ impl AuthRepository for Repository {
     }
 
     async fn delete_oauth_client(&self, client_id: &str) -> Result<bool, DomainError> {
-        let client_id = client_id.to_owned();
         self.base
             .execute_with_circuit_breaker("delete", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
@@ -873,7 +808,6 @@ impl AuthRepository for Repository {
         client_id: &str,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
-        let client_id = client_id.to_owned();
         self.base
             .execute_with_circuit_breaker("insert", "user_app_access", |db| async move {
                 let db_client = db.get().await?;
@@ -892,7 +826,6 @@ impl AuthRepository for Repository {
         client_id: &str,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
-        let client_id = client_id.to_owned();
         self.base
             .execute_with_circuit_breaker("delete", "user_app_access", |db| async move {
                 let db_client = db.get().await?;
@@ -911,7 +844,6 @@ impl AuthRepository for Repository {
         client_id: &str,
     ) -> Result<bool, DomainError> {
         let user_id = user_id.into_inner();
-        let client_id = client_id.to_owned();
         self.base
             .execute_with_circuit_breaker("select", "user_app_access", |db| async move {
                 let db_client = db.get().await?;
@@ -933,10 +865,7 @@ impl AuthRepository for Repository {
                 let row = db_client
                     .query_opt(queries::users::SELECT_BY_ID, &[&user_id])
                     .await?;
-                let mapped = match row {
-                    Some(row) => Some(UserRow::from_row(&row)?.into()),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -955,10 +884,7 @@ impl AuthRepository for Repository {
                 let row = db_client
                     .query_opt(queries::users::SET_ACTIVE, &[&user_id, &is_active])
                     .await?;
-                let mapped = match row {
-                    Some(row) => Some(UserRow::from_row(&row)?.into()),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -969,17 +895,13 @@ impl AuthRepository for Repository {
         &self,
         key_hash: &[u8],
     ) -> Result<Option<AdminApiKey>, DomainError> {
-        let key_hash = key_hash.to_vec();
         self.base
             .execute_with_circuit_breaker("select", "admin_api_keys", |db| async move {
                 let db_client = db.get().await?;
                 let row = db_client
                     .query_opt(queries::admin_api_keys::SELECT_BY_HASH, &[&key_hash])
                     .await?;
-                let mapped = match row {
-                    Some(row) => Some(AdminApiKeyRow::from_row(&row)?.into()),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::admin_api_key_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
@@ -990,11 +912,8 @@ impl AuthRepository for Repository {
         &self,
         name: &str,
         key_hash: &[u8],
-        scopes: &[Box<str>],
+        scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
-        let name = name.to_owned();
-        let key_hash = key_hash.to_vec();
-        let scopes: Vec<String> = scopes.iter().map(|s| s.as_ref().to_owned()).collect();
         self.base
             .execute_with_circuit_breaker("upsert", "admin_api_keys", |db| async move {
                 let db_client = db.get().await?;
@@ -1004,7 +923,7 @@ impl AuthRepository for Repository {
                         &[&name, &key_hash, &scopes],
                     )
                     .await?;
-                let mapped: AdminApiKey = AdminApiKeyRow::from_row(&row)?.into();
+                let mapped = row::admin_api_key_from_row(&row)?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await

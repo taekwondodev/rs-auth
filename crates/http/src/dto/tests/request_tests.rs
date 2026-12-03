@@ -254,7 +254,7 @@ fn test_finish_request_all_fields_invalid() {
 #[test]
 fn test_begin_request_username_too_long() {
     let request = BeginRequest {
-        username: "a".repeat(65).into(),
+        username: "a".repeat(65),
     };
     match request.validate() {
         Err(HttpError(DomainError::BadRequest(msg))) => assert!(msg.contains("at most 64")),
@@ -265,7 +265,7 @@ fn test_begin_request_username_too_long() {
 #[test]
 fn test_begin_request_username_at_max_length() {
     let request = BeginRequest {
-        username: "a".repeat(64).into(),
+        username: "a".repeat(64),
     };
     assert!(request.validate().is_ok());
 }
@@ -415,7 +415,7 @@ fn test_finish_request_with_invalid_name_rejected() {
         username: "john_doe".into(),
         session_id: "550e8400-e29b-41d4-a716-446655440000".into(),
         credentials: serde_json::json!({"id": "AQID", "rawId": "AQID", "type": "public-key"}),
-        name: Some("x".repeat(65).into()),
+        name: Some("x".repeat(65)),
     };
     assert!(matches!(
         request.validate(),

@@ -347,7 +347,7 @@ impl AuthRepository for MockAuthRepository {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<crate::model::AdminApiKey, DomainError> {
         unimplemented!("not exercised by management-flow tests")
     }

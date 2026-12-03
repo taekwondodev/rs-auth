@@ -25,52 +25,52 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 pub struct OAuthAuthorizeQuery {
-    pub response_type: Option<Box<str>>,
-    pub client_id: Option<Box<str>>,
-    pub redirect_uri: Option<Box<str>>,
-    pub code_challenge: Option<Box<str>>,
-    pub code_challenge_method: Option<Box<str>>,
-    pub state: Option<Box<str>>,
-    pub scope: Option<Box<str>>,
-    pub nonce: Option<Box<str>>,
+    pub response_type: Option<String>,
+    pub client_id: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub state: Option<String>,
+    pub scope: Option<String>,
+    pub nonce: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct OAuthTokenRequest {
-    pub grant_type: Option<Box<str>>,
-    pub code: Option<Box<str>>,
-    pub redirect_uri: Option<Box<str>>,
-    pub code_verifier: Option<Box<str>>,
-    pub refresh_token: Option<Box<str>>,
-    pub client_id: Option<Box<str>>,
-    pub client_secret: Option<Box<str>>,
+    pub grant_type: Option<String>,
+    pub code: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_verifier: Option<String>,
+    pub refresh_token: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct OAuthRevokeRequest {
-    pub token: Option<Box<str>>,
+    pub token: Option<String>,
     #[serde(default)]
-    pub token_type_hint: Option<Box<str>>,
-    pub client_id: Option<Box<str>>,
-    pub client_secret: Option<Box<str>>,
+    pub token_type_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct OAuthLogoutQuery {
-    pub post_logout_redirect_uri: Option<Box<str>>,
-    pub client_id: Option<Box<str>>,
-    pub id_token_hint: Option<Box<str>>,
-    pub state: Option<Box<str>>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub client_id: Option<String>,
+    pub id_token_hint: Option<String>,
+    pub state: Option<String>,
 }
 
 struct BasicCredentials {
-    client_id: Box<str>,
-    client_secret: Box<str>,
+    client_id: String,
+    client_secret: String,
 }
 
 struct ResolvedClientCredentials {
-    client_id: Option<Box<str>>,
-    client_secret: Option<Box<str>>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
 }
 
 /// OAuth 2.1 Authorization Endpoint (`GET /oauth/authorize`).
@@ -208,7 +208,7 @@ where
         Ok(creds) => creds,
         Err((status, code, desc, challenge)) => {
             metrics::track_token_operation("oauth_token", false);
-            return oauth_error_response(status, code, Cow::Borrowed(desc), challenge);
+            return oauth_error_response(status, code, desc, challenge);
         }
     };
     let used_basic_auth = basic.is_some();
@@ -228,12 +228,7 @@ where
         Ok(creds) => creds,
         Err(desc) => {
             metrics::track_token_operation("oauth_token", false);
-            return oauth_error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                Cow::Borrowed(desc),
-                false,
-            );
+            return oauth_error_response(StatusCode::BAD_REQUEST, "invalid_request", desc, false);
         }
     };
 
@@ -242,7 +237,7 @@ where
         return oauth_error_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            Cow::Borrowed("client_id is required"),
+            "client_id is required",
             false,
         );
     };
@@ -252,7 +247,7 @@ where
         return oauth_error_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            Cow::Borrowed("grant_type is required"),
+            "grant_type is required",
             false,
         );
     };
@@ -264,7 +259,7 @@ where
                 return oauth_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
-                    Cow::Borrowed("code is required"),
+                    "code is required",
                     false,
                 );
             };
@@ -273,7 +268,7 @@ where
                 return oauth_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
-                    Cow::Borrowed("redirect_uri is required"),
+                    "redirect_uri is required",
                     false,
                 );
             };
@@ -282,7 +277,7 @@ where
                 return oauth_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
-                    Cow::Borrowed("code_verifier is required"),
+                    "code_verifier is required",
                     false,
                 );
             };
@@ -303,7 +298,7 @@ where
                 return oauth_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
-                    Cow::Borrowed("refresh_token is required"),
+                    "refresh_token is required",
                     false,
                 );
             };
@@ -321,9 +316,7 @@ where
             return oauth_error_response(
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
-                Cow::Borrowed(
-                    "Supported grant_type values are authorization_code and refresh_token",
-                ),
+                "Supported grant_type values are authorization_code and refresh_token",
                 false,
             );
         }
@@ -374,7 +367,7 @@ where
         Ok(creds) => creds,
         Err((status, code, desc, challenge)) => {
             metrics::track_token_operation("oauth_revoke", false);
-            return oauth_error_response(status, code, Cow::Borrowed(desc), challenge);
+            return oauth_error_response(status, code, desc, challenge);
         }
     };
     let used_basic_auth = basic.is_some();
@@ -395,7 +388,7 @@ where
         return oauth_error_response(
             StatusCode::BAD_REQUEST,
             "unsupported_token_type",
-            Cow::Borrowed("Unsupported token_type_hint"),
+            "Unsupported token_type_hint",
             false,
         );
     }
@@ -407,12 +400,7 @@ where
         Ok(creds) => creds,
         Err(desc) => {
             metrics::track_token_operation("oauth_revoke", false);
-            return oauth_error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                Cow::Borrowed(desc),
-                false,
-            );
+            return oauth_error_response(StatusCode::BAD_REQUEST, "invalid_request", desc, false);
         }
     };
 
@@ -421,7 +409,7 @@ where
         return oauth_error_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            Cow::Borrowed("token is required"),
+            "token is required",
             false,
         );
     };
@@ -529,7 +517,7 @@ where
                 (header::PRAGMA, HeaderValue::from_static("no-cache")),
             ],
             MessageResponse {
-                message: Cow::Borrowed("Logout completed successfully!"),
+                message: "Logout completed successfully!",
             },
         )
             .into_response()
@@ -538,35 +526,34 @@ where
     Ok((updated_jar, response))
 }
 
-async fn extract_form_or_json<T, S>(req: Request, state: &S) -> Result<T, Cow<'static, str>>
+async fn extract_form_or_json<T, S>(req: Request, state: &S) -> Result<T, &'static str>
 where
     T: serde::de::DeserializeOwned,
     S: Send + Sync,
 {
-    let content_type = req
+    let media_type = req
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|s| {
-            s.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        });
+        .and_then(|s| s.split(';').next())
+        .map(str::trim);
 
-    match content_type.as_deref() {
-        Some("application/x-www-form-urlencoded") => Form::<T>::from_request(req, state)
-            .await
-            .map(|Form(v)| v)
-            .map_err(|_| Cow::Borrowed("Malformed form-urlencoded request body")),
-        Some("application/json") => Json::<T>::from_request(req, state)
-            .await
-            .map(|Json(v)| v)
-            .map_err(|_| Cow::Borrowed("Malformed JSON request body")),
-        _ => Err(Cow::Borrowed(
+    match media_type {
+        Some(ct) if ct.eq_ignore_ascii_case("application/x-www-form-urlencoded") => {
+            Form::<T>::from_request(req, state)
+                .await
+                .map(|Form(v)| v)
+                .map_err(|_| "Malformed form-urlencoded request body")
+        }
+        Some(ct) if ct.eq_ignore_ascii_case("application/json") => {
+            Json::<T>::from_request(req, state)
+                .await
+                .map(|Json(v)| v)
+                .map_err(|_| "Malformed JSON request body")
+        }
+        _ => Err(
             "Unsupported Content-Type; expected application/x-www-form-urlencoded or application/json",
-        )),
+        ),
     }
 }
 
@@ -639,8 +626,8 @@ fn parse_optional_basic_auth(
     ))?;
 
     Ok(Some(BasicCredentials {
-        client_id: client_id.into_boxed_str(),
-        client_secret: client_secret.into_boxed_str(),
+        client_id,
+        client_secret,
     }))
 }
 
@@ -677,8 +664,8 @@ fn decode_rfc6749_basic_component(raw: &str) -> Option<String> {
 
 fn resolve_client_credentials(
     basic: Option<BasicCredentials>,
-    body_client_id: Option<Box<str>>,
-    body_client_secret: Option<Box<str>>,
+    body_client_id: Option<String>,
+    body_client_secret: Option<String>,
 ) -> Result<ResolvedClientCredentials, &'static str> {
     match basic {
         Some(b) => {
@@ -704,48 +691,36 @@ fn resolve_client_credentials(
 
 fn domain_error_to_oauth_response(err: DomainError, used_basic_auth: bool) -> Response {
     match err {
-        DomainError::Forbidden(msg) => oauth_error_response(
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            Cow::Borrowed(msg),
-            false,
-        ),
+        DomainError::Forbidden(msg) => {
+            oauth_error_response(StatusCode::FORBIDDEN, "access_denied", msg, false)
+        }
         DomainError::Unauthorized(ERR_INVALID_CLIENT) => oauth_error_response(
             StatusCode::UNAUTHORIZED,
             ERR_INVALID_CLIENT,
-            Cow::Borrowed("Client authentication failed"),
+            "Client authentication failed",
             used_basic_auth,
         ),
         DomainError::Unauthorized(_) => oauth_error_response(
             StatusCode::BAD_REQUEST,
             "invalid_grant",
-            Cow::Borrowed("Invalid or expired grant"),
+            "Invalid or expired grant",
             false,
         ),
-        DomainError::BadRequest(msg) => oauth_error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            Cow::Owned(msg),
-            false,
-        ),
-        DomainError::NotFound(msg) => oauth_error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            Cow::Borrowed(msg),
-            false,
-        ),
-        DomainError::Conflict(msg) => oauth_error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            Cow::Borrowed(msg),
-            false,
-        ),
+        DomainError::BadRequest(msg) => {
+            oauth_error_response(StatusCode::BAD_REQUEST, "invalid_request", msg, false)
+        }
+        DomainError::NotFound(msg) => {
+            oauth_error_response(StatusCode::BAD_REQUEST, "invalid_request", msg, false)
+        }
+        DomainError::Conflict(msg) => {
+            oauth_error_response(StatusCode::BAD_REQUEST, "invalid_request", msg, false)
+        }
         DomainError::ServiceUnavailable(msg) => {
             tracing::warn!(error = %msg, "oauth service degraded");
             oauth_error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "temporarily_unavailable",
-                Cow::Borrowed("Service temporarily unavailable"),
+                "Service temporarily unavailable",
                 false,
             )
         }
@@ -754,7 +729,7 @@ fn domain_error_to_oauth_response(err: DomainError, used_basic_auth: bool) -> Re
             oauth_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
-                Cow::Borrowed("Internal server error"),
+                "Internal server error",
                 false,
             )
         }
@@ -764,7 +739,7 @@ fn domain_error_to_oauth_response(err: DomainError, used_basic_auth: bool) -> Re
 fn oauth_error_response(
     status: StatusCode,
     error: &'static str,
-    error_description: Cow<'static, str>,
+    error_description: impl Into<Cow<'static, str>>,
     www_authenticate_basic: bool,
 ) -> Response {
     let mut response = (
@@ -775,7 +750,7 @@ fn oauth_error_response(
         ],
         Json(OAuthErrorResponse {
             error,
-            error_description,
+            error_description: error_description.into(),
         }),
     )
         .into_response();

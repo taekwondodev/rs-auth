@@ -3,7 +3,6 @@ pub mod claims;
 pub mod commands;
 pub mod dto;
 pub mod error;
-pub mod metrics;
 pub mod model;
 pub mod oauth;
 pub mod recovery;

@@ -120,7 +120,10 @@ pub mod crypto {
     /// salted hash. `subtle::ConstantTimeEq` avoids timing side channels on
     /// the comparison (equal-length hashes, so no length leak either).
     pub fn verify_code(code: &str, salt: &[u8], expected: &[u8]) -> bool {
-        let actual = hash_code(code, salt);
-        actual.ct_eq(expected).into()
+        let mut hasher = Sha256::new();
+        hasher.update(salt);
+        hasher.update(code.as_bytes());
+        let actual = hasher.finalize();
+        actual.as_slice().ct_eq(expected).into()
     }
 }

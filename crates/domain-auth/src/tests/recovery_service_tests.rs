@@ -354,7 +354,7 @@ impl AuthRepository for MockAuthRepository {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<crate::model::AdminApiKey, DomainError> {
         unimplemented!("not exercised by recovery tests")
     }
@@ -630,7 +630,7 @@ async fn verify_success_returns_user_but_does_not_consume() {
     let result = svc
         .verify_recovery_code(VerifyRecoveryCodeCommand {
             username: "alice".into(),
-            code: code.clone().into_boxed_str(),
+            code: code.clone(),
             client: ClientContext::default(),
         })
         .await
@@ -718,7 +718,7 @@ async fn verify_rejects_while_locked() {
     let err = svc
         .verify_recovery_code(VerifyRecoveryCodeCommand {
             username: "alice".into(),
-            code: code.into_boxed_str(),
+            code,
             client: ClientContext::default(),
         })
         .await
@@ -746,7 +746,7 @@ async fn verify_success_clears_attempt_counter() {
     }
     svc.verify_recovery_code(VerifyRecoveryCodeCommand {
         username: "alice".into(),
-        code: code.clone().into_boxed_str(),
+        code: code.clone(),
         client: ClientContext::default(),
     })
     .await

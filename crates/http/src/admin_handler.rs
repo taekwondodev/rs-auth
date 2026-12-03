@@ -83,7 +83,7 @@ where
 {
     validate_client_id(&client_id)?;
     let cmd = UpdateOAuthClientCommand {
-        client_id: client_id.into_boxed_str(),
+        client_id,
         name: request.name,
         redirect_uris: request.redirect_uris,
         post_logout_redirect_uris: request.post_logout_redirect_uris,

@@ -34,7 +34,7 @@ async fn live_jwt() -> (Jwt, ConnectionManager) {
         "redis",
         CircuitBreakerConfig::default(),
     ));
-    (Jwt::new(&cfg, conn.clone(), cb), conn)
+    (Jwt::new(&cfg, conn.clone(), cb, None), conn)
 }
 
 #[tokio::test]
@@ -78,7 +78,7 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
         second,
         AuthCodeConsumeOutcome::Replayed {
             user_id,
-            family_id: fam_id.into_boxed_str(),
+            family_id: fam_id,
         }
     );
 
@@ -247,7 +247,7 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
     let _: () = conn
         .set_ex(
             format!("family:{}", legacy_pair.refresh_family_id),
-            legacy_pair.refresh_jti.as_ref(),
+            legacy_pair.refresh_jti.as_str(),
             300,
         )
         .await
@@ -255,7 +255,7 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
     let _: () = conn
         .sadd(
             format!("user_families:{user_id}"),
-            legacy_pair.refresh_family_id.as_ref(),
+            legacy_pair.refresh_family_id.as_str(),
         )
         .await
         .unwrap();
@@ -285,7 +285,7 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
     let _: () = conn
         .set_ex(
             format!("family:{}", legacy_pair2.refresh_family_id),
-            legacy_pair2.refresh_jti.as_ref(),
+            legacy_pair2.refresh_jti.as_str(),
             300,
         )
         .await
@@ -293,7 +293,7 @@ async fn rolling_upgrade_legacy_string_keys_scoped_revoke_and_same_second_relogi
     let _: () = conn
         .sadd(
             format!("user_families:{user_id}"),
-            legacy_pair2.refresh_family_id.as_ref(),
+            legacy_pair2.refresh_family_id.as_str(),
         )
         .await
         .unwrap();

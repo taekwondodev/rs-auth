@@ -213,7 +213,7 @@ impl AuthRepository for NoopAuthRepository {
         &self,
         _name: &str,
         _key_hash: &[u8],
-        _scopes: &[Box<str>],
+        _scopes: &[String],
     ) -> Result<AdminApiKey, DomainError> {
         unimplemented!()
     }
@@ -300,7 +300,7 @@ impl JwtService for CryptoJwtService {
         _client: &ClientContext,
     ) -> Result<RefreshTokenClaims, DomainError> {
         let claims = self.crypto.decode_refresh_unchecked_any_aud(token, true)?;
-        if claims.aud.as_ref() != client_id {
+        if claims.aud != client_id {
             return Err(DomainError::Unauthorized(
                 "Session not found or token reused",
             ));
@@ -506,9 +506,9 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
     let pair = jwt.generate_token_pair(user_id, "alice");
     let claims = verify_token_against_jwks(&pair.access_token, &jwks, issuer);
     assert_eq!(claims.sub, user_id);
-    assert_eq!(claims.username.as_ref(), "alice");
-    assert_eq!(claims.iss.as_ref(), issuer);
-    assert_eq!(claims.aud.as_ref(), AUDIENCE);
+    assert_eq!(claims.username, "alice");
+    assert_eq!(claims.iss, issuer);
+    assert_eq!(claims.aud, AUDIENCE);
 }
 
 #[tokio::test]
@@ -656,15 +656,15 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
         .unwrap()
         .claims;
     assert_eq!(access_claims.sub, user_id);
-    assert_eq!(access_claims.aud.as_ref(), "mobile-app");
-    assert_eq!(access_claims.username.as_ref(), "alice");
+    assert_eq!(access_claims.aud, "mobile-app");
+    assert_eq!(access_claims.username, "alice");
 
     let id_claims = decode::<IdTokenClaims>(id_token, &key, &validation)
         .unwrap()
         .claims;
     assert_eq!(id_claims.sub, user_id);
-    assert_eq!(id_claims.aud.as_ref(), "mobile-app");
-    assert_eq!(id_claims.preferred_username.as_ref(), "alice");
+    assert_eq!(id_claims.aud, "mobile-app");
+    assert_eq!(id_claims.preferred_username, "alice");
     assert_eq!(id_claims.nonce.as_deref(), Some("nonce-xyz"));
 
     // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.

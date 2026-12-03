@@ -8,7 +8,7 @@ pub struct ErrorResponse {
         feature = "openapi",
         schema(example = "username must be at least 3 characters")
     )]
-    pub message: Box<str>,
+    pub message: String,
 }
 
 /// The only place `IntoResponse` is implemented for an error type. Wraps
@@ -56,7 +56,7 @@ impl From<axum::extract::rejection::JsonRejection> for HttpError {
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> axum::response::Response {
-        let (status, client_message): (StatusCode, Box<str>) = match self.0 {
+        let (status, client_message): (StatusCode, String) = match self.0 {
             DomainError::Internal(e) => {
                 tracing::error!(error = %e, "internal error");
                 (
@@ -78,7 +78,7 @@ impl IntoResponse for HttpError {
             DomainError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.into()),
             DomainError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.into()),
             DomainError::Conflict(msg) => (StatusCode::CONFLICT, msg.into()),
-            DomainError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.into_boxed_str()),
+            DomainError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
         };
         (
             status,
