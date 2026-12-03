@@ -1,10 +1,10 @@
-version = 2
-
 [graph]
 all-features = true
 
 [advisories]
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no successor release; it is wired through tokio-postgres, utoipa, serde DTOs, and every domain timestamp, so migrating to `time` or `jiff` is tracked as a separate change" },
+]
 
 [licenses]
 confidence-threshold = 0.8
@@ -26,6 +26,7 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
