@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/taekwondodev/rs-auth/tags"><img src="https://img.shields.io/github/v/tag/taekwondodev/rs-auth?sort=semver&label=version" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/rust-1.100%2B-orange?logo=rust" alt="Rust 1.100+">
   <img src="https://img.shields.io/badge/edition-2024-blue" alt="Rust edition 2024">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
@@ -80,10 +81,17 @@ sequenceDiagram
 
 Tokens are signed with **EdDSA** or post-quantum **ML-DSA**, chosen per app.
 
+<p align="center">
+  <img src="docs/assets/hosted-ui-login.png" width="45%" alt="Hosted UI sign-in page">
+  &nbsp;
+  <img src="docs/assets/hosted-ui-register.png" width="45%" alt="Hosted UI account creation page">
+</p>
+
 ## Quick start
 
 **Prerequisites**
 
+- macOS or Linux with bash or zsh
 - Docker with Compose v2
 - Git, OpenSSL, Perl, curl
 - A browser with passkey support
@@ -95,6 +103,7 @@ git clone https://github.com/taekwondodev/rs-auth.git
 cd rs-auth
 cp .env.example .env
 perl -pi -e "s|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=$(openssl rand -base64 32)|" .env
+echo 'OAUTH_SEED_CLIENTS=[{"client_id":"demo","name":"Demo app","redirect_uris":["http://localhost:3000/callback"]}]' >> .env
 docker compose up -d --build
 ```
 
@@ -104,11 +113,25 @@ docker compose up -d --build
 curl http://localhost:8080/.well-known/openid-configuration
 ```
 
-**Create an account**
+**Sign in to the demo app**
 
 ```sh
-open http://localhost:8080/register        # macOS
-xdg-open http://localhost:8080/register    # Linux
+VERIFIER=$(openssl rand -hex 32)
+CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+open "http://localhost:8080/oauth/authorize?response_type=code&client_id=demo&redirect_uri=http://localhost:3000/callback&code_challenge=$CHALLENGE&code_challenge_method=S256&state=demo&scope=openid"
+# Linux: use xdg-open instead of open
+```
+
+```sh
+# 1. In the browser, click "Create an account" and create a passkey.
+# 2. The browser lands on localhost:3000/callback?code=... (the page itself does not load).
+# 3. Paste the code below within 60 seconds.
+curl http://localhost:8080/oauth/token \
+  -d grant_type=authorization_code \
+  -d client_id=demo \
+  -d redirect_uri=http://localhost:3000/callback \
+  -d code_verifier=$VERIFIER \
+  -d code=PASTE_CODE_HERE
 ```
 
 **Stop**
@@ -116,6 +139,43 @@ xdg-open http://localhost:8080/register    # Linux
 ```sh
 docker compose down
 ```
+
+## Use it in your app
+
+**Install the TypeScript SDK**
+
+```sh
+npm install --prefix sdk/ts
+npm run build --prefix sdk/ts
+cd /path/to/your-app
+npm install /path/to/rs-auth/sdk/ts
+```
+
+**Sign in**
+
+```ts
+import { OAuthClient, parseCallbackParams } from "@rs-auth/sdk";
+
+const oauth = new OAuthClient({
+  authBaseUrl: "http://localhost:8080",
+  clientId: "demo",
+  redirectUri: "http://localhost:3000/callback",
+});
+
+export async function signIn() {
+  const request = await oauth.createAuthorizeRequest({ scope: "openid" });
+  sessionStorage.setItem("pkce", JSON.stringify(request));
+  location.assign(request.url);
+}
+
+export async function handleCallback() {
+  const { codeVerifier, state } = JSON.parse(sessionStorage.getItem("pkce") ?? "{}");
+  const { code } = parseCallbackParams(location.search, state);
+  return oauth.exchangeCode({ code, codeVerifier });
+}
+```
+
+More: [TypeScript SDK](sdk/ts/README.md) · [Rust verifier](crates/rs-auth-verifier/README.md)
 
 ## Learn more
 
