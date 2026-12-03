@@ -1,11 +1,10 @@
 # Delivery policy
 
-- Modalità predefinita: `direct`.
+- Default mode: `direct`.
 - Integration target: `origin` (`taekwondodev/rs-auth`), branch `main`.
 - PR base: `taekwondodev/rs-auth`, `origin/main`.
-- PR source: `origin`; nessun fork.
-- Remote CI: SonarCloud (`.github/workflows/sonar.yml`), non bloccante.
-- Verifica richiesta: i comandi in `AGENTS.md` § Verifica.
+- PR source: `origin`; no forks.
+- Remote CI: after pushing to `main`, wait for the `Security` workflow and, when its path filters trigger it, the `Container` workflow to pass.
+- Required verification: the commands in `AGENTS.md` § Verification.
 
-Prima di scegliere la route o preparare un branch, carica il riferimento
-delivery della skill `dev-cycle`.
+Before selecting the route or preparing a branch, load the `dev-cycle` skill's delivery reference.
