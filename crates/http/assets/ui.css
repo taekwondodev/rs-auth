@@ -147,6 +147,10 @@ input[type="text"]:focus {
   cursor: not-allowed;
 }
 
+.btn[hidden] {
+  display: none;
+}
+
 .btn-primary {
   background-color: var(--ui-primary);
   color: #ffffff;
@@ -321,4 +325,44 @@ a:hover {
   margin: 0 0 0.75rem;
   font-size: 0.85rem;
   color: var(--ui-muted);
+}
+
+.danger-zone {
+  border-top-color: var(--ui-danger-border);
+}
+
+.danger-title {
+  color: var(--ui-danger);
+}
+
+.danger-panel {
+  margin-top: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: 0.5rem;
+  background-color: var(--ui-danger-bg);
+}
+
+.danger-panel[hidden] {
+  display: none;
+}
+
+.danger-warning {
+  color: var(--ui-danger);
+}
+
+.btn-danger-solid {
+  background-color: var(--ui-danger);
+  color: #ffffff;
+  border-color: var(--ui-danger);
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-danger-solid {
+    color: #0f172a;
+  }
 }

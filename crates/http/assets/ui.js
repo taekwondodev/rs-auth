@@ -156,7 +156,11 @@
     if (raw.includes("\\") || hasControlChar(raw)) {
       return null;
     }
-    if (raw === "/account/credentials" || raw.startsWith("/oauth/authorize?")) {
+    if (
+      raw === "/account" ||
+      raw === "/account/credentials" ||
+      raw.startsWith("/oauth/authorize?")
+    ) {
       return raw;
     }
     return null;
@@ -546,7 +550,8 @@
   }
 
   function redirectToLogin() {
-    window.location.assign(`/login?return_to=${encodeURIComponent("/account/credentials")}`);
+    const returnTo = window.location.pathname === "/account" ? "/account" : "/account/credentials";
+    window.location.assign(`/login?return_to=${encodeURIComponent(returnTo)}`);
   }
 
   /**
@@ -569,6 +574,11 @@
     const copyCodesBtn = document.getElementById("copy-codes-btn");
     const codesPanel = document.getElementById("recovery-codes-panel");
     const codesList = document.getElementById("recovery-codes-list");
+    const exportAccountBtn = document.getElementById("export-account-btn");
+    const deleteOpenBtn = document.getElementById("delete-account-open-btn");
+    const deleteConfirmPanel = document.getElementById("delete-account-confirm-panel");
+    const deleteConfirmBtn = document.getElementById("delete-account-confirm-btn");
+    const deleteCancelBtn = document.getElementById("delete-account-cancel-btn");
     const logoutBtn = document.getElementById("logout-btn");
 
     /** @type {string | null} */
@@ -590,6 +600,18 @@
       }
       if (rotateBtn instanceof HTMLButtonElement) {
         rotateBtn.disabled = !enabled;
+      }
+      if (exportAccountBtn instanceof HTMLButtonElement) {
+        exportAccountBtn.disabled = !enabled;
+      }
+      if (deleteOpenBtn instanceof HTMLButtonElement) {
+        deleteOpenBtn.disabled = !enabled;
+      }
+      if (deleteConfirmBtn instanceof HTMLButtonElement) {
+        deleteConfirmBtn.disabled = !enabled;
+      }
+      if (deleteCancelBtn instanceof HTMLButtonElement) {
+        deleteCancelBtn.disabled = !enabled;
       }
     }
 
@@ -826,6 +848,101 @@
           setStatus("Recovery codes copied to clipboard.", "success");
         } catch {
           setStatus("Unable to copy codes automatically.", "error");
+        }
+      });
+    }
+
+    if (exportAccountBtn instanceof HTMLButtonElement) {
+      exportAccountBtn.addEventListener("click", async () => {
+        setStatus("", "");
+        exportAccountBtn.disabled = true;
+        try {
+          /** @type {Record<string, unknown> | null} */
+          const data = await authedJson("/v1/auth/account/export", { method: "GET" });
+          if (!data || typeof data !== "object") {
+            throw new Error("Invalid export response.");
+          }
+          const blob = new Blob([JSON.stringify(data, null, 2)], {
+            type: "application/json",
+          });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "rs-auth-account-export.json";
+          document.body.appendChild(link);
+          try {
+            link.click();
+          } finally {
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+          setStatus("Account data downloaded.", "success");
+        } catch (err) {
+          setStatus(errorMessage(err, "Failed to export account data."), "error");
+        } finally {
+          exportAccountBtn.disabled = false;
+        }
+      });
+    }
+
+    if (deleteOpenBtn instanceof HTMLButtonElement && deleteConfirmPanel instanceof HTMLElement) {
+      deleteOpenBtn.addEventListener("click", () => {
+        setStatus("", "");
+        deleteConfirmPanel.hidden = false;
+        deleteOpenBtn.hidden = true;
+        if (deleteCancelBtn instanceof HTMLButtonElement) {
+          deleteCancelBtn.focus();
+        }
+      });
+    }
+
+    if (
+      deleteCancelBtn instanceof HTMLButtonElement &&
+      deleteOpenBtn instanceof HTMLButtonElement &&
+      deleteConfirmPanel instanceof HTMLElement
+    ) {
+      deleteCancelBtn.addEventListener("click", () => {
+        setStatus("", "");
+        deleteConfirmPanel.hidden = true;
+        deleteOpenBtn.hidden = false;
+        deleteOpenBtn.focus();
+      });
+    }
+
+    if (deleteConfirmBtn instanceof HTMLButtonElement) {
+      deleteConfirmBtn.addEventListener("click", async () => {
+        setStatus("", "");
+        deleteConfirmBtn.disabled = true;
+        if (deleteCancelBtn instanceof HTMLButtonElement) {
+          deleteCancelBtn.disabled = true;
+        }
+        try {
+          assertWebAuthnSupported();
+          /** @type {BeginRequestResponse} */
+          const begin = await authedJson("/v1/auth/account/delete/begin", {
+            method: "POST",
+          });
+          const credential = await navigator.credentials.get(prepareRequestOptions(begin.options));
+          if (!(credential instanceof PublicKeyCredential)) {
+            throw new TypeError("Account deletion was cancelled.");
+          }
+          const token = accessToken || (await refreshOrRedirect());
+          await apiJson("/v1/auth/account/delete/finish", {
+            method: "POST",
+            token,
+            body: {
+              session_id: begin.session_id,
+              credentials: serializeAuthenticationCredential(credential),
+            },
+          });
+          accessToken = null;
+          window.location.assign("/login?deleted=1");
+        } catch (err) {
+          setStatus(errorMessage(err, "Failed to delete account."), "error");
+          deleteConfirmBtn.disabled = false;
+          if (deleteCancelBtn instanceof HTMLButtonElement) {
+            deleteCancelBtn.disabled = false;
+          }
         }
       });
     }

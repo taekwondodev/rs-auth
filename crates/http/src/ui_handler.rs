@@ -18,6 +18,7 @@ pub struct UiPageQuery {
     pub return_to: Option<String>,
     pub registered: Option<String>,
     pub recovered: Option<String>,
+    pub deleted: Option<String>,
     pub username: Option<String>,
 }
 
@@ -47,7 +48,10 @@ pub(crate) fn sanitize_return_to(raw: Option<&str>) -> Option<&str> {
     if value.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
         return None;
     }
-    if value == "/account/credentials" || value.starts_with("/oauth/authorize?") {
+    if value == "/account"
+        || value == "/account/credentials"
+        || value.starts_with("/oauth/authorize?")
+    {
         Some(value)
     } else {
         None
@@ -163,7 +167,9 @@ where
     let username =
         sanitize_username_prefill(params.username.as_deref()).map_or_else(String::new, escape_html);
 
-    let initial_status = if params.recovered.as_deref() == Some("1") {
+    let initial_status = if params.deleted.as_deref() == Some("1") {
+        Some(("success", "Your account has been permanently deleted."))
+    } else if params.recovered.as_deref() == Some("1") {
         Some((
             "success",
             "Account recovered. Sign in with your new passkey.",
@@ -304,10 +310,10 @@ where
     E: ErasureLedger + 'static,
 {
     let body = r#"<div class="section-header">
-      <h2 class="page-title">Passkeys &amp; Recovery</h2>
+      <h2 class="page-title">Account</h2>
       <button id="logout-btn" type="button" class="btn btn-secondary">Sign out</button>
     </div>
-    <p class="page-subtitle">Manage passkeys and offline recovery codes for your account.</p>
+    <p class="page-subtitle">Manage passkeys, offline recovery codes, and your personal data.</p>
 
     <section aria-labelledby="passkeys-heading">
       <h3 id="passkeys-heading" class="section-title">Registered passkeys</h3>
@@ -337,12 +343,31 @@ where
         <ul id="recovery-codes-list" class="codes-grid"></ul>
         <button id="copy-codes-btn" type="button" class="btn btn-secondary">Copy all codes</button>
       </div>
+    </section>
+
+    <section class="section" aria-labelledby="privacy-heading">
+      <h3 id="privacy-heading" class="section-title">Privacy &amp; Data</h3>
+      <p class="hint">Download a machine-readable JSON copy of your profile, passkey metadata, recovery status, and connected apps.</p>
+      <button id="export-account-btn" type="button" class="btn btn-secondary">Download my data (JSON)</button>
+    </section>
+
+    <section class="section danger-zone" aria-labelledby="danger-heading">
+      <h3 id="danger-heading" class="section-title danger-title">Danger Zone</h3>
+      <p class="hint">Permanently deletes your account, passkeys, recovery codes, and signs you out of all apps immediately. This cannot be undone.</p>
+      <button id="delete-account-open-btn" type="button" class="btn btn-danger">Delete account</button>
+      <div id="delete-account-confirm-panel" class="danger-panel" hidden>
+        <p class="hint danger-warning">This action is immediate and irreversible. You will be asked to confirm with your passkey.</p>
+        <div class="actions-row">
+          <button id="delete-account-confirm-btn" type="button" class="btn btn-danger-solid">Confirm with passkey &amp; delete</button>
+          <button id="delete-account-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+        </div>
+      </div>
     </section>"#;
 
     html_response(render_shell(
         &state.ui_branding,
         "credentials",
-        "Passkeys & Recovery",
+        "Account",
         true,
         None,
         None,

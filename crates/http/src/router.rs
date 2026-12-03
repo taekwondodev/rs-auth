@@ -100,6 +100,7 @@ where
         .route("/login", get(ui_handler::login_page))
         .route("/register", get(ui_handler::register_page))
         .route("/recovery", get(ui_handler::recovery_page))
+        .route("/account", get(ui_handler::credentials_page))
         .route("/account/credentials", get(ui_handler::credentials_page))
         .route("/assets/ui.css", get(ui_handler::ui_css))
         .route("/assets/theme.css", get(ui_handler::theme_css))

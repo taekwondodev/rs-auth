@@ -212,6 +212,7 @@ async fn embedded_ui_pages_and_assets_render_with_strict_security_headers() {
         ("/login", r#"data-page="login""#),
         ("/register", r#"data-page="register""#),
         ("/recovery", r#"data-page="recovery""#),
+        ("/account", r#"data-page="credentials""#),
         ("/account/credentials", r#"data-page="credentials""#),
     ] {
         let resp = send(
@@ -671,6 +672,10 @@ async fn hostile_return_to_values_are_dropped_to_prevent_open_redirects() {
         "javascript:alert(1)",
         "/v1/auth/logout",
         "/oauth/authorize?foo=1\\bar",
+        "//account",
+        "/account@evil.com",
+        "/account/evil",
+        "/account?x=1",
     ] {
         let encoded = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("return_to", hostile)
@@ -761,4 +766,74 @@ fn branding_config_env_lookup_and_validation_rejects_unsafe_inputs() {
             "CSS injection or malformed primary_color must be rejected: {bad_color}"
         );
     }
+}
+
+#[tokio::test]
+async fn account_pages_render_gdpr_controls_and_login_renders_deleted_banner() {
+    let (mut router, _repo, _jwt) = build_ui_app(UiBrandingConfig::default());
+
+    for path in ["/account", "/account/credentials"] {
+        let resp = send(
+            &mut router,
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "path={path}");
+        assert_strict_ui_headers(resp.headers(), "img-src 'self';");
+        let html = body_text(resp).await;
+        assert!(html.contains(r#"id="export-account-btn""#), "path={path}");
+        assert!(
+            html.contains(r#"id="delete-account-open-btn""#),
+            "path={path}"
+        );
+        assert!(
+            html.contains(r#"id="delete-account-confirm-panel" class="danger-panel" hidden"#),
+            "path={path}"
+        );
+        assert!(
+            html.contains(r#"id="delete-account-confirm-btn""#),
+            "path={path}"
+        );
+        assert!(
+            html.contains(r#"id="delete-account-cancel-btn""#),
+            "path={path}"
+        );
+        assert!(!html.contains("<script>"), "no inline script on {path}");
+        assert!(!html.contains("style=\""), "no inline style on {path}");
+    }
+
+    let login_deleted = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/login?deleted=1&return_to=%2Faccount")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(login_deleted.status(), StatusCode::OK);
+    let login_html = body_text(login_deleted).await;
+    assert!(login_html.contains("Your account has been permanently deleted."));
+    assert!(login_html.contains("status-success"));
+    assert!(
+        login_html.contains(r#"data-return-to="/account""#),
+        "sanitize_return_to must allow /account"
+    );
+
+    let login_not_deleted = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/login?deleted=0")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(login_not_deleted.status(), StatusCode::OK);
+    let not_deleted_html = body_text(login_not_deleted).await;
+    assert!(!not_deleted_html.contains("Your account has been permanently deleted."));
 }
