@@ -1,18 +1,26 @@
-use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, errors::ErrorKind};
+use aws_lc_rs::signature::ParsedPublicKey;
+use base64::{DecodeSliceError, Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use jsonwebtoken::{Algorithm, Validation, decode, errors::ErrorKind};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::claims::{UserId, VerifiedClaims};
 use crate::error::VerifierError;
-use crate::jwks::{JwksFetcher, index_ed25519_keys};
+use crate::jwks::{
+    JwksFetcher, KeyRing, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_SIGNATURE_LEN, SupportedAlg,
+    VerificationKey, index_signing_keys,
+};
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 const DEFAULT_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 const DEFAULT_LEEWAY_SECS: u64 = 30;
+/// Defensive bounds applied before base64/JSON decoding so non-HTTP callers
+/// cannot be forced into unbounded allocations (ML-DSA-65 JWTs are ~5 KiB).
+const MAX_JWT_LEN: usize = 16 * 1024;
+const MAX_JWS_HEADER_B64_LEN: usize = 1024;
 
 /// Injectable clock for deterministic expiration, cache-TTL, and
 /// refresh-cooldown checks without wall-clock sleeps.
@@ -53,12 +61,6 @@ pub struct VerifierConfig {
 
 impl VerifierConfig {
     /// Creates a new verifier configuration validating exact `iss` and `aud`.
-    ///
-    /// By default:
-    /// - `cache_ttl`: 300s (matches `rs-server`'s `/.well-known/jwks.json` cache header)
-    /// - `refresh_cooldown`: 30s (rate-limits forced JWKS refreshes on unknown `kid`)
-    /// - `leeway_secs`: 30s (small clock-skew leeway for `exp`)
-    /// - `accepted_typs`: `["at+jwt"]` (RFC 9068 OAuth 2.1 access tokens)
     pub fn new(issuer: &str, audience: &str) -> Result<Self, VerifierError> {
         let issuer = issuer.trim().trim_end_matches('/');
         if issuer.is_empty() {
@@ -147,7 +149,7 @@ impl VerifierConfig {
 
 #[derive(Default)]
 struct CacheState {
-    keys: HashMap<String, Arc<DecodingKey>>,
+    keys: KeyRing,
     fetched_at: Option<u64>,
     last_refresh_attempt: Option<u64>,
     last_fetch_failure: Option<(u64, String)>,
@@ -172,15 +174,28 @@ impl CacheState {
         let (failed_at, reason) = self.last_fetch_failure.as_ref()?;
         (now.saturating_sub(*failed_at) < cooldown.as_secs()).then_some(reason.as_str())
     }
+
+    fn get_key(&self, alg: SupportedAlg, kid: &str) -> Option<VerificationKey> {
+        self.keys.get(&alg).and_then(|keys| keys.get(kid)).cloned()
+    }
 }
 
 fn normalize_typ(raw_typ: &str) -> &str {
-    // RFC 9068 §2.1: strip optional "application/" prefix before comparing
-    // case-insensitively.
     raw_typ
         .split_once('/')
         .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("application"))
         .map_or(raw_typ, |(_, sub)| sub)
+}
+
+#[derive(Debug, Deserialize)]
+struct RawJwsHeader {
+    alg: Option<String>,
+    #[serde(default)]
+    typ: Option<String>,
+    #[serde(default)]
+    kid: Option<String>,
+    #[serde(default)]
+    crit: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,11 +209,11 @@ struct RawAccessClaims {
     nbf: Option<i64>,
 }
 
-/// Caching `EdDSA` JWKS verifier with singleflight refresh and rate-limited
-/// unknown-`kid` reloading.
+/// Caching `EdDSA` and `ML-DSA` (`ML-DSA-44` / `ML-DSA-65`) JWKS verifier with
+/// singleflight refresh and rate-limited unknown-`(kid, alg)` reloading.
 pub struct JwksVerifier<F, C = SystemClock> {
     config: VerifierConfig,
-    validation: Validation,
+    eddsa_validation: Validation,
     fetcher: F,
     clock: C,
     cache: RwLock<CacheState>,
@@ -227,20 +242,17 @@ where
     C: Clock,
 {
     pub fn with_fetcher_and_clock(config: VerifierConfig, fetcher: F, clock: C) -> Self {
-        // Pin algorithm to EdDSA strictly; `iss`, `aud`, `exp`, and `nbf` are
-        // validated explicitly in `decode_and_validate` so `exp` uses our
-        // injected `Clock` deterministically and each rejection maps to an
-        // exact `VerifierError` variant. Pre-built once to avoid per-request
-        // `HashSet` allocations in `Validation::new`.
-        let mut validation = Validation::new(Algorithm::EdDSA);
-        validation.validate_exp = false;
-        validation.validate_nbf = false;
-        validation.validate_aud = false;
-        validation.required_spec_claims.clear();
+        // Pre-built once so EdDSA verification does not allocate and clear
+        // `Validation`'s internal `HashSet` on every request.
+        let mut eddsa_validation = Validation::new(Algorithm::EdDSA);
+        eddsa_validation.validate_exp = false;
+        eddsa_validation.validate_nbf = false;
+        eddsa_validation.validate_aud = false;
+        eddsa_validation.required_spec_claims.clear();
 
         Self {
             config,
-            validation,
+            eddsa_validation,
             fetcher,
             clock,
             cache: RwLock::new(CacheState::default()),
@@ -258,17 +270,36 @@ where
         self.fetch_and_store().await
     }
 
-    /// Verifies an `EdDSA` JWT access token and returns its validated claims.
+    /// Verifies an `EdDSA`, `ML-DSA-44`, or `ML-DSA-65` JWT access token and
+    /// returns its validated claims.
     pub async fn verify(&self, token: &str) -> Result<VerifiedClaims, VerifierError> {
-        if token.is_empty() {
+        if token.is_empty() || token.len() > MAX_JWT_LEN {
             return Err(VerifierError::MalformedToken);
         }
 
-        let header = decode_header(token).map_err(|_| VerifierError::MalformedToken)?;
-
-        if header.alg != Algorithm::EdDSA {
-            return Err(VerifierError::UnsupportedAlgorithm);
+        let mut parts = token.split('.');
+        let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(VerifierError::MalformedToken);
+        };
+        if header_b64.len() > MAX_JWS_HEADER_B64_LEN {
+            return Err(VerifierError::MalformedToken);
         }
+
+        let header_bytes = URL_SAFE_NO_PAD
+            .decode(header_b64)
+            .map_err(|_| VerifierError::MalformedToken)?;
+        let header: RawJwsHeader =
+            serde_json::from_slice(&header_bytes).map_err(|_| VerifierError::MalformedToken)?;
+
+        // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
+        if header.crit.is_some() {
+            return Err(VerifierError::MalformedToken);
+        }
+
+        let raw_alg = header.alg.as_deref().ok_or(VerifierError::MalformedToken)?;
+        let alg = SupportedAlg::parse(raw_alg).ok_or(VerifierError::UnsupportedAlgorithm)?;
 
         let typ = header
             .typ
@@ -284,8 +315,16 @@ where
             .filter(|k| !k.is_empty())
             .ok_or(VerifierError::MissingKeyId)?;
 
-        let decoding_key = self.resolve_key(kid).await?;
-        self.decode_and_validate(token, &decoding_key)
+        let verification_key = self.resolve_key(alg, kid).await?;
+        let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
+        self.decode_and_validate(
+            token,
+            signing_input,
+            payload_b64,
+            sig_b64,
+            alg,
+            &verification_key,
+        )
     }
 
     fn is_accepted_typ(&self, raw_typ: &str) -> bool {
@@ -297,20 +336,21 @@ where
             .any(|expected| normalized.eq_ignore_ascii_case(expected))
     }
 
-    async fn resolve_key(&self, kid: &str) -> Result<Arc<DecodingKey>, VerifierError> {
+    async fn resolve_key(
+        &self,
+        alg: SupportedAlg,
+        kid: &str,
+    ) -> Result<VerificationKey, VerifierError> {
         let now = self.clock.now_unix_secs();
 
-        // Fast path: cache is fresh and contains the key, or a cold/stale fetch
-        // recently failed within `refresh_cooldown` (fail fast without hitting
-        // `refresh_lock` or amplifying upstream outage traffic).
         let (is_fresh, can_force_refresh) = {
             let state = self
                 .cache
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let fresh = state.is_fresh(now, self.config.cache_ttl);
-            if fresh && let Some(key) = state.keys.get(kid) {
-                return Ok(Arc::clone(key));
+            if fresh && let Some(key) = state.get_key(alg, kid) {
+                return Ok(key);
             }
             if !fresh
                 && let Some(reason) =
@@ -324,9 +364,6 @@ where
             )
         };
 
-        // Slow path: either cache is empty/expired, or `kid` is unknown and
-        // the cooldown allows a forced refresh. Serialize refreshes via
-        // `refresh_lock` so concurrent requests coalesce into one fetch.
         if !is_fresh || can_force_refresh {
             let _guard = self.refresh_lock.lock().await;
             let now = self.clock.now_unix_secs();
@@ -337,8 +374,8 @@ where
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let fresh = state.is_fresh(now, self.config.cache_ttl);
-                if fresh && let Some(key) = state.keys.get(kid) {
-                    return Ok(Arc::clone(key));
+                if fresh && let Some(key) = state.get_key(alg, kid) {
+                    return Ok(key);
                 }
                 if !fresh
                     && let Some(reason) =
@@ -358,17 +395,10 @@ where
             .cache
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state
-            .keys
-            .get(kid)
-            .map(Arc::clone)
-            .ok_or(VerifierError::UnknownKeyId)
+        state.get_key(alg, kid).ok_or(VerifierError::UnknownKeyId)
     }
 
     async fn fetch_and_store(&self) -> Result<(), VerifierError> {
-        // Record the refresh attempt timestamp before calling the fetcher so
-        // failed fetches also respect `refresh_cooldown` and cannot amplify
-        // traffic during unknown-kid floods or upstream outages.
         let attempt_time = self.clock.now_unix_secs();
         {
             let mut state = self
@@ -382,7 +412,7 @@ where
             .fetcher
             .fetch_jwks()
             .await
-            .and_then(|jwks| index_ed25519_keys(&jwks))
+            .and_then(|jwks| index_signing_keys(&jwks))
         {
             Ok(indexed) => indexed,
             Err(err) => {
@@ -412,22 +442,46 @@ where
     fn decode_and_validate(
         &self,
         token: &str,
-        decoding_key: &DecodingKey,
+        signing_input: &str,
+        payload_b64: &str,
+        sig_b64: &str,
+        alg: SupportedAlg,
+        verification_key: &VerificationKey,
     ) -> Result<VerifiedClaims, VerifierError> {
-        let token_data =
-            decode::<RawAccessClaims>(token, decoding_key, &self.validation).map_err(|err| {
-                match err.kind() {
-                    ErrorKind::InvalidSignature => VerifierError::InvalidSignature,
-                    ErrorKind::InvalidToken
-                    | ErrorKind::Base64(_)
-                    | ErrorKind::Utf8(_)
-                    | ErrorKind::Json(_) => VerifierError::MalformedToken,
-                    ErrorKind::InvalidAlgorithm => VerifierError::UnsupportedAlgorithm,
-                    _ => VerifierError::InvalidClaims,
-                }
-            })?;
-
-        let raw = token_data.claims;
+        let raw = match (alg, verification_key) {
+            (SupportedAlg::EdDsa, VerificationKey::EdDsa(decoding_key)) => {
+                decode::<RawAccessClaims>(token, decoding_key, &self.eddsa_validation)
+                    .map_err(|err| match err.kind() {
+                        ErrorKind::InvalidSignature => VerifierError::InvalidSignature,
+                        ErrorKind::InvalidToken
+                        | ErrorKind::Base64(_)
+                        | ErrorKind::Utf8(_)
+                        | ErrorKind::Json(_) => VerifierError::MalformedToken,
+                        ErrorKind::InvalidAlgorithm => VerifierError::UnsupportedAlgorithm,
+                        _ => VerifierError::InvalidClaims,
+                    })?
+                    .claims
+            }
+            (SupportedAlg::MlDsa44, VerificationKey::MlDsa44(pub_key)) => {
+                verify_ml_dsa_signature(
+                    pub_key,
+                    signing_input.as_bytes(),
+                    sig_b64,
+                    ML_DSA_44_SIGNATURE_LEN,
+                )?;
+                decode_payload_claims(payload_b64)?
+            }
+            (SupportedAlg::MlDsa65, VerificationKey::MlDsa65(pub_key)) => {
+                verify_ml_dsa_signature(
+                    pub_key,
+                    signing_input.as_bytes(),
+                    sig_b64,
+                    ML_DSA_65_SIGNATURE_LEN,
+                )?;
+                decode_payload_claims(payload_b64)?
+            }
+            _ => return Err(VerifierError::UnsupportedAlgorithm),
+        };
 
         let iss = raw.iss.ok_or(VerifierError::InvalidIssuer)?;
         if iss != self.config.issuer {
@@ -473,4 +527,33 @@ where
             exp,
         })
     }
+}
+
+fn verify_ml_dsa_signature(
+    public_key: &ParsedPublicKey,
+    signing_input: &[u8],
+    sig_b64: &str,
+    expected_sig_len: usize,
+) -> Result<(), VerifierError> {
+    let mut sig_buf = [0u8; ML_DSA_65_SIGNATURE_LEN];
+    let decoded_len = match URL_SAFE_NO_PAD.decode_slice(sig_b64, &mut sig_buf[..expected_sig_len])
+    {
+        Ok(len) => len,
+        Err(DecodeSliceError::OutputSliceTooSmall) => return Err(VerifierError::InvalidSignature),
+        Err(DecodeSliceError::DecodeError(_)) => return Err(VerifierError::MalformedToken),
+    };
+    if decoded_len != expected_sig_len {
+        return Err(VerifierError::InvalidSignature);
+    }
+
+    public_key
+        .verify_sig(signing_input, &sig_buf[..expected_sig_len])
+        .map_err(|_| VerifierError::InvalidSignature)
+}
+
+fn decode_payload_claims(payload_b64: &str) -> Result<RawAccessClaims, VerifierError> {
+    let payload_bytes = URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .map_err(|_| VerifierError::MalformedToken)?;
+    serde_json::from_slice(&payload_bytes).map_err(|_| VerifierError::MalformedToken)
 }

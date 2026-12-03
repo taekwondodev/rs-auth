@@ -1,12 +1,14 @@
 # `rs-auth-verifier`
 
-Stateless `EdDSA` JWT and JWKS verifier crate for downstream Rust backends authenticating against `rs-server`.
+Stateless `EdDSA` and post-quantum `ML-DSA` (`ML-DSA-44` / `ML-DSA-65`, FIPS 204 / RFC 9964) JWT and JWKS verifier crate for downstream Rust backends authenticating against `rs-server`.
 
 - Zero dependency on `rs-server` internals (`domain-*`, `infra-*`, `http`).
-- Fetches and caches `Ed25519` (`OKP` / `EdDSA`) public keys from `/.well-known/jwks.json`.
-- Strictly verifies header `alg == EdDSA`, `typ` (`at+jwt` per RFC 9068 by default), `(kid, alg)` key lookup, `iss`, `aud`, and `exp`.
-- Performs a rate-limited, singleflight JWKS refresh when an unknown `kid` appears during zero-downtime key rotation.
+- Fetches and caches `Ed25519` (`kty: "OKP"`, `EdDSA`) and RFC 9964 `ML-DSA` (`kty: "AKP"`, `ML-DSA-44` / `ML-DSA-65`) public keys from `/.well-known/jwks.json`.
+- Strictly verifies header `alg` (`EdDSA`, `ML-DSA-44`, or `ML-DSA-65`), `typ` (`at+jwt` per RFC 9068 by default), `(kid, alg)` key lookup (preventing algorithm confusion), `iss`, `aud`, and `exp`.
+- Performs a rate-limited, singleflight JWKS refresh when an unknown `(kid, alg)` appears during zero-downtime key rotation.
 - Optional `axum` feature providing a `VerifiedClaims` extractor and `require_auth` middleware using static dispatch.
+
+> **Reverse-proxy header limit note for ML-DSA:** `ML-DSA-44` (~3.5 KB) and `ML-DSA-65` (~5 KB) JWTs sent in `Authorization: Bearer <token>` headers require reverse proxies in front of your backend to allow **>= 8–16 KB** HTTP request headers (e.g., nginx `large_client_header_buffers 4 16k;`).
 
 ## Drop-in Axum Backend Setup
 

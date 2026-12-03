@@ -73,3 +73,8 @@ the user can generate a fresh batch after a successful recovery.
 `V5__Recovery_Codes.sql`: adds `recovery_codes` (per-user, per-position salted
 hashes) and `recovery_state` (per-user lockout + rotation cooldown), and widens
 `webauthn_sessions.purpose` to accept `recovery`.
+
+> **Amendment (V8):** `V8__Drop_Webauthn_Sessions.sql` moved ephemeral 60-second
+> `recovery` WebAuthn ceremony challenges to Redis (`SessionStore`, `SET EX` +
+> atomic `GETDEL`). Durable `recovery_codes` and `recovery_state` anti-brute-force
+> lockout remain in PostgreSQL as decided above.

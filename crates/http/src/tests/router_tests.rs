@@ -33,7 +33,18 @@ fn test_router() -> axum::Router {
                 crv: "Ed25519",
                 x: "22qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo".into(),
             },
+            PublicJwk::Akp {
+                kid: "ml-dsa-44-kid".into(),
+                alg: SigningAlg::MlDsa44,
+                pub_key: "AQIDBAUGBwgJCgsMDQ4PEA".into(),
+            },
+            PublicJwk::Akp {
+                kid: "ml-dsa-65-kid".into(),
+                alg: SigningAlg::MlDsa65,
+                pub_key: "EBESExQVFhcYGRobHB0eHw".into(),
+            },
         ],
+        algs: vec![SigningAlg::EdDsa, SigningAlg::MlDsa44, SigningAlg::MlDsa65],
         ..FakeTokenSigner::default()
     });
     let sessions = Arc::new(InMemorySessionStore::default());
@@ -160,7 +171,7 @@ async fn jwks_endpoint_returns_active_and_previous_okp_keys_with_cache_headers()
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let keys = body["keys"].as_array().expect("keys array");
-    assert_eq!(keys.len(), 2);
+    assert_eq!(keys.len(), 4);
 
     assert_eq!(keys[0]["kty"], "OKP");
     assert_eq!(keys[0]["crv"], "Ed25519");
@@ -172,6 +183,20 @@ async fn jwks_endpoint_returns_active_and_previous_okp_keys_with_cache_headers()
     assert_eq!(keys[1]["kty"], "OKP");
     assert_eq!(keys[1]["kid"], "previous-kid");
     assert_eq!(keys[1]["alg"], "EdDSA");
+
+    assert_eq!(keys[2]["kty"], "AKP");
+    assert_eq!(keys[2]["use"], "sig");
+    assert_eq!(keys[2]["alg"], "ML-DSA-44");
+    assert_eq!(keys[2]["kid"], "ml-dsa-44-kid");
+    assert_eq!(keys[2]["pub"], "AQIDBAUGBwgJCgsMDQ4PEA");
+    assert!(keys[2].get("crv").is_none());
+    assert!(keys[2].get("x").is_none());
+
+    assert_eq!(keys[3]["kty"], "AKP");
+    assert_eq!(keys[3]["use"], "sig");
+    assert_eq!(keys[3]["alg"], "ML-DSA-65");
+    assert_eq!(keys[3]["kid"], "ml-dsa-65-kid");
+    assert_eq!(keys[3]["pub"], "EBESExQVFhcYGRobHB0eHw");
 }
 
 #[tokio::test]
@@ -240,7 +265,7 @@ async fn openid_configuration_derives_metadata_from_auth_public_url() {
     );
     assert_eq!(
         doc["id_token_signing_alg_values_supported"],
-        serde_json::json!(["EdDSA"])
+        serde_json::json!(["EdDSA", "ML-DSA-44", "ML-DSA-65"])
     );
 }
 

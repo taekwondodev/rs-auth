@@ -7,19 +7,25 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Asymmetric signing algorithm for tokens minted by the key ring.
-/// Designed crypto-agile from day one so post-quantum algorithms (ML-DSA-44 /
-/// ML-DSA-65) can be added cleanly alongside `EdDSA`.
+/// Supports classical `EdDSA` (Ed25519) alongside FIPS 204 / RFC 9964
+/// post-quantum `ML-DSA-44` and `ML-DSA-65`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SigningAlg {
     #[default]
     #[serde(rename = "EdDSA")]
     EdDsa,
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
 }
 
 impl SigningAlg {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::EdDsa => "EdDSA",
+            Self::MlDsa44 => "ML-DSA-44",
+            Self::MlDsa65 => "ML-DSA-65",
         }
     }
 }
@@ -36,6 +42,8 @@ impl TryFrom<&str> for SigningAlg {
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
             "EdDSA" => Ok(Self::EdDsa),
+            "ML-DSA-44" => Ok(Self::MlDsa44),
+            "ML-DSA-65" => Ok(Self::MlDsa65),
             _ => Err("invalid signing_alg"),
         }
     }
@@ -51,7 +59,7 @@ impl FromStr for SigningAlg {
 
 /// Pure-data public JSON Web Key exposed via `GET /.well-known/jwks.json`.
 ///
-/// Keyed by JWK `kty` so future key types (such as RFC 9964 `AKP` for ML-DSA)
+/// Keyed by JWK `kty` so `OKP` (`Ed25519`) and RFC 9964 `AKP` (`ML-DSA`)
 /// carry only the parameters valid for their key type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PublicJwk {
@@ -61,6 +69,12 @@ pub enum PublicJwk {
         alg: SigningAlg,
         crv: &'static str,
         x: String,
+    },
+    /// Algorithm Key Pair (RFC 9964) — `ML-DSA-44` / `ML-DSA-65`.
+    Akp {
+        kid: String,
+        alg: SigningAlg,
+        pub_key: String,
     },
 }
 

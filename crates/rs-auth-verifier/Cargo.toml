@@ -2,7 +2,7 @@
 name = "rs-auth-verifier"
 version = "0.1.0"
 edition = "2024"
-description = "Stateless EdDSA JWT and JWKS verifier crate for rs-server downstream backends"
+description = "Stateless EdDSA and ML-DSA (RFC 9964) JWT and JWKS verifier crate for rs-server downstream backends"
 
 [features]
 default = ["reqwest"]
@@ -10,6 +10,7 @@ reqwest = ["dep:reqwest", "dep:url"]
 axum = ["dep:axum"]
 
 [dependencies]
+aws-lc-rs = { workspace = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true }
 jsonwebtoken = { workspace = true }
@@ -23,7 +24,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
-base64 = { workspace = true }
 ed25519-dalek = { workspace = true }
 sha2 = { workspace = true }
 tower = { workspace = true }

@@ -58,3 +58,8 @@ second passkey onto an account: `create_user` refused re-registration for an
 CHECK, and repairs the V2 `update_last_used` trigger (which assigned `NOW`
 without calling it — a runtime error on the first credential-counter update
 during login).
+
+> **Amendment (V8):** `V8__Drop_Webauthn_Sessions.sql` moved ephemeral 60-second
+> WebAuthn ceremony challenges (including `credential_add`) out of PostgreSQL
+> into Redis (`SessionStore`, `SET EX` + atomic single-use `GETDEL`), giving
+> Redis single ownership of all TTL-bounded ephemeral auth state.

@@ -110,6 +110,7 @@ impl TestEdKey {
             key_use: Some("sig".to_owned()),
             crv: Some("Ed25519".to_owned()),
             x: Some(x),
+            pub_key: None,
         };
 
         Self {
@@ -216,16 +217,17 @@ async fn verifies_valid_eddsa_token_and_caches_jwks() {
 }
 
 #[tokio::test]
-async fn selects_matching_kid_and_ignores_future_non_ed25519_jwks() {
+async fn selects_matching_kid_and_ignores_future_unsupported_jwks() {
     let key_old = TestEdKey::from_seed(10);
     let key_new = TestEdKey::from_seed(11);
     let future_pq_jwk = Jwk {
         kty: "AKP".to_owned(),
-        kid: Some("pq-key-1".to_owned()),
-        alg: Some("ML-DSA-65".to_owned()),
+        kid: Some("pq-key-future".to_owned()),
+        alg: Some("ML-DSA-87".to_owned()),
         key_use: Some("sig".to_owned()),
         crv: None,
         x: None,
+        pub_key: None,
     };
 
     let fetcher = FakeFetcher::static_jwks(Jwks {
@@ -542,6 +544,328 @@ async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() 
         .verify(&token)
         .await
         .expect("normalized application/at+jwt config accepts at+jwt");
+}
+
+struct TestMlDsaKey {
+    alg: &'static str,
+    sig_len: usize,
+    kid: String,
+    key_pair: aws_lc_rs::signature::PqdsaKeyPair,
+    public_jwk: Jwk,
+}
+
+impl TestMlDsaKey {
+    fn from_seed(alg: &'static str, seed_byte: u8) -> Self {
+        use aws_lc_rs::signature::{KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, PqdsaKeyPair};
+
+        let (signing_alg, sig_len) = match alg {
+            "ML-DSA-44" => (&ML_DSA_44_SIGNING, 2420),
+            "ML-DSA-65" => (&ML_DSA_65_SIGNING, 3309),
+            other => panic!("unsupported test alg {other}"),
+        };
+        let key_pair =
+            PqdsaKeyPair::from_seed(signing_alg, &[seed_byte; 32]).expect("valid ML-DSA test key");
+        let pub_b64 = BASE64_URL_SAFE_NO_PAD.encode(key_pair.public_key().as_ref());
+        let canonical = format!(r#"{{"alg":"{alg}","kty":"AKP","pub":"{pub_b64}"}}"#);
+        let kid = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()));
+
+        let public_jwk = Jwk {
+            kty: "AKP".to_owned(),
+            kid: Some(kid.clone()),
+            alg: Some(alg.to_owned()),
+            key_use: Some("sig".to_owned()),
+            crv: None,
+            x: None,
+            pub_key: Some(pub_b64),
+        };
+
+        Self {
+            alg,
+            sig_len,
+            kid,
+            key_pair,
+            public_jwk,
+        }
+    }
+
+    fn sign(
+        &self,
+        claims: &TestClaims,
+        alg_override: Option<&str>,
+        typ: Option<&str>,
+        kid_override: Option<&str>,
+    ) -> String {
+        let mut header = serde_json::Map::new();
+        header.insert(
+            "alg".to_owned(),
+            serde_json::Value::String(alg_override.unwrap_or(self.alg).to_owned()),
+        );
+        if let Some(t) = typ {
+            header.insert("typ".to_owned(), serde_json::Value::String(t.to_owned()));
+        }
+        if let Some(k) = kid_override {
+            header.insert("kid".to_owned(), serde_json::Value::String(k.to_owned()));
+        }
+        let header_b64 =
+            BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).expect("header json"));
+        let payload_b64 =
+            BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).expect("claims json"));
+        let signing_input = format!("{header_b64}.{payload_b64}");
+
+        let mut sig = vec![0u8; self.sig_len];
+        let written = self
+            .key_pair
+            .sign(signing_input.as_bytes(), &mut sig)
+            .expect("sign ML-DSA test JWT");
+        assert_eq!(written, self.sig_len);
+        let sig_b64 = BASE64_URL_SAFE_NO_PAD.encode(&sig);
+        format!("{signing_input}.{sig_b64}")
+    }
+}
+
+#[tokio::test]
+async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_alg_confusion() {
+    let ed_key = TestEdKey::from_seed(50);
+    let ml44_key = TestMlDsaKey::from_seed("ML-DSA-44", 51);
+    let ml65_key = TestMlDsaKey::from_seed("ML-DSA-65", 52);
+
+    // Parse from raw RFC 9964 JSON wire format (verifies `"pub"` serde rename).
+    let jwks_json = serde_json::json!({
+        "keys": [
+            {
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "use": "sig",
+                "alg": "EdDSA",
+                "kid": ed_key.kid,
+                "x": ed_key.public_jwk.x,
+            },
+            {
+                "kty": "AKP",
+                "use": "sig",
+                "alg": "ML-DSA-44",
+                "kid": ml44_key.kid,
+                "pub": ml44_key.public_jwk.pub_key,
+            },
+            {
+                "kty": "AKP",
+                "use": "sig",
+                "alg": "ML-DSA-65",
+                "kid": ml65_key.kid,
+                "pub": ml65_key.public_jwk.pub_key,
+            },
+        ]
+    });
+    let jwks = Jwks::from_json_str(&jwks_json.to_string()).expect("parse multi-alg JWKS");
+
+    let fetcher = FakeFetcher::static_jwks(jwks);
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        Arc::clone(&fetcher),
+        Arc::clone(&clock),
+    );
+
+    let claims_in = TestClaims::valid(BASE_NOW);
+
+    // 1. Valid ML-DSA-44 and ML-DSA-65 tokens verify cleanly alongside EdDSA.
+    for key in [&ml44_key, &ml65_key] {
+        let token = key.sign(&claims_in, None, Some("at+jwt"), Some(&key.kid));
+        let verified = verifier
+            .verify(&token)
+            .await
+            .expect("valid ML-DSA token must verify");
+        assert_eq!(verified.sub, claims_in.sub);
+        assert_eq!(verified.username(), "alice");
+        assert_eq!(verified.audience(), AUDIENCE);
+        assert_eq!(verified.issuer(), ISSUER);
+
+        // Tampered signature byte rejected with InvalidSignature.
+        let parts: Vec<&str> = token.split('.').collect();
+        let mut sig_bytes = BASE64_URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        sig_bytes[17] ^= 0x80;
+        let tampered = format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            BASE64_URL_SAFE_NO_PAD.encode(sig_bytes)
+        );
+        assert!(matches!(
+            verifier.verify(&tampered).await,
+            Err(VerifierError::InvalidSignature)
+        ));
+
+        // Truncated signature rejected with InvalidSignature.
+        let short_sig = format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            BASE64_URL_SAFE_NO_PAD.encode([0u8; 64])
+        );
+        assert!(matches!(
+            verifier.verify(&short_sig).await,
+            Err(VerifierError::InvalidSignature)
+        ));
+    }
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // 2. Algorithm confusion: valid signature with mismatched `alg` or cross-alg `kid`.
+    let ml44_claiming_65_same_kid = ml44_key.sign(
+        &claims_in,
+        Some("ML-DSA-65"),
+        Some("at+jwt"),
+        Some(&ml44_key.kid),
+    );
+    assert!(matches!(
+        verifier.verify(&ml44_claiming_65_same_kid).await,
+        Err(VerifierError::UnknownKeyId)
+    ));
+
+    let ml44_claiming_65_other_kid = ml44_key.sign(
+        &claims_in,
+        Some("ML-DSA-65"),
+        Some("at+jwt"),
+        Some(&ml65_key.kid),
+    );
+    assert!(matches!(
+        verifier.verify(&ml44_claiming_65_other_kid).await,
+        Err(VerifierError::InvalidSignature)
+    ));
+
+    let ed_claiming_ml44_kid = ed_key.sign(&claims_in, Some("at+jwt"), Some(&ml44_key.kid));
+    assert!(matches!(
+        verifier.verify(&ed_claiming_ml44_kid).await,
+        Err(VerifierError::UnknownKeyId)
+    ));
+
+    let ml44_claiming_ed_alg =
+        ml44_key.sign(&claims_in, Some("EdDSA"), Some("at+jwt"), Some(&ed_key.kid));
+    assert!(matches!(
+        verifier.verify(&ml44_claiming_ed_alg).await,
+        Err(VerifierError::InvalidSignature)
+    ));
+
+    // Unsupported ML-DSA-87 rejected before touching JWKS.
+    let ml87_token = ml65_key.sign(
+        &claims_in,
+        Some("ML-DSA-87"),
+        Some("at+jwt"),
+        Some(&ml65_key.kid),
+    );
+    assert!(matches!(
+        verifier.verify(&ml87_token).await,
+        Err(VerifierError::UnsupportedAlgorithm)
+    ));
+
+    // RFC 7515 §4.1.11 empty `crit: []`, oversized header (> 1 KiB), and oversized
+    // token (> 16 KiB) are rejected as MalformedToken without fetching JWKS.
+    let cold_fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![ml44_key.public_jwk.clone()],
+    });
+    let cold_verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        Arc::clone(&cold_fetcher),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    let empty_crit_hdr = serde_json::json!({
+        "typ": "at+jwt",
+        "alg": "ML-DSA-44",
+        "kid": ml44_key.kid,
+        "crit": [],
+    });
+    let empty_crit_tok = format!(
+        "{}.{}.{}",
+        BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&empty_crit_hdr).unwrap()),
+        BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims_in).unwrap()),
+        BASE64_URL_SAFE_NO_PAD.encode([0u8; 64]),
+    );
+    assert!(matches!(
+        cold_verifier.verify(&empty_crit_tok).await,
+        Err(VerifierError::MalformedToken)
+    ));
+    let huge_hdr = format!("{}.payload.sig", "a".repeat(1025));
+    assert!(matches!(
+        cold_verifier.verify(&huge_hdr).await,
+        Err(VerifierError::MalformedToken)
+    ));
+    let huge_tok = format!("hdr.{}.sig", "b".repeat(17 * 1024));
+    assert!(matches!(
+        cold_verifier.verify(&huge_tok).await,
+        Err(VerifierError::MalformedToken)
+    ));
+    assert_eq!(cold_fetcher.fetch_count(), 0);
+
+    // 3. Expiration boundary enforced with injected clock for ML-DSA tokens too.
+    let mut expiring = TestClaims::valid(BASE_NOW);
+    expiring.exp = (BASE_NOW + 60) as i64;
+    let tok = ml65_key.sign(&expiring, None, Some("at+jwt"), Some(&ml65_key.kid));
+    clock.advance(59);
+    assert!(verifier.verify(&tok).await.is_ok());
+    clock.advance(1);
+    assert!(matches!(
+        verifier.verify(&tok).await,
+        Err(VerifierError::TokenExpired)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_malformed_akp_jwks_and_rotates_ml_dsa_keys() {
+    let ml44_v1 = TestMlDsaKey::from_seed("ML-DSA-44", 60);
+    let ml44_v2 = TestMlDsaKey::from_seed("ML-DSA-44", 61);
+    let claims = TestClaims::valid(BASE_NOW);
+    let tok_v1 = ml44_v1.sign(&claims, None, Some("at+jwt"), Some(&ml44_v1.kid));
+    let tok_v2 = ml44_v2.sign(&claims, None, Some("at+jwt"), Some(&ml44_v2.kid));
+
+    // Missing `pub` in ML-DSA-44 AKP JWK fails with InvalidJwks.
+    let mut missing_pub = ml44_v1.public_jwk.clone();
+    missing_pub.pub_key = None;
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        FakeFetcher::static_jwks(Jwks {
+            keys: vec![missing_pub],
+        }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    assert!(matches!(
+        verifier.verify(&tok_v1).await,
+        Err(VerifierError::InvalidJwks(_))
+    ));
+
+    // Wrong-length `pub` in ML-DSA-44 AKP JWK fails with InvalidJwks.
+    let mut wrong_len_pub = ml44_v1.public_jwk.clone();
+    wrong_len_pub.pub_key = Some(BASE64_URL_SAFE_NO_PAD.encode([0u8; 32]));
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        FakeFetcher::static_jwks(Jwks {
+            keys: vec![wrong_len_pub],
+        }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    assert!(matches!(
+        verifier.verify(&tok_v1).await,
+        Err(VerifierError::InvalidJwks(_))
+    ));
+
+    // Key rotation: unknown ML-DSA kid refreshes after cooldown and verifies.
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![ml44_v1.public_jwk.clone()],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config().with_refresh_cooldown(Duration::from_secs(30)),
+        Arc::clone(&fetcher),
+        Arc::clone(&clock),
+    );
+    verifier.verify(&tok_v1).await.expect("v1 verifies");
+    fetcher.set_jwks(Jwks {
+        keys: vec![ml44_v1.public_jwk.clone(), ml44_v2.public_jwk.clone()],
+    });
+    clock.advance(30);
+    verifier
+        .verify(&tok_v2)
+        .await
+        .expect("v2 verifies after rotation refresh");
+    assert_eq!(fetcher.fetch_count(), 2);
 }
 
 #[cfg(feature = "axum")]

@@ -46,6 +46,26 @@ fn parses_inline_clients_and_bootstrap_key_with_defaults() {
 }
 
 #[test]
+fn parses_ml_dsa_signing_alg_in_seed_clients() {
+    let vars = HashMap::from([(
+        "OAUTH_SEED_CLIENTS",
+        r#"[
+            {"client_id":"pq44","name":"PQ 44","redirect_uris":["https://a.example.com/cb"],"signing_alg":"ML-DSA-44"},
+            {"client_id":"pq65","name":"PQ 65","redirect_uris":["https://b.example.com/cb"],"signing_alg":"ML-DSA-65"}
+        ]"#,
+    )]);
+    let cfg = StartupSeedConfig::from_lookup(
+        |k| vars.get(k).map(|v| (*v).to_string()),
+        |_| unreachable!(),
+    )
+    .unwrap();
+
+    assert_eq!(cfg.oauth_clients.len(), 2);
+    assert_eq!(cfg.oauth_clients[0].signing_alg, SigningAlg::MlDsa44);
+    assert_eq!(cfg.oauth_clients[1].signing_alg, SigningAlg::MlDsa65);
+}
+
+#[test]
 fn rejects_both_inline_and_file_seed_sources() {
     let vars = HashMap::from([
         ("OAUTH_SEED_CLIENTS", "[]"),
