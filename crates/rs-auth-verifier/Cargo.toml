@@ -2,7 +2,7 @@
 name = "rs-auth-verifier"
 version = "0.1.0"
 edition = "2024"
-description = "Stateless EdDSA and ML-DSA (RFC 9964) JWT and JWKS verifier crate for rs-server downstream backends"
+description = "Stateless EdDSA and ML-DSA (RFC 9964) JWT and JWKS verifier crate for rs-auth downstream backends"
 
 [features]
 default = ["reqwest"]

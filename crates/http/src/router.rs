@@ -163,7 +163,7 @@ where
 }
 
 /// `/healthz`, `/metrics`, and the private `/v1/admin/*` API on their own
-/// internal-only router, served exclusively on `INTERNAL_PORT` (see `rs-server`'s
+/// internal-only router, served exclusively on `INTERNAL_PORT` (see `rs-auth`'s
 /// `main.rs`/`server.rs`) and never reachable on the publicly-published port.
 /// No `PrometheusMetricLayer` here: that would make `/metrics` scrape requests
 /// show up in `/metrics`'s own output. `/v1/admin/*` gets an explicit body limit

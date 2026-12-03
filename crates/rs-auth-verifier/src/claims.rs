@@ -6,9 +6,9 @@ use uuid::Uuid;
 
 /// Stable user identifier carried in the JWT `sub` claim.
 ///
-/// Defined locally so downstream services do not depend on `rs-server`
+/// Defined locally so downstream services do not depend on `rs-auth`
 /// internals while matching the exact UUID wire representation emitted by
-/// `rs-server`.
+/// `rs-auth`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct UserId(Uuid);
@@ -57,7 +57,7 @@ impl FromStr for UserId {
 
 /// Verified minimal access-token claims returned by [`crate::JwksVerifier`].
 ///
-/// Matches the auth-only claim set emitted by `rs-server` (`sub`, `username`,
+/// Matches the auth-only claim set emitted by `rs-auth` (`sub`, `username`,
 /// `aud`, `iss`, `iat`, `exp`). Application-specific roles and permissions
 /// belong in the downstream service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::{Client, Config, NoTls, error::SqlState};
 
 /// Fixed 64-bit PostgreSQL session advisory lock key used to serialize
-/// concurrent `rs-server migrate` executions across HA replicas.
+/// concurrent `rs-auth migrate` executions across HA replicas.
 const MIGRATION_LOCK_KEY: i64 = 7_284_910_531_042_819;
 const MIGRATION_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const SET_MIGRATION_LOCK_TIMEOUT: &str = "SET lock_timeout = '30s'";
@@ -275,8 +275,8 @@ async fn apply_migrations_locked(
                         return Err(err).with_context(|| {
                             format!(
                                 "Failed to execute migration V{version}__{} because tables already exist. \
-                                 If this database was initialized before `rs-server migrate`, adopt it with \
-                                 `rs-server migrate --baseline <version>`",
+                                 If this database was initialized before `rs-auth migrate`, adopt it with \
+                                 `rs-auth migrate --baseline <version>`",
                                 migration.name
                             )
                         });

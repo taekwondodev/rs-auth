@@ -1,5 +1,5 @@
 pub const USAGE: &str = "\
-Usage: rs-server [COMMAND]
+Usage: rs-auth [COMMAND]
 
 Commands:
   (none)                          Start the public and internal HTTP servers

@@ -1,6 +1,6 @@
 //! Pure process bootstrap — starts the axum servers and handles graceful
 //! shutdown. Doesn't touch any of `http`'s internal types (just `axum::Router`),
-//! so it stays in the `rs-server` bin crate rather than in `http` itself.
+//! so it stays in the `rs-auth` bin crate rather than in `http` itself.
 use std::env;
 
 use axum::Router;

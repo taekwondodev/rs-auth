@@ -27,7 +27,7 @@ impl RedisConfig {
     }
 }
 
-/// Env-parsing lives here rather than in the `rs-server` bin crate because
+/// Env-parsing lives here rather than in the `rs-auth` bin crate because
 /// `JwtConfig` is consumed exclusively by `JwtCrypto::from_config`
 /// — matches the placement principle (env-parsing + concrete-resource
 /// construction lives in the crate consuming that resource).

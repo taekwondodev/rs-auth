@@ -13,7 +13,7 @@ la skill `github-cli`: usa `gh-axi` e ripiega su `gh` se non è disponibile.
   `--add-label` / `--remove-label`
 - Chiudi: `gh-axi issue close <number> --comment "..."`
 
-Il repository è `taekwondodev/rs-server`; `gh-axi` lo deduce da `git remote -v`.
+Il repository è `taekwondodev/rs-auth`; `gh-axi` lo deduce da `git remote -v`.
 Usa i fallback nel body descritti sotto quando i comandi nativi per sub-issue o
 dipendenze non sono disponibili.
 
@@ -33,8 +33,8 @@ Usato da `/wayfinder`, `/to-tickets`, `/implement`, `/commit` e `/pr`.
 - Child ticket: collegalo con `gh-axi issue subissue add <map-or-spec> <child>`.
   Fallback: task list nel body del parent e `Part of #<parent>` nel child.
 - Blocker: recupera il database ID del blocker con
-  `gh-axi api /repos/taekwondodev/rs-server/issues/<n> --jq .id`, poi collega
-  `gh-axi api POST /repos/taekwondodev/rs-server/issues/<child>/dependencies/blocked_by --field issue_id=<db-id>`.
+  `gh-axi api /repos/taekwondodev/rs-auth/issues/<n> --jq .id`, poi collega
+  `gh-axi api POST /repos/taekwondodev/rs-auth/issues/<child>/dependencies/blocked_by --field issue_id=<db-id>`.
   Fallback: `Blocked by: #<n>` in cima al body del child.
 - Frontier: elenca i child aperti con `gh-axi issue subissue list <map>` e
   tieni quelli non assegnati con zero blocker aperti

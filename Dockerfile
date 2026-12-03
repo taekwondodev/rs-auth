@@ -1,5 +1,5 @@
 ARG RUST_VERSION=1.100.1
-ARG APP_NAME=rs-server
+ARG APP_NAME=rs-auth
 
 ################################################################################
 FROM rust:${RUST_VERSION}-alpine AS build

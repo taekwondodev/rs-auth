@@ -1,4 +1,4 @@
-# rs-server
+# rs-auth
 
 ## Verification
 
@@ -28,7 +28,7 @@ When running Docker builds or live container checks locally, use OrbStack (`orb 
 
 ## Architecture boundaries
 
-- Dependency direction is strict: `domain-*` depends only on `domain-shared` (no HTTP, SQL, Redis, or crypto crates); adapters (`infra-*`, `http`) depend on `domain-*` without naming concrete sibling adapters; root `rs-server` is the sole composition root.
+- Dependency direction is strict: `domain-*` depends only on `domain-shared` (no HTTP, SQL, Redis, or crypto crates); adapters (`infra-*`, `http`) depend on `domain-*` without naming concrete sibling adapters; root `rs-auth` is the sole composition root.
 - `domain-shared` holds cross-context identifiers only (no business rules).
 - Register new health checks by implementing `HealthIndicator` in the adapter and adding it to `health_indicators` in `src/main.rs` without modifying domain crates.
 - Keep `INTERNAL_PORT` unpublished in `compose.yaml`; if its port changes, update the hardcoded scrape target in `prometheus.yml`.

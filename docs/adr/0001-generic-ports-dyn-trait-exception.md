@@ -14,7 +14,7 @@ health-check methods unrelated to its business rules, or leave `/healthz` perman
 ## Consequences
 
 To add a new indicator: `impl HealthIndicator` on the adapter, push it into the
-`health_indicators` vec built in `rs-server`'s `main.rs` — no `domain-*` crate needs to change.
+`health_indicators` vec built in `rs-auth`'s `main.rs` — no `domain-*` crate needs to change.
 Surfacing it over HTTP means adding a field to `http::dto::response::HealthChecks` by hand — that
 wire type is intentionally a fixed struct, not `HealthReport`'s open map (see the doc comment on
 `HealthResponse::from_report`).

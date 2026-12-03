@@ -1,8 +1,8 @@
 {
-  "name": "@rs-server/auth-sdk",
+  "name": "@rs-auth/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "Thin zero-dependency TypeScript OAuth 2.1 PKCE and WebAuthn passkey client SDK for rs-server",
+  "description": "Thin zero-dependency TypeScript OAuth 2.1 PKCE and WebAuthn passkey client SDK for rs-auth",
   "type": "module",
   "exports": {
     ".": {

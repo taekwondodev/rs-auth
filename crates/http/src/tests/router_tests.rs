@@ -15,7 +15,7 @@ fn test_router() -> axum::Router {
         Arc::new(AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
         .unwrap()
-        .rp_name("rs-server")
+        .rp_name("rs-auth")
         .build()
         .unwrap();
     let repo = Arc::new(InMemoryRepo::default());

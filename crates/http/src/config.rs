@@ -122,7 +122,7 @@ impl AuthHostConfig {
     }
 }
 
-pub const DEFAULT_UI_SERVICE_NAME: &str = "rs-server";
+pub const DEFAULT_UI_SERVICE_NAME: &str = "rs-auth";
 pub const DEFAULT_UI_PRIMARY_COLOR: &str = "#2563eb";
 const MAX_UI_SERVICE_NAME_CHARS: usize = 128;
 const MAX_UI_LOGO_URL_BYTES: usize = 2048;

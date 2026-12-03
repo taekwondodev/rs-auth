@@ -20,7 +20,7 @@ describe("WebAuthn base64url conversion helpers", () => {
   it("decodes CreationChallengeResponse fields into binary buffers", () => {
     const opts = prepareCreationOptions({
       publicKey: {
-        rp: { name: "rs-server", id: "auth.example.com" },
+        rp: { name: "rs-auth", id: "auth.example.com" },
         user: {
           id: encodeBase64Url(new Uint8Array([10, 20, 30])),
           name: "alice",
@@ -199,7 +199,7 @@ describe("PasskeyClient /v1/auth/* ceremonies", () => {
             session_id: "sess-1",
             options: {
               publicKey: {
-                rp: { name: "rs-server", id: "auth.example.com" },
+                rp: { name: "rs-auth", id: "auth.example.com" },
                 user: { id: "AQID", name: "alice", displayName: "alice" },
                 challenge: "BAUG",
                 pubKeyCredParams: [{ type: "public-key", alg: -7 }],

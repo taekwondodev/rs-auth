@@ -2870,6 +2870,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rs-auth"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "domain-auth",
+ "http 1.0.0",
+ "infra-jwt",
+ "infra-postgres",
+ "jsonwebtoken",
+ "prometheus",
+ "rs-auth-verifier",
+ "rs-repository-utils",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "webauthn-rs",
+]
+
+[[package]]
 name = "rs-auth-verifier"
 version = "0.1.0"
 dependencies = [
@@ -2901,33 +2928,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
-]
-
-[[package]]
-name = "rs-server"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.23.1",
- "chrono",
- "domain-auth",
- "http 1.0.0",
- "infra-jwt",
- "infra-postgres",
- "jsonwebtoken",
- "prometheus",
- "rs-auth-verifier",
- "rs-repository-utils",
- "serde",
- "serde_json",
- "tokio",
- "tower",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "webauthn-rs",
 ]
 
 [[package]]

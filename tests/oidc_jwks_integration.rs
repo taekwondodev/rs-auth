@@ -1,4 +1,4 @@
-//! End-to-end HTTP integration tests at the composition root (`rs-server`)
+//! End-to-end HTTP integration tests at the composition root (`rs-auth`)
 //! verifying that real access tokens minted by `infra-jwt`'s key ring validate
 //! cleanly against public keys fetched from `GET /.well-known/jwks.json` and
 //! metadata served by `GET /.well-known/openid-configuration`.
@@ -39,7 +39,7 @@ fn build_app_with_repo(
     let auth_host = Arc::new(AuthHostConfig::new(PUBLIC_URL, RP_ID).unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
         .unwrap()
-        .rp_name("rs-server")
+        .rp_name("rs-auth")
         .build()
         .unwrap();
     let repo = Arc::new(InMemoryRepo::default());
@@ -317,7 +317,7 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.
     assert!(signer.verify_access(access_token).is_err());
 
-    // 5. Verify the real rs-server-minted OAuth access token through the standalone
+    // 5. Verify the real rs-auth-minted OAuth access token through the standalone
     //    `rs-auth-verifier` crate against the live `/.well-known/jwks.json` payload.
     struct RouterJwksFetcher(serde_json::Value);
     impl rs_auth_verifier::JwksFetcher for RouterJwksFetcher {
@@ -337,7 +337,7 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     let verified = verifier
         .verify(access_token)
         .await
-        .expect("rs-auth-verifier must validate rs-server OAuth EdDSA access tokens");
+        .expect("rs-auth-verifier must validate rs-auth OAuth EdDSA access tokens");
     assert_eq!(verified.sub.into_inner(), user_id.into_inner());
     assert_eq!(verified.username(), "alice");
     assert_eq!(verified.audience(), "mobile-app");

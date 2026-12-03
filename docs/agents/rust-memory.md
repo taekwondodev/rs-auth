@@ -1,6 +1,6 @@
 # Rust Strings and Memory Allocation
 
-Allocation and ownership conventions for `rs-server`. Load this file when designing structs, DTOs, parsers, validation, or crypto/hot-path helpers.
+Allocation and ownership conventions for `rs-auth`. Load this file when designing structs, DTOs, parsers, validation, or crypto/hot-path helpers.
 
 ## String and collection types
 

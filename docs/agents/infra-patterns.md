@@ -6,7 +6,7 @@ Conventions for `infra-postgres`, `infra-jwt`, and `rs-repository-utils` integra
 
 `rs-repository-utils` is a private repository (`https://github.com/taekwondodev/rs-repository-utils`) with feature flags `postgres`, `redis`, `health`, and `full`.
 
-- Enable only the features each crate needs: `infra-postgres` uses `["postgres", "health"]`, `infra-jwt` uses `["redis", "health"]`, `http` and `rs-server` use `["health"]`, and `domain-*` crates do not depend on it.
+- Enable only the features each crate needs: `infra-postgres` uses `["postgres", "health"]`, `infra-jwt` uses `["redis", "health"]`, `http` and `rs-auth` use `["health"]`, and `domain-*` crates do not depend on it.
 - Pass `Option<Arc<dyn RepositoryObserver>>` into `BaseRepository::new` and `BaseRedisRepository::new` from the composition root (`src/main.rs`) rather than coupling domain or adapter crates to global Prometheus registries.
 - Pass the pool or connection manager by value in `execute_with_circuit_breaker` closures (`|db: Pool| async move { ... }`, `|mut conn: ConnectionManager| async move { ... }`) to avoid async-closure lifetime errors.
 - Use `BaseRepository::with_transaction` for multi-statement Postgres transactions and call `tx.commit().await?` explicitly; see [ADR-0007](../adr/0007-with-transaction-is-by-value.md) for the by-value contract.

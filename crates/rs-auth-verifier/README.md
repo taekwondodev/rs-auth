@@ -1,8 +1,8 @@
 # `rs-auth-verifier`
 
-Stateless `EdDSA` and post-quantum `ML-DSA` (`ML-DSA-44` / `ML-DSA-65`, FIPS 204 / RFC 9964) JWT and JWKS verifier crate for downstream Rust backends authenticating against `rs-server`.
+Stateless `EdDSA` and post-quantum `ML-DSA` (`ML-DSA-44` / `ML-DSA-65`, FIPS 204 / RFC 9964) JWT and JWKS verifier crate for downstream Rust backends authenticating against `rs-auth`.
 
-- Zero dependency on `rs-server` internals (`domain-*`, `infra-*`, `http`).
+- Zero dependency on `rs-auth` internals (`domain-*`, `infra-*`, `http`).
 - Fetches and caches `Ed25519` (`kty: "OKP"`, `EdDSA`) and RFC 9964 `ML-DSA` (`kty: "AKP"`, `ML-DSA-44` / `ML-DSA-65`) public keys from `/.well-known/jwks.json`.
 - Strictly verifies header `alg` (`EdDSA`, `ML-DSA-44`, or `ML-DSA-65`), `typ` (`at+jwt` per RFC 9068 by default), `(kid, alg)` key lookup (preventing algorithm confusion), `iss`, `aud`, and `exp`.
 - Performs a rate-limited, singleflight JWKS refresh when an unknown `(kid, alg)` appears during zero-downtime key rotation.
@@ -16,7 +16,7 @@ Add `rs-auth-verifier` with the `axum` feature to your backend's `Cargo.toml`:
 
 ```toml
 [dependencies]
-rs-auth-verifier = { path = "../rs-server/crates/rs-auth-verifier", features = ["axum"] }
+rs-auth-verifier = { path = "../rs-auth/crates/rs-auth-verifier", features = ["axum"] }
 ```
 
 ### Option 1: Direct `VerifiedClaims` extractor

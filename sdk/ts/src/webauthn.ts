@@ -117,7 +117,7 @@ export class AuthApiError extends Error {
 }
 
 /**
- * Converts `rs-server`'s `CreationChallengeResponse` JSON into browser
+ * Converts `rs-auth`'s `CreationChallengeResponse` JSON into browser
  * `CredentialCreationOptions` ready for `navigator.credentials.create(...)`.
  */
 export function prepareCreationOptions(
@@ -157,7 +157,7 @@ export function prepareCreationOptions(
 }
 
 /**
- * Converts `rs-server`'s `RequestChallengeResponse` JSON into browser
+ * Converts `rs-auth`'s `RequestChallengeResponse` JSON into browser
  * `CredentialRequestOptions` ready for `navigator.credentials.get(...)`.
  */
 export function prepareRequestOptions(json: WebAuthnRequestOptionsJson): CredentialRequestOptions {
@@ -187,7 +187,7 @@ export function prepareRequestOptions(json: WebAuthnRequestOptionsJson): Credent
 
 /**
  * Serializes a `PublicKeyCredential` returned by `navigator.credentials.create`
- * into the unpadded base64url JSON payload expected by `webauthn-rs` (`rs-server`).
+ * into the unpadded base64url JSON payload expected by `webauthn-rs` (`rs-auth`).
  */
 export function serializeRegistrationCredential(
   credential: PublicKeyCredential,
@@ -215,7 +215,7 @@ export function serializeRegistrationCredential(
 
 /**
  * Serializes a `PublicKeyCredential` returned by `navigator.credentials.get`
- * into the unpadded base64url JSON payload expected by `webauthn-rs` (`rs-server`).
+ * into the unpadded base64url JSON payload expected by `webauthn-rs` (`rs-auth`).
  */
 export function serializeAuthenticationCredential(
   credential: PublicKeyCredential,
@@ -244,7 +244,7 @@ export function serializeAuthenticationCredential(
 }
 
 /**
- * Same-origin browser WebAuthn client for `rs-server`'s `/v1/auth/*` endpoints
+ * Same-origin browser WebAuthn client for `rs-auth`'s `/v1/auth/*` endpoints
  * (registration, login, multi-passkey management, and recovery ceremonies).
  */
 export class PasskeyClient {

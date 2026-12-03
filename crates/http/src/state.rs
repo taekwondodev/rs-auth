@@ -12,7 +12,7 @@ use crate::{
 
 /// Generic over the port implementations — `http` never names
 /// `infra_postgres::Repository` or `infra_jwt::{JwtCrypto, RedisSessionStore}`
-/// concretely. Only `rs-server`'s `main.rs` picks the concrete types and
+/// concretely. Only `rs-auth`'s `main.rs` picks the concrete types and
 /// monomorphizes.
 ///
 /// Immutable discovery payloads (`/.well-known/jwks.json` and

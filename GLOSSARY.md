@@ -1,4 +1,4 @@
-# rs-server
+# rs-auth
 
 Authentication service: WebAuthn passkey + JWT (EdDSA access, HS256 refresh) auth, built as a hexagonal-architecture Cargo workspace.
 

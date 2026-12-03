@@ -1,7 +1,7 @@
 import { createPkcePair, generateNonce, generateState } from "./pkce.ts";
 
 export interface OAuthClientConfig {
-  /** Base URL of the central `rs-server` instance (e.g. `https://auth.example.com`). */
+  /** Base URL of the central `rs-auth` instance (e.g. `https://auth.example.com`). */
   authBaseUrl: string;
   /** Registered OAuth 2.1 `client_id`. */
   clientId: string;
@@ -108,7 +108,7 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 /**
- * Builds an `rs-server` `/oauth/authorize` redirect URL with mandatory PKCE `S256`.
+ * Builds an `rs-auth` `/oauth/authorize` redirect URL with mandatory PKCE `S256`.
  */
 export function buildAuthorizeUrl(params: BuildAuthorizeUrlParams): string {
   const base = normalizeBaseUrl(params.authBaseUrl);
@@ -129,7 +129,7 @@ export function buildAuthorizeUrl(params: BuildAuthorizeUrlParams): string {
 }
 
 /**
- * Builds an `rs-server` `/oauth/logout` URL for OIDC RP-Initiated Logout.
+ * Builds an `rs-auth` `/oauth/logout` URL for OIDC RP-Initiated Logout.
  */
 export function buildLogoutUrl(params: BuildLogoutUrlParams): string {
   const base = normalizeBaseUrl(params.authBaseUrl);
@@ -231,7 +231,7 @@ export function parseCallbackParams(
 
 /**
  * Thin OAuth 2.1 PKCE (`S256`) client for browser, mobile WebView, or SPA apps
- * authenticating against `rs-server`.
+ * authenticating against `rs-auth`.
  */
 export class OAuthClient {
   private readonly authBaseUrl: string;

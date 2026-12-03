@@ -1,5 +1,5 @@
 //! HTTP request/response trace layer for axum routers.
-//! `init_tracing()` (pure process bootstrap) lives in the `rs-server` bin crate.
+//! `init_tracing()` (pure process bootstrap) lives in the `rs-auth` bin crate.
 use std::time::Duration;
 
 use axum::http::{Request, Response};

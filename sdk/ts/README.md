@@ -1,16 +1,16 @@
-# `@rs-server/auth-sdk`
+# `@rs-auth/sdk`
 
-Thin, zero-runtime-dependency TypeScript browser SDK for `rs-server`:
+Thin, zero-runtime-dependency TypeScript browser SDK for `rs-auth`:
 
 - **OAuth 2.1 + PKCE (`S256`)**: cryptographically random `code_verifier`, SHA-256 `code_challenge`, `state`/`nonce` helpers, `/oauth/authorize` URL builder, callback `state` validation, `/oauth/token` code exchange & refresh, `/oauth/revoke`, and `/oauth/logout` URL builder.
 - **Same-origin WebAuthn passkeys (`/v1/auth/*`)**: `base64url` <-> `ArrayBuffer` conversion helpers and `PasskeyClient` wrappers for registration, login, add/list/remove passkeys, and account recovery ceremonies.
 
 ## Drop-in Frontend Setup (OAuth 2.1 PKCE)
 
-Use `OAuthClient` from any web app on its own domain (`https://app.example.com`) talking to your central `rs-server` (`https://auth.example.com`):
+Use `OAuthClient` from any web app on its own domain (`https://app.example.com`) talking to your central `rs-auth` (`https://auth.example.com`):
 
 ```ts
-import { OAuthClient, parseCallbackParams } from "@rs-server/auth-sdk";
+import { OAuthClient, parseCallbackParams } from "@rs-auth/sdk";
 
 const oauth = new OAuthClient({
   authBaseUrl: "https://auth.example.com",
@@ -19,7 +19,7 @@ const oauth = new OAuthClient({
   postLogoutRedirectUri: "https://app.example.com/",
 });
 
-// 1. Start login (redirect user to central rs-server)
+// 1. Start login (redirect user to central rs-auth)
 export async function startLogin() {
   const req = await oauth.createAuthorizeRequest({ scope: "openid profile", nonce: true });
   sessionStorage.setItem("pkce_verifier", req.codeVerifier);
@@ -54,10 +54,10 @@ export async function logout(refreshToken: string, idToken?: string) {
 
 ## Same-Origin WebAuthn Passkey Ceremonies (`/v1/auth/*`)
 
-For the central auth frontend served on `auth.<domain>` (same origin as `rs-server`):
+For the central auth frontend served on `auth.<domain>` (same origin as `rs-auth`):
 
 ```ts
-import { PasskeyClient } from "@rs-server/auth-sdk";
+import { PasskeyClient } from "@rs-auth/sdk";
 
 const passkeys = new PasskeyClient();
 

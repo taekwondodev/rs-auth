@@ -1,8 +1,8 @@
 //! Stateless `EdDSA` and `ML-DSA` (`ML-DSA-44` / `ML-DSA-65`, FIPS 204 / RFC 9964)
 //! JWT and JWKS verifier for downstream Rust backends authenticating against
-//! `rs-server`.
+//! `rs-auth`.
 //!
-//! This crate has zero dependencies on `rs-server` internal crates. It fetches
+//! This crate has zero dependencies on `rs-auth` internal crates. It fetches
 //! and caches public keys (`OKP` / `Ed25519` and RFC 9964 `AKP` / `ML-DSA`)
 //! from `/.well-known/jwks.json`, verifies access tokens by strictly matching
 //! header `(kid, alg)` and `typ`, validates `iss`, `aud`, and `exp` using an

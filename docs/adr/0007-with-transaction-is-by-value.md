@@ -41,7 +41,7 @@ shape — the helper owns begin/commit/rollback and hands the closure a
    the unavoidable cost of usable transaction closures and matches the
    broader ecosystem (sqlx, diesel-async, tokio-postgres users all open and
    commit manually). The library doc-comment states the contract explicitly;
-   the two rs-server call sites (`complete_registration`,
+   the two rs-auth call sites (`complete_registration`,
    `remove_credential`) commit correctly.
 
 ## Rejected alternative
