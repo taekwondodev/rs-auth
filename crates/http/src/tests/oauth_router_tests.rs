@@ -23,7 +23,7 @@ use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
-use crate::{AppState, AuthHostConfig, CookieService, create_router};
+use crate::{AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_router};
 
 /// RFC 7636 Appendix B independent PKCE S256 test vector.
 const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -716,6 +716,7 @@ fn build_app() -> (
         jwt_service: Arc::clone(&jwt),
         cookie_service,
         auth_host,
+        ui_branding: Arc::new(UiBrandingConfig::default()),
         health_indicators: Vec::new(),
     });
     (router, repo, jwt, user, sso_cookie)
@@ -946,8 +947,8 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
     .await;
     assert_eq!(missing_pkce.status(), StatusCode::BAD_REQUEST);
 
-    // Missing SSO cookie -> 401.
-    let unauth = send(
+    // Missing SSO cookie: browser request redirects to /login with preserved authorize params (never mints a code).
+    let unauth_browser = send(
         &mut router,
         Request::builder()
             .method(Method::GET)
@@ -958,11 +959,67 @@ async fn owasp_rejects_unregistered_redirect_plain_missing_pkce_and_unauthentica
                 PKCE_CHALLENGE,
                 "st-4",
             ))
+            .header(header::ACCEPT, "text/html,application/xhtml+xml")
             .body(Body::empty())
             .unwrap(),
     )
     .await;
-    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(unauth_browser.status(), StatusCode::FOUND);
+    let login_loc = unauth_browser
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        login_loc.starts_with("/login?return_to="),
+        "location={login_loc}"
+    );
+    assert_eq!(
+        unauth_browser
+            .headers()
+            .get(header::REFERRER_POLICY)
+            .unwrap(),
+        "no-referrer"
+    );
+
+    // Missing SSO cookie with explicit JSON Accept header -> 401.
+    let unauth_json = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri(authorize_uri(
+                "public-web",
+                "https://web.example.com/callback",
+                "S256",
+                PKCE_CHALLENGE,
+                "st-4",
+            ))
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unauth_json.status(), StatusCode::UNAUTHORIZED);
+
+    // Invalid redirect_uri without SSO cookie still returns 400 (never redirects to /login).
+    let unauth_bad_uri = send(
+        &mut router,
+        Request::builder()
+            .method(Method::GET)
+            .uri(authorize_uri(
+                "public-web",
+                "https://evil.example.com/callback",
+                "S256",
+                PKCE_CHALLENGE,
+                "st-5",
+            ))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unauth_bad_uri.status(), StatusCode::BAD_REQUEST);
+    assert!(unauth_bad_uri.headers().get(header::LOCATION).is_none());
 }
 
 #[tokio::test]
@@ -1437,7 +1494,7 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
     assert!(set_cookie.contains("SameSite=Lax"), "cookie={set_cookie}");
     assert!(!set_cookie.contains("Domain="), "cookie={set_cookie}");
 
-    // Follow-up GET /oauth/authorize with the logged-out SSO cookie must fail with 401.
+    // Follow-up GET /oauth/authorize with the logged-out SSO cookie must redirect to /login and clear the stale cookie (never minting a code).
     let post_logout = send(
         &mut router,
         Request::builder()
@@ -1456,8 +1513,28 @@ async fn restricted_client_gating_confidential_basic_auth_revoke_and_logout() {
     .await;
     assert_eq!(
         post_logout.status(),
-        StatusCode::UNAUTHORIZED,
+        StatusCode::FOUND,
         "SSO session family must be revoked after valid logout"
+    );
+    let post_logout_loc = post_logout
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        post_logout_loc.starts_with("/login?return_to="),
+        "must redirect to /login, not callback: {post_logout_loc}"
+    );
+    let cleared_stale = post_logout
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("stale SSO cookie is cleared on redirect")
+        .to_str()
+        .unwrap();
+    assert!(
+        cleared_stale.starts_with("refresh_token=;") && cleared_stale.contains("Max-Age=-1"),
+        "cookie={cleared_stale}"
     );
 }
 

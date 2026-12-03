@@ -489,24 +489,40 @@ impl AuthRepository for Repository {
     async fn complete_registration(
         &self,
         user_id: UserId,
-        username: &str,
+        _username: &str,
         passkey: &Passkey,
         name: Option<&str>,
     ) -> Result<(), DomainError> {
-        let result: anyhow::Result<()> = self
+        let uid = user_id.into_inner();
+        let outcome: anyhow::Result<bool> = self
             .base
             .with_transaction("insert", "credentials", |mut client| async move {
                 let tx = client.transaction().await?;
+                // Serialize concurrent finish_register calls for the same user and
+                // atomically require status = 'pending' AND is_active = TRUE before
+                // enrolling the credential or activating the account.
+                tx.execute(queries::users::LOCK_BY_ID, &[&uid]).await?;
+                let activated = tx
+                    .execute(queries::users::ACTIVATE_PENDING, &[&uid])
+                    .await?;
+                if activated == 0 {
+                    return Ok(false);
+                }
                 Repository::create_credential(&tx, user_id, passkey, name).await?;
-                Repository::activate_user(&tx, username).await?;
+                tx.execute(
+                    queries::webauthn_sessions::DELETE_BY_USER_AND_PURPOSE,
+                    &[&uid, &"registration"],
+                )
+                .await?;
                 tx.commit().await?;
-                Ok::<(), anyhow::Error>(())
+                Ok::<bool, anyhow::Error>(true)
             })
             .await;
 
-        match result {
+        match outcome {
             Err(e) => Err(classify_write_error(e)),
-            Ok(()) => Ok(()),
+            Ok(true) => Ok(()),
+            Ok(false) => Err(DomainError::Conflict("Registration already completed")),
         }
     }
 

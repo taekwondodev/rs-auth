@@ -60,8 +60,11 @@ async fn serve() {
     let db_config = DbConfig::from_env();
     let db = db_config.create_pool();
 
-    // --- http: central auth host config (AUTH_PUBLIC_URL + WEBAUTHN_RP_ID) ---
+    // --- http: central auth host config (AUTH_PUBLIC_URL + WEBAUTHN_RP_ID) and Hosted UI branding ---
     let auth_host = Arc::new(http::AuthHostConfig::from_env());
+    let ui_branding = Arc::new(
+        http::UiBrandingConfig::from_env().expect("Invalid Hosted UI branding configuration"),
+    );
     let cors_layer = auth_host.create_cors_layer();
 
     // --- Webauthn: wired here since it fits neither infra crate cleanly ---
@@ -132,6 +135,7 @@ async fn serve() {
         jwt_service,
         cookie_service,
         auth_host,
+        ui_branding,
         health_indicators,
     };
 

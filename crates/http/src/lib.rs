@@ -9,9 +9,10 @@ pub mod middleware;
 pub mod oauth_handler;
 pub mod router;
 pub mod state;
+pub mod ui_handler;
 pub mod validation;
 
-pub use config::AuthHostConfig;
+pub use config::{AuthHostConfig, UiBrandingConfig};
 pub use cookie::CookieService;
 pub use error::{ErrorResponse, HttpError};
 pub use router::{create_internal_router, create_router};

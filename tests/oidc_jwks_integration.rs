@@ -17,7 +17,7 @@ use domain_auth::{
     RefreshTokenClaims, RegistrationOutcome, RotateSessionParams, SessionAudience, SigningAlg,
     TokenPair, User, UserId, WebAuthnSession,
 };
-use http::{AppState, AuthHostConfig, CookieService, create_router};
+use http::{AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_router};
 use infra_jwt::{JwtConfig, JwtCrypto};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -433,6 +433,7 @@ fn build_app_with_repo(
         jwt_service: Arc::clone(&jwt),
         cookie_service,
         auth_host,
+        ui_branding: Arc::new(UiBrandingConfig::default()),
         health_indicators: Vec::new(),
     });
     (router, repo, jwt)

@@ -15,7 +15,7 @@ use tower::Service;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
-use crate::{AppState, AuthHostConfig, CookieService, create_router};
+use crate::{AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_router};
 
 struct StubAuthRepository;
 
@@ -417,6 +417,7 @@ fn test_router() -> axum::Router {
         jwt_service: jwt,
         cookie_service,
         auth_host,
+        ui_branding: Arc::new(UiBrandingConfig::default()),
         health_indicators: Vec::new(),
     })
 }

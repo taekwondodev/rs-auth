@@ -17,7 +17,10 @@ use tower::Service;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
-use crate::{AppState, AuthHostConfig, CookieService, create_internal_router, create_router};
+use crate::{
+    AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_internal_router,
+    create_router,
+};
 
 const VALID_ADMIN_KEY: &str = "admin-test-key-with-at-least-32-bytes-of-entropy-01";
 const REVOKED_ADMIN_KEY: &str = "revoked-admin-test-key-with-at-least-32-bytes-02";
@@ -469,6 +472,7 @@ fn build_routers(
         jwt_service: Arc::clone(&jwt),
         cookie_service,
         auth_host,
+        ui_branding: Arc::new(UiBrandingConfig::default()),
         health_indicators: Vec::new(),
     };
 

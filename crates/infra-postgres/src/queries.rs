@@ -1,6 +1,7 @@
 pub mod users {
     pub const UPSERT: &str = include_str!("sql/users_upsert.sql");
     pub const UPDATE_STATUS_ACTIVE: &str = include_str!("sql/users_update_status_active.sql");
+    pub const ACTIVATE_PENDING: &str = include_str!("sql/users_activate_pending.sql");
     pub const SELECT_WITH_SESSION: &str = include_str!("sql/users_select_with_session.sql");
     pub const SELECT_WITH_SESSION_BY_ID: &str =
         include_str!("sql/users_select_with_session_by_id.sql");
@@ -26,6 +27,8 @@ pub mod credentials {
 pub mod webauthn_sessions {
     pub const INSERT: &str = include_str!("sql/webauthn_sessions_insert.sql");
     pub const DELETE_BY_ID: &str = include_str!("sql/webauthn_sessions_delete_by_id.sql");
+    pub const DELETE_BY_USER_AND_PURPOSE: &str =
+        include_str!("sql/webauthn_sessions_delete_by_user_and_purpose.sql");
     pub const DELETE_EXPIRED: &str = include_str!("sql/webauthn_sessions_delete_expired.sql");
 }
 

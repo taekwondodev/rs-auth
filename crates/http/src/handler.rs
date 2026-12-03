@@ -63,8 +63,8 @@ where
 
 /// Finish user registration
 ///
-/// Completes the WebAuthn registration process by verifying the client's credential
-/// and storing it in the database.
+/// Completes the WebAuthn registration process by verifying the client's credential,
+/// storing it in the database, and establishing the central SSO refresh cookie.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
     path = "/v1/auth/register/finish",
@@ -79,10 +79,11 @@ where
     )
 ))]
 pub async fn finish_register<R, J>(
+    jar: CookieJar,
     State(state): State<AppState<R, J>>,
     client: ClientContext,
     request: FinishRequest,
-) -> Result<MessageResponse, HttpError>
+) -> Result<(CookieJar, MessageResponse), HttpError>
 where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
@@ -90,9 +91,16 @@ where
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
 
-    let response = state.auth_service.finish_register(cmd).await;
-    metrics::track_registration_attempt(response.is_ok());
-    Ok(response?.into())
+    let result = state.auth_service.finish_register(cmd).await;
+    metrics::track_registration_attempt(result.is_ok());
+    let (response, refresh_token) = result?;
+
+    let cookie = state
+        .cookie_service
+        .create_refresh_token_cookie(&refresh_token);
+    let updated_jar = jar.add(cookie);
+
+    Ok((updated_jar, response.into()))
 }
 
 /// Begin user login

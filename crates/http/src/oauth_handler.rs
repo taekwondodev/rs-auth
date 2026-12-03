@@ -76,10 +76,13 @@ struct ResolvedClientCredentials {
 /// OAuth 2.1 Authorization Endpoint (`GET /oauth/authorize`).
 ///
 /// Validates `client_id`, exact-match `redirect_uri`, mandatory PKCE `S256`,
-/// and `state`. For an authenticated central SSO session, enforces
-/// `per-app-access` (`403 Forbidden` before minting any code for unlisted users
-/// on `restricted` clients), stores a 60s single-use code in Redis, and
-/// redirects (`302 Found`) to `redirect_uri?code=...&state=...`.
+/// and `state`. For unauthenticated browser requests with valid parameters,
+/// redirects (`302 Found`) to `/login?return_to=...` to establish the central
+/// SSO browser cookie and resume automatically. For an authenticated central
+/// SSO session, enforces `per-app-access` (`403 Forbidden` before minting any
+/// code for unlisted users on `restricted` clients), stores a 60s single-use
+/// code in Redis, and redirects (`302 Found`) to
+/// `redirect_uri?code=...&state=...`.
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
     path = "/oauth/authorize",
@@ -95,9 +98,9 @@ struct ResolvedClientCredentials {
         ("nonce" = Option<String>, Query, description = "Optional OIDC nonce echoed in id_token"),
     ),
     responses(
-        (status = 302, description = "Redirect to registered redirect_uri with code and state"),
+        (status = 302, description = "Redirect to /login (when unauthenticated) or registered redirect_uri with code and state"),
         (status = 400, description = "Invalid client_id, redirect_uri, PKCE, or state", body = crate::error::ErrorResponse),
-        (status = 401, description = "Central SSO session authentication required", body = crate::error::ErrorResponse),
+        (status = 401, description = "Central SSO session authentication required (JSON clients or disabled account)", body = crate::error::ErrorResponse),
         (status = 403, description = "User is not authorized for this restricted application", body = crate::error::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
@@ -105,6 +108,7 @@ struct ResolvedClientCredentials {
 ))]
 pub async fn authorize<R, J>(
     jar: CookieJar,
+    headers: HeaderMap,
     State(state): State<AppState<R, J>>,
     client: ClientContext,
     query: Result<Query<OAuthAuthorizeQuery>, QueryRejection>,
@@ -136,6 +140,7 @@ where
         .ok_or_else(|| HttpError::bad_request("state is required"))?;
 
     let sso_refresh_token = state.cookie_service.get_refresh_token_from_jar(&jar).ok();
+    let had_sso_cookie = sso_refresh_token.is_some();
 
     let cmd = OAuthAuthorizeCommand {
         response_type,
@@ -149,10 +154,45 @@ where
         sso_refresh_token,
         client,
     };
+    let canonical_authorize_path = build_canonical_authorize_path(&cmd);
 
     let result = state.auth_service.authorize_oauth(cmd).await;
     metrics::track_token_operation("oauth_authorize", result.is_ok());
-    let result = result?;
+
+    let result = match result {
+        Ok(res) => res,
+        Err(DomainError::Unauthorized(msg))
+            if msg != "Account disabled" && !wants_json(&headers) =>
+        {
+            let login_query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("return_to", &canonical_authorize_path)
+                .finish();
+            let login_location = format!("/login?{login_query}");
+            let location = HeaderValue::from_str(&login_location)
+                .map_err(|_| HttpError::bad_request("Invalid authorization parameters"))?;
+
+            let redirect = (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, location),
+                    (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                    (header::PRAGMA, HeaderValue::from_static("no-cache")),
+                    (
+                        header::REFERRER_POLICY,
+                        HeaderValue::from_static("no-referrer"),
+                    ),
+                ],
+            );
+
+            return if had_sso_cookie {
+                let updated_jar = jar.add(state.cookie_service.clear_refresh_token_cookie());
+                Ok((updated_jar, redirect).into_response())
+            } else {
+                Ok(redirect.into_response())
+            };
+        }
+        Err(err) => return Err(err.into()),
+    };
 
     let mut target = Url::parse(&result.redirect_uri)
         .map_err(|_| HttpError::bad_request("Invalid redirect_uri"))?;
@@ -763,4 +803,40 @@ fn oauth_error_response(
     }
 
     response
+}
+
+fn build_canonical_authorize_path(cmd: &OAuthAuthorizeCommand) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer
+        .append_pair("response_type", &cmd.response_type)
+        .append_pair("client_id", &cmd.client_id)
+        .append_pair("redirect_uri", &cmd.redirect_uri)
+        .append_pair("code_challenge", &cmd.code_challenge)
+        .append_pair("code_challenge_method", &cmd.code_challenge_method)
+        .append_pair("state", &cmd.state);
+    if let Some(scope) = cmd.scope.as_deref() {
+        serializer.append_pair("scope", scope);
+    }
+    if let Some(nonce) = cmd.nonce.as_deref() {
+        serializer.append_pair("nonce", nonce);
+    }
+    format!("/oauth/authorize?{}", serializer.finish())
+}
+
+fn wants_json(headers: &HeaderMap) -> bool {
+    let Some(accept) = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    !contains_ascii_ignore_case(accept, "text/html")
+        && contains_ascii_ignore_case(accept, "application/json")
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }

@@ -11,9 +11,10 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
     admin_handler, handler,
-    middleware::{metrics, tracing::http_trace_layer},
+    middleware::{metrics, tracing::http_trace_layer, ui_security},
     oauth_handler,
     state::AppState,
+    ui_handler,
 };
 
 #[cfg(feature = "openapi")]
@@ -82,6 +83,20 @@ where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
+    let ui_csp = ui_security::build_ui_csp(&state.ui_branding);
+    let ui_router = axum::Router::new()
+        .route("/login", get(ui_handler::login_page))
+        .route("/register", get(ui_handler::register_page))
+        .route("/recovery", get(ui_handler::recovery_page))
+        .route("/account/credentials", get(ui_handler::credentials_page))
+        .route("/assets/ui.css", get(ui_handler::ui_css))
+        .route("/assets/theme.css", get(ui_handler::theme_css))
+        .route("/assets/ui.js", get(ui_handler::ui_js))
+        .layer(axum::middleware::from_fn_with_state(
+            ui_csp,
+            ui_security::apply_ui_security_headers,
+        ));
+
     let router = axum::Router::new()
         .route("/v1/auth/register/begin", post(handler::begin_register))
         .route("/v1/auth/register/finish", post(handler::finish_register))
@@ -121,6 +136,7 @@ where
         .route("/oauth/token", post(oauth_handler::token))
         .route("/oauth/revoke", post(oauth_handler::revoke))
         .route("/oauth/logout", get(oauth_handler::logout))
+        .merge(ui_router)
         .with_state(state);
 
     #[cfg(feature = "openapi")]

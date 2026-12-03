@@ -91,7 +91,10 @@ where
         Ok((result, kind))
     }
 
-    pub async fn finish_register(&self, cmd: FinishCommand) -> Result<MessageResult, DomainError> {
+    pub async fn finish_register(
+        &self,
+        cmd: FinishCommand,
+    ) -> Result<(MessageResult, String), DomainError> {
         let (session_id, user, session) = self
             .get_user_and_session(&cmd.session_id, &cmd.username, "registration")
             .await?;
@@ -105,6 +108,17 @@ where
             }
             .emit();
             return Err(DomainError::Unauthorized("Account disabled"));
+        }
+
+        if user.status != "pending" {
+            SecurityEvent::AuthFailure {
+                user_id: user.id,
+                event: "registration",
+                reason: "registration already completed",
+                client: &cmd.client,
+            }
+            .emit();
+            return Err(DomainError::Conflict("Registration already completed"));
         }
 
         let passkey = self
@@ -129,9 +143,26 @@ where
         }
         .emit();
 
-        Ok(MessageResult {
-            message: "Registration completed successfully!",
-        })
+        let token_pair = self
+            .jwt_service
+            .generate_token_pair(user.id, &user.username);
+
+        self.jwt_service
+            .store_session(
+                user.id,
+                &token_pair.refresh_jti,
+                &token_pair.refresh_family_id,
+                SessionAudience::CentralSso,
+                token_pair.refresh_exp,
+            )
+            .await?;
+
+        Ok((
+            MessageResult {
+                message: "Registration completed successfully!",
+            },
+            token_pair.refresh_token,
+        ))
     }
 
     pub async fn begin_login(&self, cmd: BeginCommand) -> Result<BeginResult, DomainError> {
