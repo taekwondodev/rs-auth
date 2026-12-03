@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "domain-auth"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "domain-shared"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "uuid",
@@ -1280,7 +1280,17 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.0.0"
+version = "1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
+dependencies = [
+ "bytes",
+ "itoa",
+]
+
+[[package]]
+name = "http"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1303,16 +1313,6 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "webauthn-rs",
-]
-
-[[package]]
-name = "http"
-version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
-dependencies = [
- "bytes",
- "itoa",
 ]
 
 [[package]]
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "infra-jwt"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "infra-postgres"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2882,14 +2882,14 @@ dependencies = [
 
 [[package]]
 name = "rs-auth"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
  "chrono",
  "domain-auth",
- "http 1.0.0",
+ "http 2.0.0",
  "infra-jwt",
  "infra-postgres",
  "jsonwebtoken",
