@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 176" width="880" height="176" role="img" aria-labelledby="title desc">
+  <title id="title">What rs-auth gives you</title>
+  <desc id="desc">One account for every app: one passkey for web, mobile, and CLI, on any domain. No passwords: nothing to phish, and recovery codes cover lost devices. No auth code in your apps: redirect in, tokens out, and backends verify locally. Ready to run: login pages, OAuth endpoints, and an admin API.</desc>
+    <style>
+      svg { --frame: #151b23; --frame-line: #3d444d; --node: #0d1117; --line: #3d444d; --fg: #f0f6fc; --muted: #9198a1; --wire: #656c76; --accent: #6ea8fe; --accent-soft: rgba(110, 168, 254, 0.12); }
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: var(--fg); }
+      .frame { fill: var(--frame); stroke: var(--frame-line); }
+      .node { fill: var(--node); stroke: var(--line); }
+      .hub { fill: var(--node); stroke: var(--accent); stroke-width: 1.5; }
+      .group { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+      .rule { stroke: var(--frame-line); }
+      .title { font-size: 14px; font-weight: 600; }
+      .brand { font-size: 17px; font-weight: 700; }
+      .sub { font-size: 12px; fill: var(--muted); }
+      .body { font-size: 13px; fill: var(--muted); }
+      .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+      .pill { fill: var(--frame); stroke: var(--line); }
+      .pill-text { font-size: 11px; font-weight: 500; fill: var(--muted); }
+      .endpoint { font-size: 12px; fill: var(--accent); }
+      .wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
+      .wire-dashed { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-dasharray: 5 4; }
+      .arrowhead { fill: var(--wire); }
+      .icon { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .icon-accent { stroke: var(--accent); }
+      .dot { fill: var(--muted); }
+      .step { fill: var(--node); stroke: var(--accent); }
+      .step-text { font-size: 11px; font-weight: 700; fill: var(--accent); }
+      .chevron-disc { fill: var(--frame); stroke: var(--frame-line); }
+      .chevron { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .tile { fill: var(--accent-soft); }
+    </style>
+
+  <rect x="0.5" y="0.5" width="879" height="175" rx="12" class="frame"/>
+  <path d="M440.5 0.5 V175.5 M0.5 88.5 H879.5" class="rule"/>
+
+  <g transform="translate(24 28)">
+    <rect width="32" height="32" rx="8" class="tile"/>
+    <g class="icon icon-accent" transform="translate(6 6)">
+      <circle cx="10" cy="10" r="8.5"/>
+      <circle cx="10" cy="8" r="3"/>
+      <path d="M4.6 16.2 C6.2 13.6 13.8 13.6 15.4 16.2"/>
+    </g>
+    <text x="48" y="13" class="title">One account, every app</text>
+    <text x="48" y="32" class="body">One passkey for web, mobile, and CLI, on any domain.</text>
+  </g>
+
+  <g transform="translate(464 28)">
+    <rect width="32" height="32" rx="8" class="tile"/>
+    <g class="icon icon-accent" transform="translate(6 6)">
+      <rect x="1" y="5" width="18" height="10" rx="2.5"/>
+      <path d="M2 18 L18 2"/>
+    </g>
+    <g class="icon icon-accent" transform="translate(6 6)" style="stroke-width:2.2">
+      <path d="M6 10 h0.01 M10 10 h0.01 M14 10 h0.01"/>
+    </g>
+    <text x="48" y="13" class="title">No passwords</text>
+    <text x="48" y="32" class="body">Nothing to phish. Recovery codes cover lost devices.</text>
+  </g>
+
+  <g transform="translate(24 116)">
+    <rect width="32" height="32" rx="8" class="tile"/>
+    <g class="icon icon-accent" transform="translate(6 6)">
+      <path d="M6 5 L1 10 L6 15"/>
+      <path d="M14 5 L19 10 L14 15"/>
+      <path d="M11.5 3 L8.5 17"/>
+    </g>
+    <text x="48" y="13" class="title">No auth code in your apps</text>
+    <text x="48" y="32" class="body">Redirect in, tokens out. Backends verify locally.</text>
+  </g>
+
+  <g transform="translate(464 116)">
+    <rect width="32" height="32" rx="8" class="tile"/>
+    <g class="icon icon-accent" transform="translate(6 6)">
+      <path d="M10 1.5 L17.5 5.5 V14.5 L10 18.5 L2.5 14.5 V5.5 Z"/>
+      <path d="M2.5 5.5 L10 9.5 L17.5 5.5 M10 9.5 V18.5"/>
+    </g>
+    <text x="48" y="13" class="title">Ready to run</text>
+    <text x="48" y="32" class="body">Login pages, OAuth endpoints, and an admin API.</text>
+  </g>
+</svg>

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 160" width="880" height="160" role="img" aria-labelledby="title desc">
+  <title id="title">The rs-auth sign-in flow in four steps</title>
+  <desc id="desc">1. Redirect: your app sends the user to /oauth/authorize with a PKCE challenge. 2. Passkey: the user confirms on /login with Face ID, Touch ID, or a security key. 3. Exchange: your app swaps the one-time code at /oauth/token for access, ID, and refresh tokens. 4. Verify: backends cache the keys from /.well-known/jwks.json and verify tokens locally.</desc>
+    <style>
+      svg { --frame: #151b23; --frame-line: #3d444d; --node: #0d1117; --line: #3d444d; --fg: #f0f6fc; --muted: #9198a1; --wire: #656c76; --accent: #6ea8fe; --accent-soft: rgba(110, 168, 254, 0.12); }
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: var(--fg); }
+      .frame { fill: var(--frame); stroke: var(--frame-line); }
+      .node { fill: var(--node); stroke: var(--line); }
+      .hub { fill: var(--node); stroke: var(--accent); stroke-width: 1.5; }
+      .group { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+      .rule { stroke: var(--frame-line); }
+      .title { font-size: 14px; font-weight: 600; }
+      .brand { font-size: 17px; font-weight: 700; }
+      .sub { font-size: 12px; fill: var(--muted); }
+      .body { font-size: 13px; fill: var(--muted); }
+      .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+      .pill { fill: var(--frame); stroke: var(--line); }
+      .pill-text { font-size: 11px; font-weight: 500; fill: var(--muted); }
+      .endpoint { font-size: 12px; fill: var(--accent); }
+      .wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
+      .wire-dashed { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-dasharray: 5 4; }
+      .arrowhead { fill: var(--wire); }
+      .icon { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .icon-accent { stroke: var(--accent); }
+      .dot { fill: var(--muted); }
+      .step { fill: var(--node); stroke: var(--accent); }
+      .step-text { font-size: 11px; font-weight: 700; fill: var(--accent); }
+      .chevron-disc { fill: var(--frame); stroke: var(--frame-line); }
+      .chevron { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .tile { fill: var(--accent-soft); }
+    </style>
+
+  <rect x="0.5" y="0.5" width="879" height="159" rx="12" class="frame"/>
+  <path d="M220.5 0.5 V159.5 M440.5 0.5 V159.5 M660.5 0.5 V159.5" class="rule"/>
+
+  <g transform="translate(0 0)">
+    <circle cx="34" cy="40" r="10" class="step"/>
+    <text x="34" y="44" text-anchor="middle" class="step-text">1</text>
+    <text x="54" y="45" class="title">Redirect</text>
+    <rect x="24" y="64" width="132" height="24" rx="6" class="tile"/>
+    <text x="32" y="80" class="mono endpoint">/oauth/authorize</text>
+    <text x="24" y="114" class="body">Your app sends the user</text>
+    <text x="24" y="132" class="body">with a PKCE challenge.</text>
+  </g>
+
+  <g transform="translate(220 0)">
+    <circle cx="34" cy="40" r="10" class="step"/>
+    <text x="34" y="44" text-anchor="middle" class="step-text">2</text>
+    <text x="54" y="45" class="title">Passkey</text>
+    <rect x="24" y="64" width="60" height="24" rx="6" class="tile"/>
+    <text x="32" y="80" class="mono endpoint">/login</text>
+    <text x="24" y="114" class="body">Face ID, Touch ID, or a</text>
+    <text x="24" y="132" class="body">security key.</text>
+  </g>
+
+  <g transform="translate(440 0)">
+    <circle cx="34" cy="40" r="10" class="step"/>
+    <text x="34" y="44" text-anchor="middle" class="step-text">3</text>
+    <text x="54" y="45" class="title">Exchange</text>
+    <rect x="24" y="64" width="104" height="24" rx="6" class="tile"/>
+    <text x="32" y="80" class="mono endpoint">/oauth/token</text>
+    <text x="24" y="114" class="body">Swap the one-time code</text>
+    <text x="24" y="132" class="body">for access, ID, refresh.</text>
+  </g>
+
+  <g transform="translate(660 0)">
+    <circle cx="34" cy="40" r="10" class="step"/>
+    <text x="34" y="44" text-anchor="middle" class="step-text">4</text>
+    <text x="54" y="45" class="title">Verify</text>
+    <rect x="24" y="64" width="182" height="24" rx="6" class="tile"/>
+    <text x="32" y="80" class="mono endpoint">/.well-known/jwks.json</text>
+    <text x="24" y="114" class="body">Backends cache the keys</text>
+    <text x="24" y="132" class="body">and verify tokens locally.</text>
+  </g>
+
+  <circle cx="220.5" cy="40" r="11" class="chevron-disc"/>
+  <path d="M218.5 36 L222.5 40 L218.5 44" class="chevron"/>
+  <circle cx="440.5" cy="40" r="11" class="chevron-disc"/>
+  <path d="M438.5 36 L442.5 40 L438.5 44" class="chevron"/>
+  <circle cx="660.5" cy="40" r="11" class="chevron-disc"/>
+  <path d="M658.5 36 L662.5 40 L658.5 44" class="chevron"/>
+</svg>
