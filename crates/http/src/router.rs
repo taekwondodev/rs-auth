@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
@@ -11,7 +13,7 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
     admin_handler, handler,
-    middleware::{metrics, tracing::http_trace_layer, ui_security},
+    middleware::{csrf, metrics, tracing::http_trace_layer, ui_security},
     oauth_handler,
     state::AppState,
     ui_handler,
@@ -98,6 +100,15 @@ where
             ui_security::apply_ui_security_headers,
         ));
 
+    let expected_origin: Arc<str> = Arc::from(state.auth_host.issuer());
+    let cookie_post_router = axum::Router::new()
+        .route("/v1/auth/refresh", post(handler::refresh))
+        .route("/v1/auth/logout", post(handler::logout))
+        .layer(axum::middleware::from_fn_with_state(
+            expected_origin,
+            csrf::require_same_origin,
+        ));
+
     let router = axum::Router::new()
         .route("/v1/auth/register/begin", post(handler::begin_register))
         .route("/v1/auth/register/finish", post(handler::finish_register))
@@ -126,8 +137,6 @@ where
         )
         .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
         .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
-        .route("/v1/auth/refresh", post(handler::refresh))
-        .route("/v1/auth/logout", post(handler::logout))
         .route("/.well-known/jwks.json", get(handler::jwks))
         .route(
             "/.well-known/openid-configuration",
@@ -137,6 +146,7 @@ where
         .route("/oauth/token", post(oauth_handler::token))
         .route("/oauth/revoke", post(oauth_handler::revoke))
         .route("/oauth/logout", get(oauth_handler::logout))
+        .merge(cookie_post_router)
         .merge(ui_router)
         .with_state(state);
 

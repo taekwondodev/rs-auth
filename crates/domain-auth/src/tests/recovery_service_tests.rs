@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use domain_shared::UserId;
+use sha2::{Digest, Sha256};
 use webauthn_rs::prelude::Url;
 
 use crate::{
     AuthService, UserStore,
-    commands::{ManageRecoveryCodesCommand, VerifyRecoveryCodeCommand},
+    commands::{FinishCommand, ManageRecoveryCodesCommand, VerifyRecoveryCodeCommand},
     error::DomainError,
     recovery::{
         RecoveryCodeRecord, RecoveryLockout, RecoveryState,
@@ -302,4 +304,132 @@ async fn complete_recovery_invalidates_batch_and_allows_regeneration() {
     svc.generate_recovery_codes(cmd(user.id))
         .await
         .expect("regeneration after recovery succeeds");
+}
+
+/// Builds a valid WebAuthn `none` attestation credential for `localhost` /
+/// `http://localhost:8080` using the P-256 generator point `G` (COSE ES256),
+/// exercising the full `finish_recovery` path end-to-end.
+fn build_valid_registration_credential(challenge_b64: &str) -> serde_json::Value {
+    let cred_id = [0x42u8; 16];
+    let rp_id_hash = Sha256::digest(b"localhost");
+
+    // COSE_Key: {1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: G.x, -3: G.y}
+    let gx: [u8; 32] = [
+        0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40,
+        0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98,
+        0xc2, 0x96,
+    ];
+    let gy: [u8; 32] = [
+        0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e,
+        0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf,
+        0x51, 0xf5,
+    ];
+    let mut cose_key = Vec::with_capacity(77);
+    cose_key.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
+    cose_key.extend_from_slice(&gx);
+    cose_key.extend_from_slice(&[0x22, 0x58, 0x20]);
+    cose_key.extend_from_slice(&gy);
+
+    let mut auth_data = Vec::with_capacity(32 + 1 + 4 + 16 + 2 + cred_id.len() + cose_key.len());
+    auth_data.extend_from_slice(&rp_id_hash);
+    auth_data.push(0x45); // UP | UV | AT
+    auth_data.extend_from_slice(&0u32.to_be_bytes());
+    auth_data.extend_from_slice(&[0u8; 16]); // zero AAGUID
+    auth_data.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
+    auth_data.extend_from_slice(&cred_id);
+    auth_data.extend_from_slice(&cose_key);
+
+    // CBOR map: {"fmt": "none", "attStmt": {}, "authData": bstr(auth_data)}
+    let mut att_obj = Vec::with_capacity(32 + auth_data.len());
+    att_obj.push(0xa3);
+    att_obj.extend_from_slice(&[0x63, b'f', b'm', b't', 0x64, b'n', b'o', b'n', b'e']);
+    att_obj.extend_from_slice(&[0x67, b'a', b't', b't', b'S', b't', b'm', b't', 0xa0]);
+    att_obj.extend_from_slice(&[0x68, b'a', b'u', b't', b'h', b'D', b'a', b't', b'a']);
+    att_obj.push(0x58);
+    att_obj.push(u8::try_from(auth_data.len()).expect("auth_data fits in 1-byte CBOR length"));
+    att_obj.extend_from_slice(&auth_data);
+
+    let client_data = serde_json::json!({
+        "type": "webauthn.create",
+        "challenge": challenge_b64,
+        "origin": "http://localhost:8080",
+        "crossOrigin": false,
+    });
+    let client_data_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&client_data).unwrap());
+    let att_obj_b64 = URL_SAFE_NO_PAD.encode(&att_obj);
+    let cred_id_b64 = URL_SAFE_NO_PAD.encode(cred_id);
+
+    serde_json::json!({
+        "id": cred_id_b64,
+        "rawId": cred_id_b64,
+        "type": "public-key",
+        "response": {
+            "attestationObject": att_obj_b64,
+            "clientDataJSON": client_data_b64,
+        }
+    })
+}
+
+#[tokio::test]
+async fn finish_recovery_enrolls_passkey_invalidates_batch_and_revokes_active_sessions() {
+    let repo = Arc::new(InMemoryRepo::default());
+    let signer = Arc::new(FakeTokenSigner::default());
+    let sessions = Arc::new(InMemorySessionStore::default());
+    let svc = AuthService::new(
+        test_webauthn(),
+        Arc::clone(&repo),
+        Arc::clone(&signer),
+        Arc::clone(&sessions),
+    );
+
+    let user = repo.seed_user("alice", true);
+    let code = generate_recovery_codes(1)[0].clone();
+    repo.recovery
+        .lock()
+        .unwrap()
+        .insert(user.id, state_with_code(&code));
+
+    // Seed an active central SSO session belonging to a lost device.
+    let old_sso_refresh = sessions.issue_sso_cookie(signer.as_ref(), &user);
+
+    // 1. Begin recovery ceremony.
+    let (begin, _) = svc
+        .begin_recovery(VerifyRecoveryCodeCommand {
+            username: "alice".into(),
+            code,
+            client: ClientContext::default(),
+        })
+        .await
+        .expect("begin_recovery succeeds");
+    let challenge_b64 = begin.options["publicKey"]["challenge"]
+        .as_str()
+        .expect("WebAuthn challenge present");
+
+    // 2. Complete recovery with a valid WebAuthn attestation.
+    let credentials = build_valid_registration_credential(challenge_b64);
+    svc.finish_recovery(FinishCommand {
+        username: "alice".into(),
+        session_id: begin.session_id,
+        credentials,
+        name: Some("Replacement YubiKey".into()),
+        client: ClientContext::default(),
+    })
+    .await
+    .expect("finish_recovery succeeds");
+
+    // 3. Recovery batch is invalidated and new credential was enrolled.
+    assert!(repo.get_recovery_state(user.id).await.unwrap().is_none());
+    assert_eq!(repo.list_credentials(user.id).await.unwrap().len(), 1);
+
+    // 4. All active sessions for the recovered user were revoked (#21):
+    //    lost-device refresh token is immediately rejected.
+    assert!(
+        sessions.revoked_users.lock().unwrap().contains(&user.id),
+        "finish_recovery must call revoke_user_sessions"
+    );
+    let refresh_err = svc
+        .refresh(&old_sso_refresh, &ClientContext::default())
+        .await
+        .expect_err("lost-device session must not survive account recovery");
+    assert!(matches!(refresh_err, DomainError::Unauthorized(_)));
 }

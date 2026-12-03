@@ -191,8 +191,9 @@ where
     }
 
     /// Completes the recovery ceremony: verifies the re-registration
-    /// attestation, then atomically enrolls the fresh passkey and invalidates
-    /// the user's entire recovery-code batch.
+    /// attestation, atomically enrolls the fresh passkey and invalidates the
+    /// user's entire recovery-code batch, and revokes every active session so
+    /// lost-device refresh tokens cannot remain valid after recovery.
     pub async fn finish_recovery(&self, cmd: FinishCommand) -> Result<MessageResult, DomainError> {
         let (user, challenge) = self
             .consume_challenge_for_username(&cmd.session_id, &cmd.username, "recovery")
@@ -221,6 +222,8 @@ where
         self.auth_repo
             .complete_recovery(user.id, &user.username, &passkey, cmd.name.as_deref())
             .await?;
+
+        self.session_store.revoke_user_sessions(user.id).await?;
 
         SecurityEvent::RecoveryCodeUsed {
             user_id: user.id,

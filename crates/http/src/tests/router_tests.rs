@@ -117,6 +117,8 @@ async fn v1_auth_logout_sets_host_only_secure_httponly_lax_clear_cookie() {
     let req = Request::builder()
         .method(Method::POST)
         .uri("/v1/auth/logout")
+        .header(header::ORIGIN, "https://auth.example.com")
+        .header("sec-fetch-site", "same-origin")
         .body(Body::empty())
         .unwrap();
     let resp = send(&mut router, req).await;
@@ -136,6 +138,154 @@ async fn v1_auth_logout_sets_host_only_secure_httponly_lax_clear_cookie() {
         "cookie={set_cookie}"
     );
     assert!(!set_cookie.contains("Domain="), "cookie={set_cookie}");
+}
+
+#[tokio::test]
+async fn cookie_post_endpoints_enforce_same_origin_and_sec_fetch_site() {
+    let mut router = test_router();
+
+    for path in ["/v1/auth/refresh", "/v1/auth/logout"] {
+        // 1. Missing both Origin and Sec-Fetch-Site -> 403 Forbidden (fail-closed).
+        let missing = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::FORBIDDEN, "path={path}");
+
+        // 2. Sibling subdomain same-site POST (the exact SameSite=Lax CSRF vector) -> 403.
+        let sibling = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("sec-fetch-site", "same-site")
+                .header(header::ORIGIN, "https://app.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(sibling.status(), StatusCode::FORBIDDEN, "path={path}");
+
+        // 3. Sec-Fetch-Site: same-site / cross-site / none -> 403.
+        for bad_site in ["same-site", "cross-site", "none"] {
+            let resp = send(
+                &mut router,
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(path)
+                    .header("sec-fetch-site", bad_site)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "path={path}, site={bad_site}"
+            );
+        }
+
+        // 4. Origin: null or mismatched origin even with Sec-Fetch-Site: same-origin -> 403.
+        for bad_origin in [
+            "null",
+            "https://evil.example.com",
+            "http://auth.example.com",
+            "https://auth.example.com:8443",
+        ] {
+            let resp = send(
+                &mut router,
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(path)
+                    .header("sec-fetch-site", "same-origin")
+                    .header(header::ORIGIN, bad_origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "path={path}, origin={bad_origin}"
+            );
+        }
+
+        // 5. Duplicate Origin or Sec-Fetch-Site headers -> 403 (anti-smuggling).
+        let dup_origin = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header(header::ORIGIN, "https://auth.example.com")
+                .header(header::ORIGIN, "https://evil.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(dup_origin.status(), StatusCode::FORBIDDEN, "path={path}");
+
+        let dup_site = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("sec-fetch-site", "same-origin")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(dup_site.status(), StatusCode::FORBIDDEN, "path={path}");
+
+        // 6. Valid Origin alone, Sec-Fetch-Site: same-origin alone, or both -> allowed past guard.
+        let expected_non_403 = if path == "/v1/auth/logout" {
+            StatusCode::OK
+        } else {
+            StatusCode::UNAUTHORIZED
+        };
+
+        let origin_only = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header(header::ORIGIN, "https://auth.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(origin_only.status(), expected_non_403, "path={path}");
+
+        let site_only = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(site_only.status(), expected_non_403, "path={path}");
+
+        let both_valid = send(
+            &mut router,
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("sec-fetch-site", "same-origin")
+                .header(header::ORIGIN, "https://auth.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(both_valid.status(), expected_non_403, "path={path}");
+    }
 }
 
 #[tokio::test]

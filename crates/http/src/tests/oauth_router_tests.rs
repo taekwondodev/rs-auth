@@ -563,6 +563,7 @@ async fn owasp_auth_code_replay_and_cross_client_refresh_revoke_families() {
         Request::builder()
             .method(Method::POST)
             .uri("/v1/auth/refresh")
+            .header(header::ORIGIN, "https://auth.example.com")
             .header(header::COOKIE, format!("refresh_token={web_rt}"))
             .body(Body::empty())
             .unwrap(),

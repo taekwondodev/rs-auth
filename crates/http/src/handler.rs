@@ -489,6 +489,7 @@ where
     responses(
         (status = 200, description = "Refresh completed successfully!", body = TokenResponse),
         (status = 401, description = "Invalid or expired refresh token", body = crate::error::ErrorResponse),
+        (status = 403, description = "Cross-origin request rejected", body = crate::error::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
@@ -525,6 +526,7 @@ where
     tag = "Authentication",
     responses(
         (status = 200, description = "Logout completed successfully!", body = MessageResponse),
+        (status = 403, description = "Cross-origin request rejected", body = crate::error::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::error::ErrorResponse),
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )

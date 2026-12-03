@@ -48,15 +48,17 @@ offline-saveable fallback.
    no-hardware access), `RecoveryFailed`, all on the existing `SecurityEvent`
    tracing path.
 
-## Session revocation: a deliberate narrowing
+## Session revocation
 
-The original spec (grilling Q3) said "consuming a code revokes all active
-sessions". The implementation **invalidates the batch but does not revoke JWT
-sessions**, because ADR-0006 point 7 already establishes that removing a
-passkey does not revoke active sessions. A recovery re-enrolls a passkey — the
-same shape as passkey management — so it follows the same principle. The lockout
-state lives in Postgres precisely so a takeover attempt via recovery codes is
-throttled independently of any session state.
+Originally, the implementation invalidated the recovery-code batch without
+revoking active JWT sessions because no per-user session revocation primitive
+existed yet. Once `SessionStore::revoke_user_sessions(UserId)` was introduced,
+`AuthService::finish_recovery` was updated (issue `#21`) to revoke **all active
+sessions and refresh families** for the recovered user immediately after
+`complete_recovery` commits. Because account recovery explicitly signals that
+previous authenticators were lost and `finish_recovery` never mints tokens,
+revoking prior sessions closes the 24-hour refresh window on lost or stolen
+devices at zero hot-path cost.
 
 ## Atomic completion
 
