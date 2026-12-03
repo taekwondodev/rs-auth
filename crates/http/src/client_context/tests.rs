@@ -26,7 +26,10 @@ fn user_agent_missing() {
 #[test]
 fn user_agent_non_utf8_ignored() {
     let mut parts = make_parts(&[]);
-    parts.headers.insert(header::USER_AGENT, HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap());
+    parts.headers.insert(
+        header::USER_AGENT,
+        HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
+    );
     assert_eq!(extract_user_agent(&parts), None);
 }
 
@@ -44,7 +47,10 @@ mod connect_info {
         let addr = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 7), 51234));
         parts.extensions.insert(ConnectInfo(addr));
 
-        assert_eq!(extract_ip(&parts), Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7))));
+        assert_eq!(
+            extract_ip(&parts),
+            Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)))
+        );
     }
 
     #[test]
@@ -71,7 +77,10 @@ mod trusted_proxy {
     #[test]
     fn uses_x_real_ip_when_present() {
         let parts = make_parts(&[("x-real-ip", "198.51.100.1")]);
-        assert_eq!(extract_ip(&parts), Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1))));
+        assert_eq!(
+            extract_ip(&parts),
+            Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)))
+        );
     }
 
     #[test]

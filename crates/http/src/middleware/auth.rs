@@ -17,7 +17,9 @@ where
         parts: &mut Parts,
         state: &AppState<R, J>,
     ) -> Result<Self, Self::Rejection> {
-        let client = ClientContext::from_request_parts(parts, state).await.unwrap();
+        let client = ClientContext::from_request_parts(parts, state)
+            .await
+            .unwrap();
 
         let auth_header = extract_auth_header(parts).inspect_err(|_| {
             SecurityEvent::Unauthorized { client: &client }.emit();
@@ -56,13 +58,19 @@ where
         parts: &mut Parts,
         state: &AppState<R, J>,
     ) -> Result<Self, Self::Rejection> {
-        let client = ClientContext::from_request_parts(parts, state).await.unwrap();
+        let client = ClientContext::from_request_parts(parts, state)
+            .await
+            .unwrap();
         let claims = AccessTokenClaims::from_request_parts(parts, state).await?;
 
         match claims.role() {
             Some("admin") => Ok(AdminClaims(claims)),
             _ => {
-                SecurityEvent::AdminDenied { user_id: claims.sub, client: &client }.emit();
+                SecurityEvent::AdminDenied {
+                    user_id: claims.sub,
+                    client: &client,
+                }
+                .emit();
                 Err(HttpError::unauthorized("Admin access required"))
             }
         }

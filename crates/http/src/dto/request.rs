@@ -5,8 +5,8 @@ use utoipa::ToSchema;
 use crate::{
     impl_validated_json_request,
     validation::{
-        validate_json_credentials, validate_optional_credential_name, validate_recovery_code,
-        validate_role, validate_text, validate_username, Validatable,
+        Validatable, validate_json_credentials, validate_optional_credential_name,
+        validate_recovery_code, validate_role, validate_text, validate_username,
     },
 };
 
@@ -14,7 +14,10 @@ use crate::{
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BeginRequest {
-    #[cfg_attr(feature = "openapi", schema(example = "john_doe", min_length = 3, max_length = 64))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "john_doe", min_length = 3, max_length = 64)
+    )]
     pub username: Box<str>,
     #[cfg_attr(feature = "openapi", schema(example = "admin"))]
     pub role: Option<Box<str>>,
@@ -45,7 +48,10 @@ impl From<BeginRequest> for domain_auth::BeginCommand {
 pub struct FinishRequest {
     #[cfg_attr(feature = "openapi", schema(example = "john_doe"))]
     pub username: Box<str>,
-    #[cfg_attr(feature = "openapi", schema(example = "550e8400-e29b-41d4-a716-446655440000"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "550e8400-e29b-41d4-a716-446655440000")
+    )]
     pub session_id: Box<str>,
     #[cfg_attr(
         feature = "openapi",
@@ -88,9 +94,15 @@ impl_validated_json_request!(FinishRequest);
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryVerifyRequest {
-    #[cfg_attr(feature = "openapi", schema(example = "john_doe", min_length = 3, max_length = 64))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "john_doe", min_length = 3, max_length = 64)
+    )]
     pub username: Box<str>,
-    #[cfg_attr(feature = "openapi", schema(example = "7WkP2s9fB4qXcD6e", min_length = 16, max_length = 16))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "7WkP2s9fB4qXcD6e", min_length = 16, max_length = 16)
+    )]
     pub recovery_code: Box<str>,
 }
 
@@ -121,7 +133,10 @@ impl_validated_json_request!(RecoveryVerifyRequest);
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FinishCredentialRequest {
-    #[cfg_attr(feature = "openapi", schema(example = "550e8400-e29b-41d4-a716-446655440000"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "550e8400-e29b-41d4-a716-446655440000")
+    )]
     pub session_id: Box<str>,
     #[cfg_attr(
         feature = "openapi",

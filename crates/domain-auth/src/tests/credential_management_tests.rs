@@ -12,6 +12,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::{
+    UserId,
     commands::{
         AddCredentialCommand, BeginCommand, FinishAddCredentialCommand, RemoveCredentialCommand,
     },
@@ -20,7 +21,6 @@ use crate::{
     security_audit::ClientContext,
     service::AuthService,
     traits::{AuthRepository, JwtService, TokenPair},
-    UserId,
 };
 
 fn now() -> DateTime<Utc> {
@@ -111,7 +111,11 @@ impl MockAuthRepository {
 }
 
 impl AuthRepository for MockAuthRepository {
-    async fn create_user(&self, _username: &str, _role: Option<&str>) -> Result<RegistrationOutcome, DomainError> {
+    async fn create_user(
+        &self,
+        _username: &str,
+        _role: Option<&str>,
+    ) -> Result<RegistrationOutcome, DomainError> {
         let user = user(UserId::new(Uuid::new_v4()));
         if *self.resume.lock().unwrap() {
             Ok(RegistrationOutcome::Resumed(user))
@@ -212,7 +216,11 @@ impl AuthRepository for MockAuthRepository {
         Ok(())
     }
 
-    async fn update_credential(&self, _cred_id: &[u8], _new_counter: u32) -> Result<(), DomainError> {
+    async fn update_credential(
+        &self,
+        _cred_id: &[u8],
+        _new_counter: u32,
+    ) -> Result<(), DomainError> {
         unimplemented!("not exercised by management-flow tests")
     }
 
@@ -265,7 +273,12 @@ impl AuthRepository for MockAuthRepository {
 struct MockJwtService;
 
 impl JwtService for MockJwtService {
-    fn generate_token_pair(&self, _user_id: UserId, _username: &str, _role: Option<&str>) -> TokenPair {
+    fn generate_token_pair(
+        &self,
+        _user_id: UserId,
+        _username: &str,
+        _role: Option<&str>,
+    ) -> TokenPair {
         unimplemented!()
     }
 
@@ -294,7 +307,12 @@ impl JwtService for MockJwtService {
         unimplemented!()
     }
 
-    async fn store_session(&self, _jti: &str, _family_id: &str, _exp: i64) -> Result<(), DomainError> {
+    async fn store_session(
+        &self,
+        _jti: &str,
+        _family_id: &str,
+        _exp: i64,
+    ) -> Result<(), DomainError> {
         unimplemented!()
     }
 
@@ -312,11 +330,7 @@ impl JwtService for MockJwtService {
 }
 
 fn service(repo: MockAuthRepository) -> AuthService<MockAuthRepository, MockJwtService> {
-    AuthService::new(
-        test_webauthn(),
-        Arc::new(repo),
-        Arc::new(MockJwtService),
-    )
+    AuthService::new(test_webauthn(), Arc::new(repo), Arc::new(MockJwtService))
 }
 
 // ---------------------------------------------------------------------------

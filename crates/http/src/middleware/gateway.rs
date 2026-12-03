@@ -1,6 +1,5 @@
 #![cfg_attr(not(feature = "strict"), allow(dead_code))]
 
-
 use axum::{
     extract::{FromRequestParts, Request, State},
     http::{HeaderName, HeaderValue, StatusCode},
@@ -34,12 +33,18 @@ where
     strip_forwarded_headers(&mut req);
 
     let (mut parts, body) = req.into_parts();
-    let client = ClientContext::from_request_parts(&mut parts, &state).await.unwrap();
+    let client = ClientContext::from_request_parts(&mut parts, &state)
+        .await
+        .unwrap();
     let claims = AccessTokenClaims::from_request_parts(&mut parts, &state).await?;
     let mut req = Request::from_parts(parts, body);
 
     inject_identity_headers(&mut req, &claims)?;
-    SecurityEvent::GatewayForward { user_id: *claims.sub(), client: &client }.emit();
+    SecurityEvent::GatewayForward {
+        user_id: *claims.sub(),
+        client: &client,
+    }
+    .emit();
 
     Ok(next.run(req).await)
 }

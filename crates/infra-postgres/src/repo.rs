@@ -6,8 +6,8 @@ use std::pin::Pin;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use domain_auth::{
-    AuthRepository, Credential, DomainError, RegistrationOutcome, RecoveryCodeRecord,
-    RecoveryLockout, RecoveryState, User, UserId,
+    AuthRepository, Credential, DomainError, RecoveryCodeRecord, RecoveryLockout, RecoveryState,
+    RegistrationOutcome, User, UserId,
 };
 use rs_repository_utils::{
     BaseRepository, CircuitBreaker, FromRow, HealthIndicator, RepositoryError, ServiceHealth,
@@ -78,12 +78,20 @@ pub struct Repository {
 impl Repository {
     pub fn new(db: Pool, circuit_breaker: Arc<CircuitBreaker>) -> Self {
         Self {
-            base: BaseRepository::new(db, circuit_breaker, domain_auth::metrics::prometheus_observer()),
+            base: BaseRepository::new(
+                db,
+                circuit_breaker,
+                domain_auth::metrics::prometheus_observer(),
+            ),
         }
     }
 
-    async fn activate_user(tx: &tokio_postgres::Transaction<'_>, username: &str) -> anyhow::Result<()> {
-        tx.execute(queries::users::UPDATE_STATUS_ACTIVE, &[&username]).await?;
+    async fn activate_user(
+        tx: &tokio_postgres::Transaction<'_>,
+        username: &str,
+    ) -> anyhow::Result<()> {
+        tx.execute(queries::users::UPDATE_STATUS_ACTIVE, &[&username])
+            .await?;
         Ok(())
     }
 
@@ -97,7 +105,12 @@ impl Repository {
         let user_id = user_id.into_inner();
         tx.execute(
             queries::credentials::INSERT,
-            &[&passkey.cred_id().as_slice(), &user_id, &passkey_json, &name],
+            &[
+                &passkey.cred_id().as_slice(),
+                &user_id,
+                &passkey_json,
+                &name,
+            ],
         )
         .await?;
         Ok(())
@@ -137,7 +150,9 @@ impl AuthRepository for Repository {
             .base
             .execute_with_circuit_breaker("insert", "users", |db| async move {
                 let client = db.get().await?;
-                let row = client.query_one(queries::users::UPSERT, &[&username, &role]).await?;
+                let row = client
+                    .query_one(queries::users::UPSERT, &[&username, &role])
+                    .await?;
                 let conflicted: bool = row.try_get("conflicted")?;
                 let user: User = UserRow::from_row(&row)?.into();
                 Ok::<_, anyhow::Error>((conflicted, user))
@@ -176,7 +191,8 @@ impl AuthRepository for Repository {
                 let mapped = match row {
                     Some(row) => {
                         let user: User = UserRow::from_row(&row)?.into();
-                        let session: domain_auth::WebAuthnSession = WebAuthnSessionRow::from_row(&row)?.into();
+                        let session: domain_auth::WebAuthnSession =
+                            WebAuthnSessionRow::from_row(&row)?.into();
                         Some((user, session))
                     }
                     None => None,
@@ -317,7 +333,12 @@ impl AuthRepository for Repository {
                 client
                     .execute(
                         queries::credentials::INSERT_OWNED_ACTIVE,
-                        &[&passkey.cred_id().as_slice(), &user_id, &passkey_json, &name],
+                        &[
+                            &passkey.cred_id().as_slice(),
+                            &user_id,
+                            &passkey_json,
+                            &name,
+                        ],
                     )
                     .await
                     .map_err(Into::into)
@@ -331,11 +352,7 @@ impl AuthRepository for Repository {
         }
     }
 
-    async fn remove_credential(
-        &self,
-        user_id: UserId,
-        cred_id: &[u8],
-    ) -> Result<(), DomainError> {
+    async fn remove_credential(&self, user_id: UserId, cred_id: &[u8]) -> Result<(), DomainError> {
         let outcome: anyhow::Result<RemoveOutcome> = self
             .base
             .with_transaction("delete", "credentials", |mut client| async move {
@@ -406,7 +423,9 @@ impl AuthRepository for Repository {
                 let client = db.get().await?;
                 let expire_at = chrono::Utc::now() + chrono::Duration::seconds(60);
 
-                client.execute(queries::webauthn_sessions::DELETE_EXPIRED, &[]).await?;
+                client
+                    .execute(queries::webauthn_sessions::DELETE_EXPIRED, &[])
+                    .await?;
 
                 let row = client
                     .query_one(
@@ -426,7 +445,9 @@ impl AuthRepository for Repository {
             .base
             .execute_with_circuit_breaker("delete", "webauthn_sessions", |db| async move {
                 let client = db.get().await?;
-                let result = client.execute(queries::webauthn_sessions::DELETE_BY_ID, &[&id]).await?;
+                let result = client
+                    .execute(queries::webauthn_sessions::DELETE_BY_ID, &[&id])
+                    .await?;
                 Ok::<_, anyhow::Error>(result)
             })
             .await
@@ -502,12 +523,7 @@ impl AuthRepository for Repository {
                 for code in codes {
                     tx.execute(
                         rc_queries::INSERT,
-                        &[
-                            &user_id,
-                            &(code.position as i32),
-                            &code.salt,
-                            &code.hash,
-                        ],
+                        &[&user_id, &(code.position as i32), &code.salt, &code.hash],
                     )
                     .await?;
                 }

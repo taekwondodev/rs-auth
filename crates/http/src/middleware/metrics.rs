@@ -87,7 +87,10 @@ pub async fn metrics_handler() -> impl IntoResponse {
 
     match encoder.encode_to_string(&metric_families) {
         Ok(metrics) => (StatusCode::OK, metrics),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, String::from("Failed to encode metrics")),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            String::from("Failed to encode metrics"),
+        ),
     }
 }
 
@@ -111,7 +114,9 @@ pub fn track_login_attempt(success: bool) {
 
 pub fn track_token_operation(operation: &str, success: bool) {
     let status = if success { "success" } else { "failure" };
-    TOKEN_OPERATIONS.with_label_values(&[operation, status]).inc();
+    TOKEN_OPERATIONS
+        .with_label_values(&[operation, status])
+        .inc();
 }
 
 pub fn track_health_check(success: bool) {
@@ -121,10 +126,14 @@ pub fn track_health_check(success: bool) {
 
 pub fn track_credential_operation(operation: &str, success: bool) {
     let status = if success { "success" } else { "failure" };
-    CREDENTIAL_OPERATIONS.with_label_values(&[operation, status]).inc();
+    CREDENTIAL_OPERATIONS
+        .with_label_values(&[operation, status])
+        .inc();
 }
 
 pub fn track_recovery_operation(operation: &str, success: bool) {
     let status = if success { "success" } else { "failure" };
-    RECOVERY_OPERATIONS.with_label_values(&[operation, status]).inc();
+    RECOVERY_OPERATIONS
+        .with_label_values(&[operation, status])
+        .inc();
 }

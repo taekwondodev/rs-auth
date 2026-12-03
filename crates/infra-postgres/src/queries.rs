@@ -6,7 +6,8 @@ pub mod users {
         include_str!("sql/users_select_with_session_by_id.sql");
     pub const SELECT_ACTIVE_WITH_CREDENTIALS: &str =
         include_str!("sql/users_select_active_with_credentials.sql");
-    pub const SELECT_ACTIVE_BY_USERNAME: &str = include_str!("sql/users_select_active_by_username.sql");
+    pub const SELECT_ACTIVE_BY_USERNAME: &str =
+        include_str!("sql/users_select_active_by_username.sql");
     pub const LOCK_BY_ID: &str = include_str!("sql/users_lock_by_id.sql");
 }
 

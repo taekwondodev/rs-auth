@@ -94,12 +94,16 @@ impl JwtCrypto {
     /// session/family lookup. `Jwt::validate_refresh` (in `service.rs`) layers
     /// the redis session check + reuse-detection revocation on top, since
     /// that needs the full `Jwt` (crypto + redis), not just `JwtCrypto`.
-    pub(crate) fn decode_refresh_unchecked(&self, token: &str) -> Result<RefreshTokenClaims, DomainError> {
+    pub(crate) fn decode_refresh_unchecked(
+        &self,
+        token: &str,
+    ) -> Result<RefreshTokenClaims, DomainError> {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&[&self.audience]);
-        let token_data = decode::<RefreshTokenClaims>(token, &self.refresh_decoding_key, &validation)
-            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        let token_data =
+            decode::<RefreshTokenClaims>(token, &self.refresh_decoding_key, &validation)
+                .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
         Ok(token_data.claims)
     }
 }

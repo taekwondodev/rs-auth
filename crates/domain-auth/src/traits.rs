@@ -1,6 +1,6 @@
-use std::future::Future;
 use chrono::{DateTime, Utc};
 use domain_shared::UserId;
+use std::future::Future;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
@@ -128,7 +128,8 @@ pub trait AuthRepository: Send + Sync {
 }
 
 pub trait JwtService: Send + Sync {
-    fn generate_token_pair(&self, user_id: UserId, username: &str, role: Option<&str>) -> TokenPair;
+    fn generate_token_pair(&self, user_id: UserId, username: &str, role: Option<&str>)
+    -> TokenPair;
 
     fn generate_token_pair_with_family(
         &self,
@@ -164,7 +165,10 @@ pub trait JwtService: Send + Sync {
         family_id: &str,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
-    fn revoke_family(&self, family_id: &str) -> impl Future<Output = Result<(), DomainError>> + Send;
+    fn revoke_family(
+        &self,
+        family_id: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 
 /// Pure data — the pair of tokens produced by a login/refresh. Owned by

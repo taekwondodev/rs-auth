@@ -10,6 +10,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::{
+    UserId,
     commands::{ManageRecoveryCodesCommand, VerifyRecoveryCodeCommand},
     error::DomainError,
     model::{Credential, RegistrationOutcome, User, WebAuthnSession},
@@ -18,7 +19,6 @@ use crate::{
     security_audit::ClientContext,
     service::AuthService,
     traits::{AuthRepository, JwtService, TokenPair},
-    UserId,
 };
 
 fn now() -> DateTime<Utc> {
@@ -135,7 +135,11 @@ impl MockAuthRepository {
 }
 
 impl AuthRepository for MockAuthRepository {
-    async fn create_user(&self, _username: &str, _role: Option<&str>) -> Result<RegistrationOutcome, DomainError> {
+    async fn create_user(
+        &self,
+        _username: &str,
+        _role: Option<&str>,
+    ) -> Result<RegistrationOutcome, DomainError> {
         unimplemented!("not exercised by recovery tests")
     }
 
@@ -205,7 +209,11 @@ impl AuthRepository for MockAuthRepository {
         unimplemented!("not exercised by recovery tests")
     }
 
-    async fn update_credential(&self, _cred_id: &[u8], _new_counter: u32) -> Result<(), DomainError> {
+    async fn update_credential(
+        &self,
+        _cred_id: &[u8],
+        _new_counter: u32,
+    ) -> Result<(), DomainError> {
         unimplemented!("not exercised by recovery tests")
     }
 
@@ -272,7 +280,12 @@ impl AuthRepository for MockAuthRepository {
 struct MockJwtService;
 
 impl JwtService for MockJwtService {
-    fn generate_token_pair(&self, _user_id: UserId, _username: &str, _role: Option<&str>) -> TokenPair {
+    fn generate_token_pair(
+        &self,
+        _user_id: UserId,
+        _username: &str,
+        _role: Option<&str>,
+    ) -> TokenPair {
         unimplemented!()
     }
 
@@ -301,7 +314,12 @@ impl JwtService for MockJwtService {
         unimplemented!()
     }
 
-    async fn store_session(&self, _jti: &str, _family_id: &str, _exp: i64) -> Result<(), DomainError> {
+    async fn store_session(
+        &self,
+        _jti: &str,
+        _family_id: &str,
+        _exp: i64,
+    ) -> Result<(), DomainError> {
         unimplemented!()
     }
 
@@ -320,13 +338,12 @@ impl JwtService for MockJwtService {
 
 fn service(
     repo: MockAuthRepository,
-) -> (AuthService<MockAuthRepository, MockJwtService>, Arc<MockAuthRepository>) {
+) -> (
+    AuthService<MockAuthRepository, MockJwtService>,
+    Arc<MockAuthRepository>,
+) {
     let repo = Arc::new(repo);
-    let svc = AuthService::new(
-        test_webauthn(),
-        Arc::clone(&repo),
-        Arc::new(MockJwtService),
-    );
+    let svc = AuthService::new(test_webauthn(), Arc::clone(&repo), Arc::new(MockJwtService));
     (svc, repo)
 }
 
@@ -365,7 +382,12 @@ async fn generate_returns_batch_and_stores_hashed_records() {
     assert_eq!(stored.codes.len(), 10);
     // The plaintext was never stored: hashes differ from any code.
     for rec in &stored.codes {
-        assert!(!result.codes.iter().any(|c| c.as_bytes() == rec.hash.as_slice()));
+        assert!(
+            !result
+                .codes
+                .iter()
+                .any(|c| c.as_bytes() == rec.hash.as_slice())
+        );
     }
 }
 
@@ -566,7 +588,10 @@ async fn verify_success_clears_attempt_counter() {
     .expect("correct code succeeds after failures");
 
     let state = repo_arc.get_recovery_state(uid()).await.unwrap().unwrap();
-    assert_eq!(state.lockout.attempts, 0, "success clears the attempt counter");
+    assert_eq!(
+        state.lockout.attempts, 0,
+        "success clears the attempt counter"
+    );
 }
 
 // ---------------------------------------------------------------------------

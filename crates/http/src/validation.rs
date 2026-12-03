@@ -65,10 +65,17 @@ pub fn validate_username(username: &str) -> Result<(), HttpError> {
         )));
     }
     if username.trim().len() < 3 {
-        return Err(HttpError::bad_request("Username must be at least 3 characters"));
+        return Err(HttpError::bad_request(
+            "Username must be at least 3 characters",
+        ));
     }
-    if !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(HttpError::bad_request("Username contains invalid characters"));
+    if !username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(HttpError::bad_request(
+            "Username contains invalid characters",
+        ));
     }
     Ok(())
 }
@@ -79,7 +86,9 @@ pub fn validate_role(role: &str) -> Result<(), HttpError> {
         return Err(HttpError::bad_request("Role cannot be empty"));
     }
     if role.len() > MAX_ROLE_LEN {
-        return Err(HttpError::bad_request(format!("Role must be at most {MAX_ROLE_LEN} characters")));
+        return Err(HttpError::bad_request(format!(
+            "Role must be at most {MAX_ROLE_LEN} characters"
+        )));
     }
     if !role.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(HttpError::bad_request("Role contains invalid characters"));
@@ -118,7 +127,9 @@ pub fn validate_recovery_code(code: &str) -> Result<(), HttpError> {
     }
     const ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
     if !code.chars().all(|c| ALPHABET.contains(c)) {
-        return Err(HttpError::bad_request("Recovery code contains invalid characters"));
+        return Err(HttpError::bad_request(
+            "Recovery code contains invalid characters",
+        ));
     }
     Ok(())
 }

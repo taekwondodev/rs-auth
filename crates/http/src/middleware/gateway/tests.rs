@@ -67,14 +67,20 @@ fn inject_sets_x_user_id_from_sub() {
     let sub = Uuid::new_v4();
     let mut req = make_request(&[]);
     inject_identity_headers(&mut req, &claims(sub, Some("user"))).unwrap();
-    assert_eq!(req.headers().get(X_USER_ID).unwrap().to_str().unwrap(), sub.to_string());
+    assert_eq!(
+        req.headers().get(X_USER_ID).unwrap().to_str().unwrap(),
+        sub.to_string()
+    );
 }
 
 #[test]
 fn inject_sets_x_user_role_when_present() {
     let mut req = make_request(&[]);
     inject_identity_headers(&mut req, &claims(Uuid::new_v4(), Some("admin"))).unwrap();
-    assert_eq!(req.headers().get(X_USER_ROLE).unwrap().to_str().unwrap(), "admin");
+    assert_eq!(
+        req.headers().get(X_USER_ROLE).unwrap().to_str().unwrap(),
+        "admin"
+    );
 }
 
 // OWASP Info Disclosure: absent role must not produce empty header downstream
@@ -92,7 +98,10 @@ fn inject_omits_x_user_role_when_none() {
 fn inject_overwrites_residual_role_with_real_role() {
     let mut req = make_request(&[(X_USER_ROLE, "admin")]);
     inject_identity_headers(&mut req, &claims(Uuid::new_v4(), Some("user"))).unwrap();
-    assert_eq!(req.headers().get(X_USER_ROLE).unwrap().to_str().unwrap(), "user");
+    assert_eq!(
+        req.headers().get(X_USER_ROLE).unwrap().to_str().unwrap(),
+        "user"
+    );
 }
 
 #[test]
@@ -100,5 +109,8 @@ fn inject_overwrites_residual_user_id_with_real_sub() {
     let real_sub = Uuid::new_v4();
     let mut req = make_request(&[(X_USER_ID, "00000000-0000-0000-0000-000000000000")]);
     inject_identity_headers(&mut req, &claims(real_sub, None)).unwrap();
-    assert_eq!(req.headers().get(X_USER_ID).unwrap().to_str().unwrap(), real_sub.to_string());
+    assert_eq!(
+        req.headers().get(X_USER_ID).unwrap().to_str().unwrap(),
+        real_sub.to_string()
+    );
 }

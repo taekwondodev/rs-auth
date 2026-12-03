@@ -38,10 +38,22 @@ pub struct Jwt {
 }
 
 impl Jwt {
-    pub fn new(jwt_config: &JwtConfig, conn_manager: ConnectionManager, circuit_breaker: Arc<CircuitBreaker>) -> Self {
+    pub fn new(
+        jwt_config: &JwtConfig,
+        conn_manager: ConnectionManager,
+        circuit_breaker: Arc<CircuitBreaker>,
+    ) -> Self {
         Self {
-            crypto: JwtCrypto::from_secret(jwt_config.as_bytes(), jwt_config.issuer(), jwt_config.audience()),
-            base: BaseRedisRepository::new(conn_manager, circuit_breaker, domain_auth::metrics::prometheus_observer()),
+            crypto: JwtCrypto::from_secret(
+                jwt_config.as_bytes(),
+                jwt_config.issuer(),
+                jwt_config.audience(),
+            ),
+            base: BaseRedisRepository::new(
+                conn_manager,
+                circuit_breaker,
+                domain_auth::metrics::prometheus_observer(),
+            ),
         }
     }
 
@@ -105,7 +117,12 @@ impl HealthIndicator for Jwt {
 }
 
 impl JwtService for Jwt {
-    fn generate_token_pair(&self, user_id: UserId, username: &str, role: Option<&str>) -> TokenPair {
+    fn generate_token_pair(
+        &self,
+        user_id: UserId,
+        username: &str,
+        role: Option<&str>,
+    ) -> TokenPair {
         self.build_token_pair(user_id, username, role, None)
     }
 
@@ -124,9 +141,16 @@ impl JwtService for Jwt {
         token: &str,
         client: &ClientContext,
     ) -> Result<RefreshTokenClaims, DomainError> {
-        let claims = self.crypto.decode_refresh_unchecked(token).inspect_err(|_| {
-            SecurityEvent::TokenRejected { reason: "invalid or expired refresh token", client }.emit();
-        })?;
+        let claims = self
+            .crypto
+            .decode_refresh_unchecked(token)
+            .inspect_err(|_| {
+                SecurityEvent::TokenRejected {
+                    reason: "invalid or expired refresh token",
+                    client,
+                }
+                .emit();
+            })?;
 
         match self.validate_session(claims.jti()).await {
             Ok(()) => Ok(claims),
@@ -138,7 +162,9 @@ impl JwtService for Jwt {
                 }
                 .emit();
                 let _ = self.revoke_family(claims.family_id()).await;
-                Err(DomainError::Unauthorized("Session not found or token reused"))
+                Err(DomainError::Unauthorized(
+                    "Session not found or token reused",
+                ))
             }
         }
     }

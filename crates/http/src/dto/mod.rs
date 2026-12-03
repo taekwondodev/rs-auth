@@ -1,9 +1,7 @@
 pub mod request;
 pub mod response;
 
-pub use request::{
-    BeginRequest, FinishCredentialRequest, FinishRequest, RecoveryVerifyRequest,
-};
+pub use request::{BeginRequest, FinishCredentialRequest, FinishRequest, RecoveryVerifyRequest};
 pub use response::{
     BeginResponse, CredentialResponse, HealthChecks, HealthResponse, HealthStatus, MessageResponse,
     RecoveryCodesResponse, ServiceHealth, TokenResponse,

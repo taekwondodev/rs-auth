@@ -1,4 +1,3 @@
-
 use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post},
@@ -73,15 +72,27 @@ where
         .route("/auth/register/finish", post(handler::finish_register))
         .route("/auth/login/begin", post(handler::begin_login))
         .route("/auth/login/finish", post(handler::finish_login))
-        .route("/auth/credentials/begin", post(handler::begin_add_credential))
-        .route("/auth/credentials/finish", post(handler::finish_add_credential))
+        .route(
+            "/auth/credentials/begin",
+            post(handler::begin_add_credential),
+        )
+        .route(
+            "/auth/credentials/finish",
+            post(handler::finish_add_credential),
+        )
         .route("/auth/credentials", get(handler::list_credentials))
         .route(
             "/auth/credentials/{cred_id}",
             delete(handler::remove_credential),
         )
-        .route("/auth/recovery/generate", post(handler::generate_recovery_codes))
-        .route("/auth/recovery/rotate", post(handler::rotate_recovery_codes))
+        .route(
+            "/auth/recovery/generate",
+            post(handler::generate_recovery_codes),
+        )
+        .route(
+            "/auth/recovery/rotate",
+            post(handler::rotate_recovery_codes),
+        )
         .route("/auth/recovery/begin", post(handler::begin_recovery))
         .route("/auth/recovery/finish", post(handler::finish_recovery))
         .route("/auth/refresh", post(handler::refresh))
@@ -105,15 +116,27 @@ where
         .route("/auth/register/finish", post(handler::finish_register))
         .route("/auth/login/begin", post(handler::begin_login))
         .route("/auth/login/finish", post(handler::finish_login))
-        .route("/auth/credentials/begin", post(handler::begin_add_credential))
-        .route("/auth/credentials/finish", post(handler::finish_add_credential))
+        .route(
+            "/auth/credentials/begin",
+            post(handler::begin_add_credential),
+        )
+        .route(
+            "/auth/credentials/finish",
+            post(handler::finish_add_credential),
+        )
         .route("/auth/credentials", get(handler::list_credentials))
         .route(
             "/auth/credentials/{cred_id}",
             delete(handler::remove_credential),
         )
-        .route("/auth/recovery/generate", post(handler::generate_recovery_codes))
-        .route("/auth/recovery/rotate", post(handler::rotate_recovery_codes))
+        .route(
+            "/auth/recovery/generate",
+            post(handler::generate_recovery_codes),
+        )
+        .route(
+            "/auth/recovery/rotate",
+            post(handler::rotate_recovery_codes),
+        )
         .route("/auth/recovery/begin", post(handler::begin_recovery))
         .route("/auth/recovery/finish", post(handler::finish_recovery))
         .route("/auth/refresh", post(handler::refresh))
@@ -136,7 +159,10 @@ where
     #[cfg(feature = "gateway")]
     let router = router.merge(
         axum::Router::new()
-            .route("/*path", axum::routing::any(crate::middleware::gateway::proxy_stub))
+            .route(
+                "/*path",
+                axum::routing::any(crate::middleware::gateway::proxy_stub),
+            )
             .layer(axum::middleware::from_fn_with_state(
                 state,
                 crate::middleware::gateway::inject_user_headers,

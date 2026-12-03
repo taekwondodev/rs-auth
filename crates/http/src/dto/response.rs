@@ -13,13 +13,19 @@ pub struct BeginResponse {
         schema(example = json!({"challenge": "Y2hhbGxlbmdl", "rp": {"name": "Example", "id": "example.com"}}))
     )]
     pub options: serde_json::Value,
-    #[cfg_attr(feature = "openapi", schema(example = "550e8400-e29b-41d4-a716-446655440000"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "550e8400-e29b-41d4-a716-446655440000")
+    )]
     pub session_id: Box<str>,
 }
 
 impl From<domain_auth::BeginResult> for BeginResponse {
     fn from(r: domain_auth::BeginResult) -> Self {
-        Self { options: r.options, session_id: r.session_id }
+        Self {
+            options: r.options,
+            session_id: r.session_id,
+        }
     }
 }
 
@@ -32,7 +38,10 @@ impl IntoResponse for BeginResponse {
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct MessageResponse {
-    #[cfg_attr(feature = "openapi", schema(example = "Operation completed successfully"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "Operation completed successfully")
+    )]
     pub message: Cow<'static, str>,
 }
 
@@ -80,14 +89,19 @@ pub struct TokenResponse {
     pub message: Cow<'static, str>,
     #[cfg_attr(
         feature = "openapi",
-        schema(example = "v4.public.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ")
+        schema(
+            example = "v4.public.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ"
+        )
     )]
     pub access_token: Box<str>,
 }
 
 impl From<domain_auth::TokenResult> for TokenResponse {
     fn from(r: domain_auth::TokenResult) -> Self {
-        Self { message: r.message, access_token: r.access_token }
+        Self {
+            message: r.message,
+            access_token: r.access_token,
+        }
     }
 }
 
@@ -160,7 +174,10 @@ impl HealthResponse {
 
         Self {
             timestamp: chrono::Utc::now().to_rfc3339().into_boxed_str(),
-            checks: HealthChecks { database: database.into(), redis: redis.into() },
+            checks: HealthChecks {
+                database: database.into(),
+                redis: redis.into(),
+            },
         }
     }
 }
@@ -191,7 +208,11 @@ pub struct ServiceHealth {
 
 impl From<rs_repository_utils::ServiceHealth> for ServiceHealth {
     fn from(s: rs_repository_utils::ServiceHealth) -> Self {
-        Self { status: s.status.into(), message: s.message, response_time_ms: s.response_time_ms }
+        Self {
+            status: s.status.into(),
+            message: s.message,
+            response_time_ms: s.response_time_ms,
+        }
     }
 }
 

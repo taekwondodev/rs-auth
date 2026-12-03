@@ -24,12 +24,19 @@ where
         parts: &mut Parts,
         _state: &AppState<R, J>,
     ) -> Result<Self, Self::Rejection> {
-        Ok(ClientContext { ip: extract_ip(parts), user_agent: extract_user_agent(parts) })
+        Ok(ClientContext {
+            ip: extract_ip(parts),
+            user_agent: extract_user_agent(parts),
+        })
     }
 }
 
 pub(crate) fn extract_user_agent(parts: &Parts) -> Option<Box<str>> {
-    parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(Box::from)
+    parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(Box::from)
 }
 
 #[cfg(feature = "gateway")]
@@ -46,7 +53,10 @@ pub(crate) fn extract_ip(parts: &Parts) -> Option<std::net::IpAddr> {
     use axum::extract::ConnectInfo;
     use std::net::SocketAddr;
 
-    parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip())
+    parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip())
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use domain_auth::{Credential, RecoveryCodeRecord, RecoveryLockout, RecoveryState, User, WebAuthnSession};
+use domain_auth::{
+    Credential, RecoveryCodeRecord, RecoveryLockout, RecoveryState, User, WebAuthnSession,
+};
 use rs_repository_utils::{FromRow, RepositoryError};
 use uuid::Uuid;
 
@@ -21,7 +23,9 @@ impl FromRow for UserRow {
         Ok(UserRow {
             id: row.try_get("id")?,
             username: row.try_get::<_, String>("username")?.into_boxed_str(),
-            role: row.try_get::<_, Option<String>>("role")?.map(String::into_boxed_str),
+            role: row
+                .try_get::<_, Option<String>>("role")?
+                .map(String::into_boxed_str),
             status: row.try_get::<_, String>("status")?.into_boxed_str(),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,

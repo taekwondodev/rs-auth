@@ -316,7 +316,10 @@ fn test_begin_request_username_space_rejected() {
 #[test]
 fn test_begin_request_username_valid_chars() {
     for username in ["john_doe", "John-Doe", "user123", "a-b_c"] {
-        let request = BeginRequest { username: (*username).into(), role: None };
+        let request = BeginRequest {
+            username: (*username).into(),
+            role: None,
+        };
         assert!(request.validate().is_ok(), "Expected valid: {username}");
     }
 }
@@ -431,7 +434,10 @@ fn test_finish_credential_request_rejects_empty_name() {
         "credentials": {"id": "AQID", "rawId": "AQID", "type": "public-key"},
         "name": "  "
     }));
-    assert!(matches!(req.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+    assert!(matches!(
+        req.validate(),
+        Err(HttpError(DomainError::BadRequest(_)))
+    ));
 }
 
 #[test]
@@ -441,7 +447,10 @@ fn test_finish_credential_request_rejects_too_long_name() {
         "credentials": {"id": "AQID", "rawId": "AQID", "type": "public-key"},
         "name": "x".repeat(65)
     }));
-    assert!(matches!(req.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+    assert!(matches!(
+        req.validate(),
+        Err(HttpError(DomainError::BadRequest(_)))
+    ));
 }
 
 #[test]
@@ -475,7 +484,10 @@ fn test_finish_request_with_invalid_name_rejected() {
         credentials: serde_json::json!({"id": "AQID", "rawId": "AQID", "type": "public-key"}),
         name: Some("x".repeat(65).into()),
     };
-    assert!(matches!(request.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+    assert!(matches!(
+        request.validate(),
+        Err(HttpError(DomainError::BadRequest(_)))
+    ));
 }
 
 #[test]
@@ -495,7 +507,10 @@ fn test_recovery_verify_request_rejects_wrong_code_length() {
             username: "john_doe".into(),
             recovery_code: bad.into(),
         };
-        assert!(matches!(request.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+        assert!(matches!(
+            request.validate(),
+            Err(HttpError(DomainError::BadRequest(_)))
+        ));
     }
 }
 
@@ -506,7 +521,10 @@ fn test_recovery_verify_request_rejects_invalid_characters() {
         username: "john_doe".into(),
         recovery_code: "0O1Il2s9fB4qXcD6".into(),
     };
-    assert!(matches!(request.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+    assert!(matches!(
+        request.validate(),
+        Err(HttpError(DomainError::BadRequest(_)))
+    ));
 }
 
 #[test]
@@ -515,7 +533,10 @@ fn test_recovery_verify_request_rejects_bad_username() {
         username: "jo".into(), // < 3 chars
         recovery_code: "7WkP2s9fB4qXcD6e".into(),
     };
-    assert!(matches!(request.validate(), Err(HttpError(DomainError::BadRequest(_)))));
+    assert!(matches!(
+        request.validate(),
+        Err(HttpError(DomainError::BadRequest(_)))
+    ));
 }
 
 #[test]

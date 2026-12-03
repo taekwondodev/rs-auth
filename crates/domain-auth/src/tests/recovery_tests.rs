@@ -5,9 +5,7 @@
 //! verification. Expected values are independent of the implementation's
 //! internal reasoning (fixed character sets, structural assertions).
 
-use crate::recovery::crypto::{
-    generate_recovery_codes, generate_salt, hash_code, verify_code,
-};
+use crate::recovery::crypto::{generate_recovery_codes, generate_salt, hash_code, verify_code};
 use crate::recovery::{CODE_LENGTH, CODES_PER_BATCH};
 
 #[test]
@@ -49,7 +47,10 @@ fn verify_rejects_wrong_code_and_wrong_salt() {
     let salt = generate_salt();
     let hash = hash_code(&correct, &salt);
 
-    assert!(!verify_code("AAAAAAAAAAAAAAAA", &salt, &hash), "wrong code rejected");
+    assert!(
+        !verify_code("AAAAAAAAAAAAAAAA", &salt, &hash),
+        "wrong code rejected"
+    );
     assert!(
         !verify_code(&correct, &[0u8; 16], &hash),
         "wrong salt yields a different hash"

@@ -124,6 +124,8 @@ impl RefreshTokenClaims {
 
     fn generate_jti() -> Box<str> {
         let uuid = Uuid::new_v4();
-        BASE64_URL_SAFE_NO_PAD.encode(uuid.as_bytes()).into_boxed_str()
+        BASE64_URL_SAFE_NO_PAD
+            .encode(uuid.as_bytes())
+            .into_boxed_str()
     }
 }

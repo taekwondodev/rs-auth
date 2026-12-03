@@ -47,8 +47,12 @@ impl JwtConfig {
 
         Self {
             secret_key,
-            issuer: env::var("JWT_ISSUER").expect("JWT_ISSUER must be set").into_boxed_str(),
-            audience: env::var("JWT_AUDIENCE").expect("JWT_AUDIENCE must be set").into_boxed_str(),
+            issuer: env::var("JWT_ISSUER")
+                .expect("JWT_ISSUER must be set")
+                .into_boxed_str(),
+            audience: env::var("JWT_AUDIENCE")
+                .expect("JWT_AUDIENCE must be set")
+                .into_boxed_str(),
         }
     }
 

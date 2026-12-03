@@ -30,7 +30,9 @@ impl ServerConfig {
 /// Prometheus).
 pub async fn start_servers(public_app: Router, internal_app: Router, config: &ServerConfig) {
     let public_listener = TcpListener::bind(&*config.bind_addr).await.unwrap();
-    let internal_listener = TcpListener::bind(&*config.internal_bind_addr).await.unwrap();
+    let internal_listener = TcpListener::bind(&*config.internal_bind_addr)
+        .await
+        .unwrap();
 
     tracing::info!("Server listening on http://{}", config.bind_addr);
 

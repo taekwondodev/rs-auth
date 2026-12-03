@@ -23,7 +23,8 @@ async fn main() {
 
     // --- Webauthn: wired here since it fits neither infra crate cleanly ---
     let webauthn_config = webauthn::WebAuthnConfig::from_env();
-    let webauthn = webauthn_config.create_webauthn(origin_config.rp_id(), origin_config.rp_origin());
+    let webauthn =
+        webauthn_config.create_webauthn(origin_config.rp_id(), origin_config.rp_origin());
 
     // --- infra-jwt: redis connection manager + jwt secret/issuer/audience ---
     let redis_config = RedisConfig::from_env();

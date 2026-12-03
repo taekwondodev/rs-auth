@@ -1,4 +1,3 @@
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
@@ -161,7 +160,9 @@ where
     metrics::track_login_attempt(result.is_ok());
     let (response, refresh_token) = result?;
 
-    let cookie = state.cookie_service.create_refresh_token_cookie(&refresh_token);
+    let cookie = state
+        .cookie_service
+        .create_refresh_token_cookie(&refresh_token);
     let updated_jar = jar.add(cookie);
 
     Ok((updated_jar, response.into()))
@@ -267,7 +268,12 @@ where
 {
     let response = state.auth_service.list_credentials(claims.sub).await;
     metrics::track_credential_operation("list", response.is_ok());
-    Ok(Json(response?.into_iter().map(CredentialResponse::from).collect()))
+    Ok(Json(
+        response?
+            .into_iter()
+            .map(CredentialResponse::from)
+            .collect(),
+    ))
 }
 
 /// Remove one of the authenticated user's passkeys.
@@ -478,7 +484,9 @@ where
     metrics::track_token_operation("refresh", result.is_ok());
     let (response, new_refresh_token) = result?;
 
-    let cookie = state.cookie_service.create_refresh_token_cookie(&new_refresh_token);
+    let cookie = state
+        .cookie_service
+        .create_refresh_token_cookie(&new_refresh_token);
     let updated_jar = jar.add(cookie);
 
     Ok((updated_jar, response.into()))
@@ -506,7 +514,10 @@ where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
-    let refresh_token = state.cookie_service.get_refresh_token_from_jar(&jar).unwrap_or_default();
+    let refresh_token = state
+        .cookie_service
+        .get_refresh_token_from_jar(&jar)
+        .unwrap_or_default();
     let response = state.auth_service.logout(&refresh_token, &client).await;
     metrics::track_token_operation("logout", response.is_ok());
 
@@ -538,6 +549,10 @@ where
     let healthy = report.is_healthy();
     metrics::track_health_check(healthy);
 
-    let status = if healthy { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    let status = if healthy {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
     (status, HealthResponse::from_report(report))
 }

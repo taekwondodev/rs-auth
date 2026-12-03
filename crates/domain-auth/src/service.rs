@@ -83,7 +83,13 @@ where
             .await?;
 
         let passkey = self
-            .verify_registration_attestation(&user, session.data, cmd.credentials, "registration", &cmd.client)
+            .verify_registration_attestation(
+                &user,
+                session.data,
+                cmd.credentials,
+                "registration",
+                &cmd.client,
+            )
             .await?;
 
         self.auth_repo
@@ -187,8 +193,13 @@ where
         cmd: AddCredentialCommand,
     ) -> Result<BeginResult, DomainError> {
         let exclude_credentials = self.existing_credential_ids(cmd.user_id).await?;
-        self.begin_passkey_ceremony(cmd.user_id, &cmd.username, "credential_add", exclude_credentials)
-            .await
+        self.begin_passkey_ceremony(
+            cmd.user_id,
+            &cmd.username,
+            "credential_add",
+            exclude_credentials,
+        )
+        .await
     }
 
     pub async fn finish_add_credential(
@@ -200,7 +211,13 @@ where
             .await?;
 
         let passkey = self
-            .verify_registration_attestation(&user, session.data, cmd.credentials, "credential_add", &cmd.client)
+            .verify_registration_attestation(
+                &user,
+                session.data,
+                cmd.credentials,
+                "credential_add",
+                &cmd.client,
+            )
             .await?;
 
         self.auth_repo
@@ -416,7 +433,10 @@ where
     /// window instead of re-triggering a flat 30s lock.
     fn lockout_duration(attempts: u32) -> chrono::Duration {
         let beyond_threshold = attempts.saturating_sub(LOCKOUT_THRESHOLD);
-        let secs = 30u32.checked_shl(beyond_threshold).unwrap_or(u32::MAX).min(3600);
+        let secs = 30u32
+            .checked_shl(beyond_threshold)
+            .unwrap_or(u32::MAX)
+            .min(3600);
         chrono::Duration::seconds(secs as i64)
     }
 
@@ -442,16 +462,19 @@ where
     /// the user's entire recovery-code batch (every remaining code is consumed
     /// in the same transaction). The user's recovery state is reset to a clean
     /// slate so they can generate a fresh batch afterwards.
-    pub async fn finish_recovery(
-        &self,
-        cmd: FinishCommand,
-    ) -> Result<MessageResult, DomainError> {
+    pub async fn finish_recovery(&self, cmd: FinishCommand) -> Result<MessageResult, DomainError> {
         let (session_id, user, session) = self
             .get_user_and_session(&cmd.session_id, &cmd.username, "recovery")
             .await?;
 
         let passkey = self
-            .verify_registration_attestation(&user, session.data, cmd.credentials, "recovery", &cmd.client)
+            .verify_registration_attestation(
+                &user,
+                session.data,
+                cmd.credentials,
+                "recovery",
+                &cmd.client,
+            )
             .await?;
 
         // Atomic: enroll the passkey + consume every remaining code + reset
@@ -477,7 +500,10 @@ where
         refresh_token: &str,
         client: &ClientContext,
     ) -> Result<(TokenResult, Box<str>), DomainError> {
-        let claims = self.jwt_service.validate_refresh(refresh_token, client).await?;
+        let claims = self
+            .jwt_service
+            .validate_refresh(refresh_token, client)
+            .await?;
 
         self.jwt_service
             .revoke_session(claims.jti(), claims.family_id())
@@ -518,7 +544,11 @@ where
             });
         }
 
-        match self.jwt_service.validate_refresh(refresh_token, client).await {
+        match self
+            .jwt_service
+            .validate_refresh(refresh_token, client)
+            .await
+        {
             Ok(claims) => {
                 self.jwt_service
                     .revoke_session(claims.jti(), claims.family_id())

@@ -4,7 +4,10 @@ use domain_auth::DomainError;
 #[derive(serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ErrorResponse {
-    #[cfg_attr(feature = "openapi", schema(example = "username must be at least 3 characters"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "username must be at least 3 characters")
+    )]
     pub message: Box<str>,
 }
 
@@ -46,11 +49,17 @@ impl IntoResponse for HttpError {
         let (status, client_message): (StatusCode, Box<str>) = match self.0 {
             DomainError::Internal(e) => {
                 tracing::error!(error = %e, "internal error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error".into())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error".into(),
+                )
             }
             DomainError::ServiceUnavailable(msg) => {
                 tracing::warn!(error = %msg, "service degraded");
-                (StatusCode::SERVICE_UNAVAILABLE, "Service temporarily unavailable".into())
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Service temporarily unavailable".into(),
+                )
             }
             DomainError::Unauthorized(msg) => {
                 tracing::warn!(error = %msg, "unauthorized");
@@ -60,6 +69,12 @@ impl IntoResponse for HttpError {
             DomainError::Conflict(msg) => (StatusCode::CONFLICT, msg.into()),
             DomainError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.into_boxed_str()),
         };
-        (status, Json(ErrorResponse { message: client_message })).into_response()
+        (
+            status,
+            Json(ErrorResponse {
+                message: client_message,
+            }),
+        )
+            .into_response()
     }
 }

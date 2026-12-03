@@ -19,53 +19,106 @@ pub struct ClientContext {
 /// so it lives in `domain-auth` and is shared by both `http` (auth extractors,
 /// gateway middleware) and `domain_auth::AuthService` itself.
 pub enum SecurityEvent<'a> {
-    AuthSuccess { user_id: UserId, event: &'a str, client: &'a ClientContext },
-    AuthFailure { user_id: UserId, event: &'a str, reason: &'a str, client: &'a ClientContext },
-    TokenRejected { reason: &'a str, client: &'a ClientContext },
+    AuthSuccess {
+        user_id: UserId,
+        event: &'a str,
+        client: &'a ClientContext,
+    },
+    AuthFailure {
+        user_id: UserId,
+        event: &'a str,
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
+    TokenRejected {
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
     /// A crypto-valid refresh token whose `jti` is missing from the Redis
     /// whitelist — either a harmless resubmit of an already-rotated token, or
     /// a replayed stolen token. Can't tell which from this signal alone, so
     /// `revoke_family` kills the whole chain either way; this event is what
     /// makes that decision visible for forensics.
-    TokenReused { user_id: UserId, family_id: &'a str, client: &'a ClientContext },
-    Unauthorized { client: &'a ClientContext },
+    TokenReused {
+        user_id: UserId,
+        family_id: &'a str,
+        client: &'a ClientContext,
+    },
+    Unauthorized {
+        client: &'a ClientContext,
+    },
     #[cfg_attr(not(feature = "strict"), allow(dead_code))]
-    AdminDenied { user_id: UserId, client: &'a ClientContext },
+    AdminDenied {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     /// An authenticated user added a new passkey to their account. Distinct
     /// from `AuthSuccess { event: "registration" }` — this is a credential
     /// management action on an already-active account, not a first registration.
-    CredentialAdded { user_id: UserId, client: &'a ClientContext },
+    CredentialAdded {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     /// An authenticated user removed one of their passkeys.
-    CredentialRemoved { user_id: UserId, client: &'a ClientContext },
+    CredentialRemoved {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     /// A user generated or rotated their recovery-code batch. The batch is
     /// shown exactly once and never logged, so this event only records that a
     /// new batch exists (setup or rotation).
-    RecoveryCodeGenerated { user_id: UserId, client: &'a ClientContext },
+    RecoveryCodeGenerated {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     /// A successful account recovery: the user presented a valid recovery code
     /// and re-enrolled a passkey. High priority — this is a no-hardware access
     /// to the account.
-    RecoveryCodeUsed { user_id: UserId, client: &'a ClientContext },
+    RecoveryCodeUsed {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
     /// A failed recovery-code verification, or the anti-brute-force lockout
     /// tripping. Every failed attempt and every lockout is audited.
-    RecoveryFailed { user_id: UserId, reason: &'a str, client: &'a ClientContext },
+    RecoveryFailed {
+        user_id: UserId,
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
     #[cfg(feature = "gateway")]
     #[cfg_attr(not(feature = "strict"), allow(dead_code))]
-    GatewayForward { user_id: UserId, client: &'a ClientContext },
+    GatewayForward {
+        user_id: UserId,
+        client: &'a ClientContext,
+    },
 }
 
 impl SecurityEvent<'_> {
     pub fn emit(&self) {
         match self {
-            Self::AuthSuccess { user_id, event, client } => {
+            Self::AuthSuccess {
+                user_id,
+                event,
+                client,
+            } => {
                 tracing::info!(security = true, %user_id, event, ip = ?client.ip, user_agent = ?client.user_agent, "auth.success")
             }
-            Self::AuthFailure { user_id, event, reason, client } => {
+            Self::AuthFailure {
+                user_id,
+                event,
+                reason,
+                client,
+            } => {
                 tracing::warn!(security = true, %user_id, event, reason, ip = ?client.ip, user_agent = ?client.user_agent, "auth.failure")
             }
             Self::TokenRejected { reason, client } => {
                 tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "token.rejected")
             }
-            Self::TokenReused { user_id, family_id, client } => {
+            Self::TokenReused {
+                user_id,
+                family_id,
+                client,
+            } => {
                 tracing::error!(security = true, %user_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "token.reused")
             }
             Self::Unauthorized { client } => {
@@ -86,7 +139,11 @@ impl SecurityEvent<'_> {
             Self::RecoveryCodeUsed { user_id, client } => {
                 tracing::error!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.code_used")
             }
-            Self::RecoveryFailed { user_id, reason, client } => {
+            Self::RecoveryFailed {
+                user_id,
+                reason,
+                client,
+            } => {
                 tracing::warn!(security = true, %user_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.failed")
             }
             #[cfg(feature = "gateway")]

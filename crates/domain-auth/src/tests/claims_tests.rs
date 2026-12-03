@@ -2,8 +2,8 @@
 //! behavior (to_token/validate roundtrips, tampering, wrong issuer/audience,
 //! expiry, cross-algorithm rejection) moved to `infra_jwt`'s test suite along
 //! with `JwtCrypto`.
-use std::time::Duration;
 use domain_shared::UserId;
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::claims::{AccessTokenClaims, RefreshTokenClaims};
