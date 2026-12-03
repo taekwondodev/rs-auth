@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" width="200" alt="A pair of fogged glasses being wiped clean">
+</p>
+
 # Rust Backend Template
 
 A production-ready Rust backend template featuring Type-Driven Design, hexagonal architecture, and comprehensive observability. Built with Axum, PostgreSQL, and Redis. Ships as a WebAuthn passkey + JWT authentication service.
