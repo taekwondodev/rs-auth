@@ -44,9 +44,9 @@ This template embodies **Type-Driven Design (TyDD)** principles:
 - **Comprehensive Tests**: Service layer and domain type testing strategy
 
 ### Security
-- **WebAuthn Passkeys**: Passwordless authentication. A user holds **multiple credentials** managed via `/auth/credentials/*` — add, list, and remove behind a Bearer access token (identity from the token, never the request body). `excludeCredentials` prevents enrolling the same authenticator twice, and removing the last remaining credential is refused (409) to avoid a permanent lockout.
-- **Account Recovery Codes**: A user who loses every authenticator is not locked out. A batch of **10 high-entropy, single-use recovery codes** (Google/Microsoft/GitHub pattern) can be generated/rotated from `/auth/recovery/generate` and `/auth/recovery/rotate` (authenticated, 24h rotation cooldown). Codes are shown exactly once and stored only as **per-code salted hashes**. Recovery (`/auth/recovery/begin|finish`) presents username + a code — the one flow without a passkey or token — and re-enrolls a fresh passkey via a `recovery`-purpose ceremony; completion atomically invalidates the whole batch. An **anti-brute-force lockout** (5 failures, growing cooldown) lives in Postgres and is recovery-path only, so normal passkey login is unaffected.
-- **CORS Configuration**: Flexible cross-origin setup for multiple environments
+- **WebAuthn Passkeys**: Passwordless authentication. A user holds **multiple credentials** managed via `/v1/auth/credentials/*` (add, list, and remove behind a Bearer access token, with identity taken from the token rather than the request body). `excludeCredentials` prevents enrolling the same authenticator twice, and removing the last remaining credential is refused (409) to avoid permanent lockout.
+- **Account Recovery Codes**: A user who loses every authenticator is not locked out. A batch of **10 high-entropy, single-use recovery codes** (Google/Microsoft/GitHub pattern) can be generated or rotated from `/v1/auth/recovery/generate` and `/v1/auth/recovery/rotate` (authenticated, 24h rotation cooldown). Codes are shown exactly once and stored only as **per-code salted hashes**. Recovery (`/v1/auth/recovery/begin|finish`) presents username + a code (the one flow without a passkey or token) and re-enrolls a fresh passkey via a `recovery`-purpose ceremony; completion atomically invalidates the whole batch. An **anti-brute-force lockout** (5 failures, growing cooldown) lives in Postgres and is recovery-path only, so normal passkey login is unaffected.
+- **Central Auth Host & Host-Only Cookies**: Configured via `AUTH_PUBLIC_URL` and `WEBAUTHN_RP_ID`. Central SSO browser cookies are host-only (`HttpOnly; Secure; SameSite=Lax; Path=/`, no wildcard `Domain`) and CORS is restricted to `AUTH_PUBLIC_URL`.
 - **Input Validation**: Max length, charset allowlist (`[a-zA-Z0-9_-]`), and `deny_unknown_fields` on all request DTOs — unknown JSON keys rejected with 400
 - **Body Size Limit**: 16 KB cap on all requests — prevents memory exhaustion from oversized payloads
 - **Information Hiding**: Internal error details (DB errors, JWT internals, stack context) are logged server-side only — HTTP responses return fixed generic strings
@@ -74,14 +74,14 @@ or `jsonwebtoken` in sight. `infra-*`/`http` each depend on their one domain cra
 in the workspace (health-checking comes from the `rs-repository-utils` library dependency, not a
 local crate). Adding a second feature (payments, notifications, ...) means adding a parallel
 `domain-<name>`/`infra-<name>` crate set, not editing `domain-auth` — see
-[`AGENTS.md`](AGENTS.md#nuovi-bounded-context) for the full walkthrough.
+[`AGENTS.md`](AGENTS.md#architecture-boundaries) for the architectural boundaries.
 
 ## Quick Start
 
 ### Prerequisites
 
 - **Docker & Docker Compose** (for infrastructure)
-- **Rust 1.85+** (for development)
+- **Rust 1.100+** (edition 2024, for development)
 - **Git**
 
 ### 1. Configure Environment
@@ -91,12 +91,20 @@ cp .env.example .env
 # Edit .env with your settings
 ```
 
-**⚠️ SECURITY WARNING**: The template uses default passwords (`changeme_superuser_password`, `changeme_app_password` and `changeme_redis_password`) that **MUST** be changed before deploying to any environment. Also set `JWT_ISSUER`, `JWT_AUDIENCE`, and generate a strong `JWT_SECRET_KEY` (minimum 32 bytes).
+**⚠️ SECURITY WARNING**: The default `.env.example` contains placeholder passwords (`changeme_superuser_password`, `changeme_app_password`, and `changeme_redis_password`) that **MUST** be changed before deploying to any environment. Also set `AUTH_PUBLIC_URL`, `WEBAUTHN_RP_ID`, `JWT_ISSUER`, `JWT_AUDIENCE`, and generate a strong `JWT_SECRET_KEY` (minimum 32 bytes).
 
-### 2. Start Infrastructure
+### 2. Start Infrastructure & Run Migrations
 
 ```bash
 docker compose up -d
+```
+
+`docker compose up -d` runs `/bin/server migrate` automatically before starting the server. To apply migrations manually against PostgreSQL:
+
+```bash
+rs-server migrate
+# Or adopt a pre-existing database initialized up to V5:
+rs-server migrate --baseline 5
 ```
 
 ### 3. Change Database Passwords
@@ -122,7 +130,7 @@ docker compose restart server
 
 ## Usage Guide
 
-For setup instructions and project adaptation guidance, see [`AGENTS.md`](AGENTS.md#setup-iniziale).
+For workspace rules, verification commands, and ADR pointers, see [`AGENTS.md`](AGENTS.md).
 
 ## Testing
 
@@ -149,8 +157,13 @@ All security events are emitted as structured JSON fields with `security: true` 
 | Auth success | INFO | `user_id`, `event` |
 | Auth failure | WARN | `user_id`, `event`, `reason` |
 | Token rejected | WARN | `reason` |
-| Unauthorized access | WARN | — |
-| Admin access denied | WARN | `user_id` |
+| Token reused | ERROR | `user_id`, `family_id` |
+| Unauthorized access | WARN | - |
+| Credential added | INFO | `user_id` |
+| Credential removed | INFO | `user_id` |
+| Recovery code generated | INFO | `user_id` |
+| Recovery code used | ERROR | `user_id` |
+| Recovery failed | WARN | `user_id`, `reason` |
 
 Filter in Loki:
 ```

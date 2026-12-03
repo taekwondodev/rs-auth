@@ -53,11 +53,7 @@ where
         &self,
         cmd: BeginCommand,
     ) -> Result<(BeginResult, RegistrationKind), DomainError> {
-        let (user, kind) = match self
-            .auth_repo
-            .create_user(&cmd.username, cmd.role.as_deref())
-            .await?
-        {
+        let (user, kind) = match self.auth_repo.create_user(&cmd.username).await? {
             RegistrationOutcome::Created(u) => (u, RegistrationKind::Fresh),
             RegistrationOutcome::Resumed(u) => {
                 tracing::info!(user_id = %u.id, "registration.resumed");
@@ -156,9 +152,9 @@ where
 
         self.cleanup_session(session_id);
 
-        let token_pair =
-            self.jwt_service
-                .generate_token_pair(user.id, &user.username, user.role.as_deref());
+        let token_pair = self
+            .jwt_service
+            .generate_token_pair(user.id, &user.username);
 
         self.jwt_service
             .store_session(
@@ -512,7 +508,6 @@ where
         let token_pair = self.jwt_service.generate_token_pair_with_family(
             *claims.sub(),
             claims.username(),
-            claims.role(),
             claims.family_id(),
         );
 

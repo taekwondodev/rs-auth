@@ -6,13 +6,9 @@ use domain_auth::{AuthRepository, ClientContext, JwtService};
 
 use crate::state::AppState;
 
-/// `#[cfg(feature = "gateway")]`: this service sits behind a trusted reverse
-/// proxy that overwrites `x-real-ip` (nginx `proxy_set_header X-Real-IP
-/// $remote_addr;` / Traefik equivalent) — never append-only `X-Forwarded-For`
-/// chains, which need a trusted-hop-count to parse safely and this template
-/// doesn't assume one. Without the feature, the raw TCP peer address
-/// (`ConnectInfo`) is used instead, correct only when this service is
-/// directly internet-facing.
+/// Extracts client metadata (TCP peer address from `ConnectInfo` and
+/// `User-Agent` header) for security audit events. Untrusted forwarded IP
+/// headers (such as `x-real-ip`) are ignored.
 impl<R, J> FromRequestParts<AppState<R, J>> for ClientContext
 where
     R: AuthRepository + 'static,
@@ -39,16 +35,6 @@ pub(crate) fn extract_user_agent(parts: &Parts) -> Option<Box<str>> {
         .map(Box::from)
 }
 
-#[cfg(feature = "gateway")]
-pub(crate) fn extract_ip(parts: &Parts) -> Option<std::net::IpAddr> {
-    parts
-        .headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse().ok())
-}
-
-#[cfg(not(feature = "gateway"))]
 pub(crate) fn extract_ip(parts: &Parts) -> Option<std::net::IpAddr> {
     use axum::extract::ConnectInfo;
     use std::net::SocketAddr;

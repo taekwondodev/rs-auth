@@ -33,7 +33,6 @@ fn user_agent_non_utf8_ignored() {
     assert_eq!(extract_user_agent(&parts), None);
 }
 
-#[cfg(not(feature = "gateway"))]
 mod connect_info {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -60,38 +59,10 @@ mod connect_info {
     }
 
     #[test]
-    fn ignores_x_real_ip_header_without_gateway_feature() {
-        // Without the `gateway` feature, a client-supplied `x-real-ip` must
-        // never be trusted — only `ConnectInfo` (the real TCP peer) counts.
+    fn ignores_x_real_ip_header() {
+        // A client-supplied `x-real-ip` must never be trusted — only
+        // `ConnectInfo` (the real TCP peer) counts.
         let parts = make_parts(&[("x-real-ip", "198.51.100.1")]);
-        assert_eq!(extract_ip(&parts), None);
-    }
-}
-
-#[cfg(feature = "gateway")]
-mod trusted_proxy {
-    use std::net::{IpAddr, Ipv4Addr};
-
-    use super::{extract_ip, make_parts};
-
-    #[test]
-    fn uses_x_real_ip_when_present() {
-        let parts = make_parts(&[("x-real-ip", "198.51.100.1")]);
-        assert_eq!(
-            extract_ip(&parts),
-            Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)))
-        );
-    }
-
-    #[test]
-    fn none_when_header_missing() {
-        let parts = make_parts(&[]);
-        assert_eq!(extract_ip(&parts), None);
-    }
-
-    #[test]
-    fn none_when_header_malformed() {
-        let parts = make_parts(&[("x-real-ip", "not-an-ip")]);
         assert_eq!(extract_ip(&parts), None);
     }
 }

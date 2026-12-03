@@ -43,7 +43,6 @@ macro_rules! impl_validated_json_request {
 // ============================================================================
 
 const MAX_USERNAME_LEN: usize = 64;
-const MAX_ROLE_LEN: usize = 32;
 const MAX_CREDENTIAL_NAME_LEN: usize = 64;
 
 #[inline]
@@ -76,22 +75,6 @@ pub fn validate_username(username: &str) -> Result<(), HttpError> {
         return Err(HttpError::bad_request(
             "Username contains invalid characters",
         ));
-    }
-    Ok(())
-}
-
-#[inline]
-pub fn validate_role(role: &str) -> Result<(), HttpError> {
-    if role.trim().is_empty() {
-        return Err(HttpError::bad_request("Role cannot be empty"));
-    }
-    if role.len() > MAX_ROLE_LEN {
-        return Err(HttpError::bad_request(format!(
-            "Role must be at most {MAX_ROLE_LEN} characters"
-        )));
-    }
-    if !role.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(HttpError::bad_request("Role contains invalid characters"));
     }
     Ok(())
 }

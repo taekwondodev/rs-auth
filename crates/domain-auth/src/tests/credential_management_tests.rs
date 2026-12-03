@@ -31,7 +31,6 @@ fn user(id: UserId) -> User {
     User {
         id,
         username: "alice".into(),
-        role: None,
         status: "active".into(),
         created_at: now(),
         updated_at: now(),
@@ -111,11 +110,7 @@ impl MockAuthRepository {
 }
 
 impl AuthRepository for MockAuthRepository {
-    async fn create_user(
-        &self,
-        _username: &str,
-        _role: Option<&str>,
-    ) -> Result<RegistrationOutcome, DomainError> {
+    async fn create_user(&self, _username: &str) -> Result<RegistrationOutcome, DomainError> {
         let user = user(UserId::new(Uuid::new_v4()));
         if *self.resume.lock().unwrap() {
             Ok(RegistrationOutcome::Resumed(user))
@@ -273,12 +268,7 @@ impl AuthRepository for MockAuthRepository {
 struct MockJwtService;
 
 impl JwtService for MockJwtService {
-    fn generate_token_pair(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _role: Option<&str>,
-    ) -> TokenPair {
+    fn generate_token_pair(&self, _user_id: UserId, _username: &str) -> TokenPair {
         unimplemented!()
     }
 
@@ -286,7 +276,6 @@ impl JwtService for MockJwtService {
         &self,
         _user_id: UserId,
         _username: &str,
-        _role: Option<&str>,
         _family_id: &str,
     ) -> TokenPair {
         unimplemented!()
@@ -406,7 +395,6 @@ async fn begin_register_resumed_excludes_existing_credentials() {
     let (result, _kind) = svc
         .begin_register(BeginCommand {
             username: "alice".into(),
-            role: None,
         })
         .await
         .expect("ceremony starts");

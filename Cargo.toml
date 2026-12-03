@@ -3,44 +3,44 @@ resolver = "2"
 members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/http"]
 
 [workspace.dependencies]
-tokio = { version = "1.47.1", features = ["full"] }
-axum = { version = "0.8.4", features = ["macros"] }
-tower = "0.5.2"
-tokio-postgres = { version = "0.7.13", features = [
+tokio = { version = "1.54.1", features = ["full"] }
+axum = { version = "0.8.9", features = ["macros"] }
+tower = "0.5.3"
+tokio-postgres = { version = "0.7.18", features = [
     "with-chrono-0_4",
     "with-serde_json-1",
     "with-uuid-1",
 ] }
-deadpool-postgres = "0.14.1"
-chrono = { version = "0.4.41", features = ["serde"] }
-uuid = { version = "1.18.0", features = ["v4", "serde"] }
-serde = { version = "1.0.219", features = ["derive"] }
-serde_json = "1.0.143"
-webauthn-rs = { version = "0.5.2", features = [
+deadpool-postgres = "0.14.2"
+chrono = { version = "0.4.45", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+webauthn-rs = { version = "0.6.2", features = [
     "danger-allow-state-serialisation",
 ] }
-url = "2.5.6"
-tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.19", features = ["json"] }
-tower-http = { version = "0.7.0", features = ["trace", "cors"] }
-base64 = "0.22.1"
-axum-extra = { version = "0.12.5", features = ["cookie"] }
-redis = { version = "1.0.2", features = ["tokio-comp", "connection-manager"] }
+url = "2.5.9"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json"] }
+tower-http = { version = "0.7.1", features = ["trace", "cors"] }
+base64 = "0.23.1"
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+redis = { version = "1.8.3", features = ["tokio-comp", "connection-manager"] }
 ed25519-dalek = "3.0.0"
-utoipa = { version = "5.4.0", features = ["axum_extras", "chrono", "uuid"] }
-utoipa-axum = { version = "0.2.0" }
-utoipa-swagger-ui = { version = "9.0.2", features = ["axum"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "chrono", "uuid"] }
+utoipa-axum = { version = "0.3.0" }
+utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 prometheus = "0.14.0"
-axum-prometheus = "0.10.0"
-jsonwebtoken = { version = "10.2.0", features = ["aws_lc_rs"] }
-time = { version = "0.3.44", features = ["macros"] }
+axum-prometheus = "0.10.1"
+jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
+time = { version = "0.3.55", features = ["macros"] }
 rs-repository-utils = { git = "https://github.com/taekwondodev/rs-repository-utils", branch = "main" }
 hkdf = "0.13"
-sha2 = "0.11"
-getrandom = "0.3"
+sha2 = "0.11.3"
+getrandom = "0.4.3"
 subtle = "2.6"
-anyhow = "1.0"
-thiserror = "2.0"
+anyhow = "1.0.105"
+thiserror = "2.0.21"
 
 domain-shared = { path = "crates/domain-shared" }
 domain-auth = { path = "crates/domain-auth" }
@@ -56,7 +56,6 @@ edition = "2024"
 [features]
 default = [] # "strict" per i warnings
 strict = ["domain-auth/strict", "infra-postgres/strict", "infra-jwt/strict", "http/strict"]
-gateway = ["http/gateway", "domain-auth/gateway"]
 openapi = ["http/openapi"]
 
 [dependencies]

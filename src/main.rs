@@ -1,30 +1,70 @@
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use infra_jwt::{Jwt, JwtConfig, RedisConfig};
 use infra_postgres::{DbConfig, Repository};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
 
+mod cli;
 mod server;
 mod tracing_init;
 mod webauthn;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
+    let command = match cli::parse_args(std::env::args()) {
+        Ok(cmd) => cmd,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+
+    match command {
+        cli::CliCommand::Help => {
+            println!("{}", cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        cli::CliCommand::Migrate { baseline } => {
+            tracing_init::init_tracing();
+            match infra_postgres::run_migrations_from_env(baseline).await {
+                Ok(report) => {
+                    tracing::info!(
+                        applied = report.applied.len(),
+                        baselined = report.baselined.len(),
+                        skipped = report.skipped.len(),
+                        "migrations.completed"
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "migrations.failed");
+                    eprintln!("Migration failed: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        cli::CliCommand::Serve => {
+            serve().await;
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+async fn serve() {
     tracing_init::init_tracing();
 
     // --- infra-postgres: db pool + circuit breaker ---
     let db_config = DbConfig::from_env();
     let db = db_config.create_pool();
 
-    // --- http: CORS + rp_id (also feeds WebAuthn's rp_id/rp_origin below) ---
-    // CORS — browser-only enforcement. Remove if backend is consumed by mobile or non-browser clients.
-    let origin_config = http::OriginConfig::from_env();
-    let cors_layer = origin_config.create_cors_layer();
+    // --- http: central auth host config (AUTH_PUBLIC_URL + WEBAUTHN_RP_ID) ---
+    let auth_host = http::AuthHostConfig::from_env();
+    let cors_layer = auth_host.create_cors_layer();
 
     // --- Webauthn: wired here since it fits neither infra crate cleanly ---
     let webauthn_config = webauthn::WebAuthnConfig::from_env();
-    let webauthn =
-        webauthn_config.create_webauthn(origin_config.rp_id(), origin_config.rp_origin());
+    let webauthn = webauthn_config.create_webauthn(auth_host.rp_id(), auth_host.rp_origin());
 
     // --- infra-jwt: redis connection manager + jwt secret/issuer/audience ---
     let redis_config = RedisConfig::from_env();
@@ -43,7 +83,7 @@ async fn main() {
         Arc::clone(&auth_repo),
         Arc::clone(&jwt_service),
     ));
-    let cookie_service = Arc::new(http::CookieService::new(&origin_config));
+    let cookie_service = Arc::new(http::CookieService::new(&auth_host));
 
     // Same underlying Repository/Jwt instances double as health indicators —
     // no separate connection/pool, just another trait implemented on them.

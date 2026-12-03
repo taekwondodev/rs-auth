@@ -141,17 +141,13 @@ impl HealthIndicator for Repository {
 }
 
 impl AuthRepository for Repository {
-    async fn create_user(
-        &self,
-        username: &str,
-        role: Option<&str>,
-    ) -> Result<RegistrationOutcome, DomainError> {
+    async fn create_user(&self, username: &str) -> Result<RegistrationOutcome, DomainError> {
         let (conflicted, user): (bool, User) = self
             .base
             .execute_with_circuit_breaker("insert", "users", |db| async move {
                 let client = db.get().await?;
                 let row = client
-                    .query_one(queries::users::UPSERT, &[&username, &role])
+                    .query_one(queries::users::UPSERT, &[&username])
                     .await?;
                 let conflicted: bool = row.try_get("conflicted")?;
                 let user: User = UserRow::from_row(&row)?.into();

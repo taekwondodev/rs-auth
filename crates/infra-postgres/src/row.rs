@@ -11,7 +11,6 @@ use uuid::Uuid;
 pub struct UserRow {
     pub id: Uuid,
     pub username: Box<str>,
-    pub role: Option<Box<str>>,
     pub status: Box<str>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -23,9 +22,6 @@ impl FromRow for UserRow {
         Ok(UserRow {
             id: row.try_get("id")?,
             username: row.try_get::<_, String>("username")?.into_boxed_str(),
-            role: row
-                .try_get::<_, Option<String>>("role")?
-                .map(String::into_boxed_str),
             status: row.try_get::<_, String>("status")?.into_boxed_str(),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -39,7 +35,6 @@ impl From<UserRow> for User {
         User {
             id: row.id.into(),
             username: row.username,
-            role: row.role,
             status: row.status,
             created_at: row.created_at,
             updated_at: row.updated_at,

@@ -16,7 +16,6 @@ pub trait AuthRepository: Send + Sync {
     fn create_user(
         &self,
         username: &str,
-        role: Option<&str>,
     ) -> impl Future<Output = Result<RegistrationOutcome, DomainError>> + Send;
     fn get_user_and_session(
         &self,
@@ -128,14 +127,12 @@ pub trait AuthRepository: Send + Sync {
 }
 
 pub trait JwtService: Send + Sync {
-    fn generate_token_pair(&self, user_id: UserId, username: &str, role: Option<&str>)
-    -> TokenPair;
+    fn generate_token_pair(&self, user_id: UserId, username: &str) -> TokenPair;
 
     fn generate_token_pair_with_family(
         &self,
         user_id: UserId,
         username: &str,
-        role: Option<&str>,
         family_id: &str,
     ) -> TokenPair;
 

@@ -16,8 +16,8 @@ pub struct ClientContext {
 }
 
 /// Pure tracing-based security audit trail. No infra dependency (tracing only),
-/// so it lives in `domain-auth` and is shared by both `http` (auth extractors,
-/// gateway middleware) and `domain_auth::AuthService` itself.
+/// so it lives in `domain-auth` and is shared by both `http` (auth extractors)
+/// and `domain_auth::AuthService` itself.
 pub enum SecurityEvent<'a> {
     AuthSuccess {
         user_id: UserId,
@@ -45,11 +45,6 @@ pub enum SecurityEvent<'a> {
         client: &'a ClientContext,
     },
     Unauthorized {
-        client: &'a ClientContext,
-    },
-    #[cfg_attr(not(feature = "strict"), allow(dead_code))]
-    AdminDenied {
-        user_id: UserId,
         client: &'a ClientContext,
     },
     /// An authenticated user added a new passkey to their account. Distinct
@@ -85,12 +80,6 @@ pub enum SecurityEvent<'a> {
         reason: &'a str,
         client: &'a ClientContext,
     },
-    #[cfg(feature = "gateway")]
-    #[cfg_attr(not(feature = "strict"), allow(dead_code))]
-    GatewayForward {
-        user_id: UserId,
-        client: &'a ClientContext,
-    },
 }
 
 impl SecurityEvent<'_> {
@@ -124,9 +113,6 @@ impl SecurityEvent<'_> {
             Self::Unauthorized { client } => {
                 tracing::warn!(security = true, ip = ?client.ip, user_agent = ?client.user_agent, "access.unauthorized")
             }
-            Self::AdminDenied { user_id, client } => {
-                tracing::warn!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "access.admin_denied")
-            }
             Self::CredentialAdded { user_id, client } => {
                 tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "credential.added")
             }
@@ -145,10 +131,6 @@ impl SecurityEvent<'_> {
                 client,
             } => {
                 tracing::warn!(security = true, %user_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.failed")
-            }
-            #[cfg(feature = "gateway")]
-            Self::GatewayForward { user_id, client } => {
-                tracing::debug!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "gateway.forward")
             }
         }
     }

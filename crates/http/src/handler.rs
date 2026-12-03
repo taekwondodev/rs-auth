@@ -24,7 +24,7 @@ use crate::{
 /// Returns challenge options that the client needs to use for credential creation.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/register/begin",
+    path = "/v1/auth/register/begin",
     tag = "Authentication",
     request_body = BeginRequest,
     responses(
@@ -67,7 +67,7 @@ where
 /// and storing it in the database.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/register/finish",
+    path = "/v1/auth/register/finish",
     tag = "Authentication",
     request_body = FinishRequest,
     responses(
@@ -101,7 +101,7 @@ where
 /// Returns challenge options for credential verification.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/login/begin",
+    path = "/v1/auth/login/begin",
     tag = "Authentication",
     request_body = BeginRequest,
     responses(
@@ -131,7 +131,7 @@ where
 /// Sets a refresh token cookie for subsequent token refresh operations.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/login/finish",
+    path = "/v1/auth/login/finish",
     tag = "Authentication",
     request_body = FinishRequest,
     responses(
@@ -175,7 +175,7 @@ where
 /// `excludeCredentials`, so the same authenticator cannot be enrolled twice.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/credentials/begin",
+    path = "/v1/auth/credentials/begin",
     tag = "Authentication",
     responses(
         (status = 200, description = "Add-credential ceremony started successfully", body = BeginResponse),
@@ -208,7 +208,7 @@ where
 /// new passkey (with an optional human-readable name) on the account.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/credentials/finish",
+    path = "/v1/auth/credentials/finish",
     tag = "Authentication",
     request_body = FinishCredentialRequest,
     responses(
@@ -249,7 +249,7 @@ where
 /// timestamps. No identifier of any other user is ever visible.
 #[cfg_attr(feature = "openapi", utoipa::path(
     get,
-    path = "/auth/credentials",
+    path = "/v1/auth/credentials",
     tag = "Authentication",
     responses(
         (status = 200, description = "List of passkeys for the authenticated user", body = Vec<CredentialResponse>),
@@ -283,7 +283,7 @@ where
 /// only possible before activation).
 #[cfg_attr(feature = "openapi", utoipa::path(
     delete,
-    path = "/auth/credentials/{cred_id}",
+    path = "/v1/auth/credentials/{cred_id}",
     tag = "Authentication",
     params(
         ("cred_id" = String, Path, description = "Base64url-encoded credential id"),
@@ -326,7 +326,7 @@ where
 /// Refuses with 409 if a batch already exists (use rotate to replace it).
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/recovery/generate",
+    path = "/v1/auth/recovery/generate",
     tag = "Authentication",
     responses(
         (status = 200, description = "Recovery codes generated", body = RecoveryCodesResponse),
@@ -359,7 +359,7 @@ where
 /// a 24h cooldown since the last rotation (409 within it).
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/recovery/rotate",
+    path = "/v1/auth/recovery/rotate",
     tag = "Authentication",
     responses(
         (status = 200, description = "Recovery codes rotated", body = RecoveryCodesResponse),
@@ -394,7 +394,7 @@ where
 /// 401 (no oracle on which condition fired).
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/recovery/begin",
+    path = "/v1/auth/recovery/begin",
     tag = "Authentication",
     request_body = RecoveryVerifyRequest,
     responses(
@@ -428,7 +428,7 @@ where
 /// entire recovery-code batch, so an old code can no longer recover the account.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/recovery/finish",
+    path = "/v1/auth/recovery/finish",
     tag = "Authentication",
     request_body = FinishRequest,
     responses(
@@ -461,7 +461,7 @@ where
 /// Uses the refresh token from cookies to generate a new access token.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/refresh",
+    path = "/v1/auth/refresh",
     tag = "Authentication",
     responses(
         (status = 200, description = "Refresh completed successfully!", body = TokenResponse),
@@ -497,7 +497,7 @@ where
 /// Invalidates the current refresh token and clears authentication cookies.
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
-    path = "/auth/logout",
+    path = "/v1/auth/logout",
     tag = "Authentication",
     responses(
         (status = 200, description = "Logout completed successfully!", body = MessageResponse),

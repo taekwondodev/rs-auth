@@ -1,5 +1,5 @@
 SELECT
-    u.id, u.username, u.role, u.status,
+    u.id, u.username, u.status,
     u.created_at, u.updated_at, u.is_active,
     ws.id as session_id, ws.user_id, ws.data, ws.purpose,
     ws.created_at as session_created_at, ws.expires_at

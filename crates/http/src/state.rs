@@ -12,8 +12,7 @@ use crate::cookie::CookieService;
 /// Used as axum's `State<AppState<R, J>>` directly (not `Arc`-wrapped) rather
 /// than the pre-split `Arc<AppState>`: `AccessTokenClaims`/`SecurityEvent`
 /// etc. now live in `domain`, so the `FromRequestParts` impls in
-/// `middleware::auth`/`middleware::gateway` implement a foreign trait for a
-/// foreign `Self` type. That's only coherent (orphan rules) when a local type
+/// `middleware::auth` implements a foreign trait for a foreign `Self` type. That's only coherent (orphan rules) when a local type
 /// appears *directly* as the trait's state parameter — `Arc<AppState<..>>`
 /// doesn't count since `Arc` isn't a fundamental type, but `AppState<..>`
 /// itself does. `AppState` derives `Clone` (all fields are already `Arc`s

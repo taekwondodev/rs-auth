@@ -4,13 +4,11 @@ use crate::security_audit::ClientContext;
 
 /// Plain domain command, mapped from `http`'s `BeginRequest` (the axum
 /// extractor/wire type) before calling into `AuthService`. Reused for both
-/// `begin_register` and `begin_login` since both accept the same
-/// username+role shape today — same relationship the pre-refactor code had
-/// with a single `BeginRequest` DTO serving both routes.
+/// `begin_register` and `begin_login` since both accept the same username
+/// shape.
 #[derive(Debug, Clone)]
 pub struct BeginCommand {
     pub username: Box<str>,
-    pub role: Option<Box<str>>,
 }
 
 /// Plain domain command, mapped from `http`'s `FinishRequest`.

@@ -48,8 +48,10 @@ impl JwtCrypto {
         let access_decoding_key = DecodingKey::from_ed_pem(&ed25519_public_to_pem(&verifying_key))
             .expect("Failed to create decoding key from Ed25519 public key");
 
-        let refresh_encoding_key = EncodingKey::from_secret(&refresh_key_bytes);
-        let refresh_decoding_key = DecodingKey::from_secret(&refresh_key_bytes);
+        let refresh_encoding_key = EncodingKey::from_secret(&refresh_key_bytes)
+            .expect("Failed to create encoding key from refresh secret");
+        let refresh_decoding_key = DecodingKey::from_secret(&refresh_key_bytes)
+            .expect("Failed to create decoding key from refresh secret");
 
         Self {
             issuer: issuer.into(),

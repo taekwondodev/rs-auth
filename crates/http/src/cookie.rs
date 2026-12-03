@@ -1,35 +1,35 @@
-use std::borrow::Cow;
-
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use time::Duration;
 
-use crate::{config::OriginConfig, error::HttpError};
+use crate::{config::AuthHostConfig, error::HttpError};
 
-const PATH: &str = "/auth";
+/// Root path so the host-only central SSO cookie covers both `/v1/auth/*`
+/// ceremonies and OAuth 2.1 browser endpoints (`/oauth/authorize`, `/oauth/logout`).
+const PATH: &str = "/";
 const HTTP_ONLY: bool = true;
+const SAME_SITE: SameSite = SameSite::Lax;
 const MAX_AGE: Duration = Duration::days(1);
 pub const REFRESH_TOKEN_COOKIE_NAME: &str = "refresh_token";
 
+/// Central SSO browser cookie builder.
+///
+/// Cookies are strictly host-only (no `Domain` attribute is ever set, avoiding
+/// wildcard subdomain exposure) with `HttpOnly`, `SameSite=Lax`, and `Secure`
+/// whenever `AUTH_PUBLIC_URL` uses HTTPS.
 #[derive(Debug, Clone)]
 pub struct CookieService {
     pub secure: bool,
     pub same_site: SameSite,
-    pub domain: Option<Box<str>>,
     pub path: &'static str,
     pub http_only: bool,
     pub max_age: Duration,
 }
 
 impl CookieService {
-    pub fn new(origin_config: &OriginConfig) -> Self {
-        let is_https = origin_config.frontend_url.scheme() == "https";
-        let is_local = origin_config.backend_domain.contains("localhost")
-            || origin_config.backend_domain.contains("127.0.0.1");
-
+    pub fn new(auth_host: &AuthHostConfig) -> Self {
         Self {
-            secure: is_https,
-            same_site: Self::determine_same_site(is_https, is_local),
-            domain: Self::determine_cookie_domain(origin_config, is_local),
+            secure: auth_host.is_https(),
+            same_site: SAME_SITE,
             path: PATH,
             http_only: HTTP_ONLY,
             max_age: MAX_AGE,
@@ -68,88 +68,6 @@ impl CookieService {
             cookie_builder = cookie_builder.max_age(age);
         }
 
-        if let Some(ref domain) = self.domain {
-            cookie_builder = cookie_builder.domain(domain.to_string());
-        }
-
         cookie_builder.build()
-    }
-
-    pub(crate) fn determine_same_site(is_https: bool, is_local: bool) -> SameSite {
-        if is_https {
-            SameSite::Strict
-        } else if is_local {
-            SameSite::Lax
-        } else {
-            SameSite::None
-        }
-    }
-
-    pub(crate) fn determine_cookie_domain(
-        origin_config: &OriginConfig,
-        is_local: bool,
-    ) -> Option<Box<str>> {
-        if is_local {
-            return None;
-        }
-
-        let frontend_domain = origin_config.frontend_url.host_str().unwrap();
-        let backend_domain = origin_config.rp_id();
-
-        if Self::are_subdomains_of_same(frontend_domain, backend_domain)
-            && let Some(base_domain) = Self::get_base_domain(frontend_domain, backend_domain)
-        {
-            return Some(format!(".{}", base_domain).into());
-        }
-
-        None
-    }
-
-    pub(crate) fn are_subdomains_of_same(domain1: &str, domain2: &str) -> bool {
-        let domain1 = Self::normalize_domain(domain1);
-        let domain2 = Self::normalize_domain(domain2);
-
-        // if same, not subdomains
-        if domain1 == domain2 {
-            return false;
-        }
-
-        let parts1: Vec<&str> = domain1.split('.').collect();
-        let parts2: Vec<&str> = domain2.split('.').collect();
-
-        if parts1.len() < 2 || parts2.len() < 2 {
-            return false;
-        }
-
-        let base1 = format!("{}.{}", parts1[parts1.len() - 2], parts1[parts1.len() - 1]);
-        let base2 = format!("{}.{}", parts2[parts2.len() - 2], parts2[parts2.len() - 1]);
-
-        base1 == base2
-    }
-
-    pub(crate) fn get_base_domain(domain1: &str, domain2: &str) -> Option<Box<str>> {
-        let domain1 = Self::normalize_domain(domain1);
-        let domain2 = Self::normalize_domain(domain2);
-
-        let parts1: Vec<&str> = domain1.split('.').collect();
-        let parts2: Vec<&str> = domain2.split('.').collect();
-
-        if parts1.len() >= 2 && parts2.len() >= 2 {
-            let base1 = format!("{}.{}", parts1[parts1.len() - 2], parts1[parts1.len() - 1]);
-            let base2 = format!("{}.{}", parts2[parts2.len() - 2], parts2[parts2.len() - 1]);
-
-            if base1 == base2 {
-                return Some(base1.into());
-            }
-        }
-
-        None
-    }
-
-    pub(crate) fn normalize_domain(domain: &str) -> Cow<'_, str> {
-        match domain.strip_prefix("www.") {
-            Some(stripped) => Cow::Borrowed(stripped),
-            None => Cow::Borrowed(domain),
-        }
     }
 }

@@ -2,8 +2,10 @@
 //! behavior (to_token/validate roundtrips, tampering, wrong issuer/audience,
 //! expiry, cross-algorithm rejection) moved to `infra_jwt`'s test suite along
 //! with `JwtCrypto`.
-use domain_shared::UserId;
+use std::collections::BTreeSet;
 use std::time::Duration;
+
+use domain_shared::UserId;
 use uuid::Uuid;
 
 use crate::claims::{AccessTokenClaims, RefreshTokenClaims};
@@ -11,51 +13,94 @@ use crate::claims::{AccessTokenClaims, RefreshTokenClaims};
 const ISSUER: &str = "https://auth.example.com";
 const AUDIENCE: &str = "https://api.example.com";
 
-fn user() -> (UserId, &'static str, Option<&'static str>) {
-    (UserId::from(Uuid::new_v4()), "alice", Some("user"))
+fn user() -> (UserId, &'static str) {
+    (UserId::from(Uuid::new_v4()), "alice")
 }
 
 #[test]
 fn access_claims_fields_set_correctly() {
-    let (id, username, role) = user();
+    let (id, username) = user();
     let claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        role.map(str::to_string),
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
     );
 
-    assert_eq!(claims.sub, id);
-    assert_eq!(claims.username.as_ref(), username);
-    assert_eq!(claims.role.as_deref(), role);
+    assert_eq!(claims.sub(), &id);
+    assert_eq!(claims.username(), username);
     assert_eq!(claims.iss.as_ref(), ISSUER);
     assert_eq!(claims.aud.as_ref(), AUDIENCE);
     assert!(claims.exp > claims.iat);
 }
 
 #[test]
-fn access_claims_no_role_serializes_without_field() {
+fn access_claims_serialize_minimal_auth_only_set() {
+    let (id, username) = user();
     let claims = AccessTokenClaims::new(
-        Uuid::new_v4().into(),
-        "bob".to_string(),
+        id,
+        username.to_string(),
+        ISSUER,
+        AUDIENCE,
+        Duration::from_secs(300),
+    );
+    let value = serde_json::to_value(&claims).unwrap();
+    let keys: BTreeSet<&str> = value
+        .as_object()
+        .expect("claims serialize as JSON object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: BTreeSet<&str> = ["iss", "aud", "sub", "username", "iat", "exp"]
+        .into_iter()
+        .collect();
+
+    assert_eq!(keys, expected);
+    assert!(!keys.contains("role"));
+}
+
+#[test]
+fn refresh_claims_serialize_minimal_auth_only_set() {
+    let (id, username) = user();
+    let claims = RefreshTokenClaims::new(
+        id,
+        username.to_string(),
         None,
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
     );
-    let json = serde_json::to_string(&claims).unwrap();
-    assert!(!json.contains("role"));
+    let value = serde_json::to_value(&claims).unwrap();
+    let keys: BTreeSet<&str> = value
+        .as_object()
+        .expect("claims serialize as JSON object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "iss",
+        "aud",
+        "sub",
+        "username",
+        "jti",
+        "family_id",
+        "iat",
+        "exp",
+    ]
+    .into_iter()
+    .collect();
+
+    assert_eq!(keys, expected);
+    assert!(!keys.contains("role"));
 }
 
 #[test]
 fn refresh_claims_jti_is_unique_per_token() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c1 = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        None,
         None,
         ISSUER,
         AUDIENCE,
@@ -64,7 +109,6 @@ fn refresh_claims_jti_is_unique_per_token() {
     let c2 = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        None,
         None,
         ISSUER,
         AUDIENCE,
@@ -75,11 +119,10 @@ fn refresh_claims_jti_is_unique_per_token() {
 
 #[test]
 fn refresh_claims_generates_family_id_when_none() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let claims = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        None,
         None,
         ISSUER,
         AUDIENCE,
@@ -90,12 +133,11 @@ fn refresh_claims_generates_family_id_when_none() {
 
 #[test]
 fn refresh_claims_preserves_provided_family_id() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let family = "existing-family".to_string();
     let claims = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        None,
         Some(family.clone()),
         ISSUER,
         AUDIENCE,
@@ -105,17 +147,16 @@ fn refresh_claims_preserves_provided_family_id() {
 }
 
 #[test]
-fn refresh_claims_carries_username_and_role() {
-    let (id, username, role) = user();
+fn refresh_claims_carries_identity_fields() {
+    let (id, username) = user();
     let claims = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        role.map(str::to_string),
         None,
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
     );
+    assert_eq!(claims.sub(), &id);
     assert_eq!(claims.username(), username);
-    assert_eq!(claims.role(), role);
 }

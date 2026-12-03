@@ -9,7 +9,7 @@ pub mod router;
 pub mod state;
 pub mod validation;
 
-pub use config::OriginConfig;
+pub use config::AuthHostConfig;
 pub use cookie::CookieService;
 pub use error::{ErrorResponse, HttpError};
 pub use router::{create_internal_router, create_router};

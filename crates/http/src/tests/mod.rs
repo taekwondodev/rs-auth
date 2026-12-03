@@ -1,3 +1,4 @@
 mod cookie_tests;
 mod error_tests;
+mod router_tests;
 mod validation_tests;

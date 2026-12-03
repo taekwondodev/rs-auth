@@ -1,5 +1,5 @@
 SELECT
-    u.id, u.username, u.role, u.status,
+    u.id, u.username, u.status,
     u.created_at, u.updated_at, u.is_active,
     c.passkey
 FROM users u

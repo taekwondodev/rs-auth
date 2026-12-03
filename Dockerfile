@@ -1,4 +1,4 @@
-ARG RUST_VERSION=1.92.0
+ARG RUST_VERSION=1.100.1
 ARG APP_NAME=rs-server
 
 ################################################################################
@@ -8,35 +8,28 @@ WORKDIR /app
 
 RUN apk add --no-cache \
     clang \
+    cmake \
     curl \
     git \
     lld \
+    make \
     musl-dev \
-    openssl-dev \
-    openssl-libs-static \
     pkgconfig
 
 COPY Cargo.toml Cargo.lock ./
-
-RUN mkdir src && echo "fn main() {}" > src/main.rs
-
-RUN --mount=type=cache,target=/app/target/ \
-    --mount=type=cache,target=/usr/local/cargo/git/db \
-    --mount=type=cache,target=/usr/local/cargo/registry/ \
-    cargo build --locked --release && \
-    rm src/main.rs
-
+COPY crates ./crates
+COPY migrations ./migrations
 COPY src ./src
 
 RUN --mount=type=cache,target=/app/target/ \
     --mount=type=cache,target=/usr/local/cargo/git/db \
     --mount=type=cache,target=/usr/local/cargo/registry/ \
-    cargo build --locked --release && \
+    cargo build --locked --release --bin "${APP_NAME}" && \
     cp ./target/release/"${APP_NAME}" /bin/server
 
 ################################################################################
 
-FROM alpine:3.19 AS final
+FROM alpine:3.21 AS final
 
 ARG UID=10001
 RUN adduser \

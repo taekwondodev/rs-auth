@@ -52,8 +52,8 @@ impl From<domain_auth::MessageResult> for MessageResponse {
 }
 
 /// The plaintext recovery-code batch, returned exactly once from
-/// `/auth/recovery/generate` and `/auth/recovery/rotate`. The user saves these
-/// offline; they are never stored and never retrievable again.
+/// `/v1/auth/recovery/generate` and `/v1/auth/recovery/rotate`. The user saves
+/// these offline; they are never stored and never retrievable again.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct RecoveryCodesResponse {
@@ -111,7 +111,7 @@ impl IntoResponse for TokenResponse {
     }
 }
 
-/// One entry of `GET /auth/credentials`. The credential id is binary on the
+/// One entry of `GET /v1/auth/credentials`. The credential id is binary on the
 /// wire, so it is base64url-encoded (URL-safe, unpadded) here.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]

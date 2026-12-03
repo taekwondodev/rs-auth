@@ -1,4 +1,17 @@
 services:
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: server_migrate
+    command: ["/bin/server", "migrate"]
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   server:
     build:
       context: .
@@ -14,8 +27,8 @@ services:
         max-size: "100m"
         max-file: "5"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -24,7 +37,7 @@ services:
     container_name: server_postgres
     volumes:
       - db-data:/var/lib/postgresql
-      - ./migrations:/docker-entrypoint-initdb.d
+      - ./migrations/V0__Create_Application_Role.sql:/docker-entrypoint-initdb.d/V0__Create_Application_Role.sql:ro
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER}
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}

@@ -6,7 +6,6 @@ edition = "2024"
 [features]
 default = []
 strict = []
-gateway = ["domain-auth/gateway"]
 openapi = ["dep:utoipa", "dep:utoipa-axum", "dep:utoipa-swagger-ui"]
 
 [dependencies]
@@ -33,3 +32,4 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+webauthn-rs = { workspace = true }

@@ -61,13 +61,11 @@ impl Jwt {
         &self,
         user_id: UserId,
         username: &str,
-        role: Option<&str>,
         family_id: Option<String>,
     ) -> TokenPair {
         let access_claims = AccessTokenClaims::new(
             user_id,
             username.to_string(),
-            role.map(|s| s.to_string()),
             &self.crypto.issuer,
             &self.crypto.audience,
             self.crypto.access_token_duration,
@@ -76,7 +74,6 @@ impl Jwt {
         let refresh_claims = RefreshTokenClaims::new(
             user_id,
             username.to_string(),
-            role.map(|s| s.to_string()),
             family_id,
             &self.crypto.issuer,
             &self.crypto.audience,
@@ -117,23 +114,17 @@ impl HealthIndicator for Jwt {
 }
 
 impl JwtService for Jwt {
-    fn generate_token_pair(
-        &self,
-        user_id: UserId,
-        username: &str,
-        role: Option<&str>,
-    ) -> TokenPair {
-        self.build_token_pair(user_id, username, role, None)
+    fn generate_token_pair(&self, user_id: UserId, username: &str) -> TokenPair {
+        self.build_token_pair(user_id, username, None)
     }
 
     fn generate_token_pair_with_family(
         &self,
         user_id: UserId,
         username: &str,
-        role: Option<&str>,
         family_id: &str,
     ) -> TokenPair {
-        self.build_token_pair(user_id, username, role, Some(family_id.to_owned()))
+        self.build_token_pair(user_id, username, Some(family_id.to_owned()))
     }
 
     async fn validate_refresh(

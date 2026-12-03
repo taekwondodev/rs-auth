@@ -9,7 +9,6 @@ use uuid::Uuid;
 pub struct User {
     pub id: UserId,
     pub username: Box<str>,
-    pub role: Option<Box<str>>,
     pub status: Box<str>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

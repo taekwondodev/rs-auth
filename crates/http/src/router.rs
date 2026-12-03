@@ -68,41 +68,41 @@ where
     J: JwtService + 'static,
 {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
-        .route("/auth/register/begin", post(handler::begin_register))
-        .route("/auth/register/finish", post(handler::finish_register))
-        .route("/auth/login/begin", post(handler::begin_login))
-        .route("/auth/login/finish", post(handler::finish_login))
+        .route("/v1/auth/register/begin", post(handler::begin_register))
+        .route("/v1/auth/register/finish", post(handler::finish_register))
+        .route("/v1/auth/login/begin", post(handler::begin_login))
+        .route("/v1/auth/login/finish", post(handler::finish_login))
         .route(
-            "/auth/credentials/begin",
+            "/v1/auth/credentials/begin",
             post(handler::begin_add_credential),
         )
         .route(
-            "/auth/credentials/finish",
+            "/v1/auth/credentials/finish",
             post(handler::finish_add_credential),
         )
-        .route("/auth/credentials", get(handler::list_credentials))
+        .route("/v1/auth/credentials", get(handler::list_credentials))
         .route(
-            "/auth/credentials/{cred_id}",
+            "/v1/auth/credentials/{cred_id}",
             delete(handler::remove_credential),
         )
         .route(
-            "/auth/recovery/generate",
+            "/v1/auth/recovery/generate",
             post(handler::generate_recovery_codes),
         )
         .route(
-            "/auth/recovery/rotate",
+            "/v1/auth/recovery/rotate",
             post(handler::rotate_recovery_codes),
         )
-        .route("/auth/recovery/begin", post(handler::begin_recovery))
-        .route("/auth/recovery/finish", post(handler::finish_recovery))
-        .route("/auth/refresh", post(handler::refresh))
-        .route("/auth/logout", post(handler::logout))
-        .with_state(state.clone())
+        .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
+        .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
+        .route("/v1/auth/refresh", post(handler::refresh))
+        .route("/v1/auth/logout", post(handler::logout))
+        .with_state(state)
         .split_for_parts();
 
     let router = router.merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", api));
 
-    finalize_router(router, state)
+    finalize_router(router)
 }
 
 #[cfg(not(feature = "openapi"))]
@@ -112,64 +112,45 @@ where
     J: JwtService + 'static,
 {
     let router = axum::Router::new()
-        .route("/auth/register/begin", post(handler::begin_register))
-        .route("/auth/register/finish", post(handler::finish_register))
-        .route("/auth/login/begin", post(handler::begin_login))
-        .route("/auth/login/finish", post(handler::finish_login))
+        .route("/v1/auth/register/begin", post(handler::begin_register))
+        .route("/v1/auth/register/finish", post(handler::finish_register))
+        .route("/v1/auth/login/begin", post(handler::begin_login))
+        .route("/v1/auth/login/finish", post(handler::finish_login))
         .route(
-            "/auth/credentials/begin",
+            "/v1/auth/credentials/begin",
             post(handler::begin_add_credential),
         )
         .route(
-            "/auth/credentials/finish",
+            "/v1/auth/credentials/finish",
             post(handler::finish_add_credential),
         )
-        .route("/auth/credentials", get(handler::list_credentials))
+        .route("/v1/auth/credentials", get(handler::list_credentials))
         .route(
-            "/auth/credentials/{cred_id}",
+            "/v1/auth/credentials/{cred_id}",
             delete(handler::remove_credential),
         )
         .route(
-            "/auth/recovery/generate",
+            "/v1/auth/recovery/generate",
             post(handler::generate_recovery_codes),
         )
         .route(
-            "/auth/recovery/rotate",
+            "/v1/auth/recovery/rotate",
             post(handler::rotate_recovery_codes),
         )
-        .route("/auth/recovery/begin", post(handler::begin_recovery))
-        .route("/auth/recovery/finish", post(handler::finish_recovery))
-        .route("/auth/refresh", post(handler::refresh))
-        .route("/auth/logout", post(handler::logout))
-        .with_state(state.clone());
+        .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
+        .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
+        .route("/v1/auth/refresh", post(handler::refresh))
+        .route("/v1/auth/logout", post(handler::logout))
+        .with_state(state);
 
-    finalize_router(router, state)
+    finalize_router(router)
 }
 
-fn finalize_router<R, J>(router: axum::Router, state: AppState<R, J>) -> axum::Router
-where
-    R: AuthRepository + 'static,
-    J: JwtService + 'static,
-{
+fn finalize_router(router: axum::Router) -> axum::Router {
     let service_builder = ServiceBuilder::new()
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(http_trace_layer!())
         .layer(metrics::create_prometheus_layer());
-
-    #[cfg(feature = "gateway")]
-    let router = router.merge(
-        axum::Router::new()
-            .route(
-                "/*path",
-                axum::routing::any(crate::middleware::gateway::proxy_stub),
-            )
-            .layer(axum::middleware::from_fn_with_state(
-                state,
-                crate::middleware::gateway::inject_user_headers,
-            )),
-    );
-    #[cfg(not(feature = "gateway"))]
-    let _ = state;
 
     router.layer(service_builder)
 }

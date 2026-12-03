@@ -9,12 +9,14 @@ strict = []
 
 [dependencies]
 domain-auth = { workspace = true }
+tokio = { workspace = true }
 tokio-postgres = { workspace = true }
 deadpool-postgres = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 serde_json = { workspace = true }
 webauthn-rs = { workspace = true }
+sha2 = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 rs-repository-utils = { workspace = true, features = ["postgres", "health"] }

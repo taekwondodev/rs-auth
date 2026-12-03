@@ -15,8 +15,6 @@ pub struct AccessTokenClaims {
     pub aud: Box<str>,
     pub sub: UserId,
     pub username: Box<str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<Box<str>>,
     pub iat: i64,
     pub exp: i64,
 }
@@ -25,7 +23,6 @@ impl AccessTokenClaims {
     pub fn new(
         user_id: UserId,
         username: String,
-        role: Option<String>,
         issuer: &str,
         audience: &str,
         duration: Duration,
@@ -38,25 +35,17 @@ impl AccessTokenClaims {
             aud: audience.into(),
             sub: user_id,
             username: username.into_boxed_str(),
-            role: role.map(String::into_boxed_str),
             iat: now.timestamp(),
             exp: exp.timestamp(),
         }
     }
 
-    #[cfg_attr(not(feature = "strict"), allow(dead_code))]
     pub fn sub(&self) -> &UserId {
         &self.sub
     }
 
-    #[cfg_attr(not(feature = "strict"), allow(dead_code))]
     pub fn username(&self) -> &str {
         &self.username
-    }
-
-    #[cfg_attr(not(feature = "strict"), allow(dead_code))]
-    pub fn role(&self) -> Option<&str> {
-        self.role.as_deref()
     }
 }
 
@@ -66,8 +55,6 @@ pub struct RefreshTokenClaims {
     pub aud: Box<str>,
     pub sub: UserId,
     pub username: Box<str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<Box<str>>,
     pub jti: Box<str>,
     pub family_id: Box<str>,
     pub iat: i64,
@@ -78,7 +65,6 @@ impl RefreshTokenClaims {
     pub fn new(
         user_id: UserId,
         username: String,
-        role: Option<String>,
         family_id: Option<String>,
         issuer: &str,
         audience: &str,
@@ -92,7 +78,6 @@ impl RefreshTokenClaims {
             aud: audience.into(),
             sub: user_id,
             username: username.into_boxed_str(),
-            role: role.map(String::into_boxed_str),
             jti: Self::generate_jti(),
             family_id: family_id
                 .unwrap_or_else(|| Uuid::new_v4().to_string())
@@ -108,10 +93,6 @@ impl RefreshTokenClaims {
 
     pub fn username(&self) -> &str {
         &self.username
-    }
-
-    pub fn role(&self) -> Option<&str> {
-        self.role.as_deref()
     }
 
     pub fn jti(&self) -> &str {

@@ -44,47 +44,6 @@ where
     }
 }
 
-#[cfg_attr(not(feature = "strict"), allow(dead_code))]
-pub struct AdminClaims(pub AccessTokenClaims);
-
-impl<R, J> FromRequestParts<AppState<R, J>> for AdminClaims
-where
-    R: AuthRepository + 'static,
-    J: JwtService + 'static,
-{
-    type Rejection = HttpError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState<R, J>,
-    ) -> Result<Self, Self::Rejection> {
-        let client = ClientContext::from_request_parts(parts, state)
-            .await
-            .unwrap();
-        let claims = AccessTokenClaims::from_request_parts(parts, state).await?;
-
-        match claims.role() {
-            Some("admin") => Ok(AdminClaims(claims)),
-            _ => {
-                SecurityEvent::AdminDenied {
-                    user_id: claims.sub,
-                    client: &client,
-                }
-                .emit();
-                Err(HttpError::unauthorized("Admin access required"))
-            }
-        }
-    }
-}
-
-impl std::ops::Deref for AdminClaims {
-    type Target = AccessTokenClaims;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
 fn extract_auth_header(parts: &Parts) -> Result<&str, HttpError> {
     parts
         .headers

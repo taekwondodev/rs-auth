@@ -6,7 +6,7 @@ use crate::{
     impl_validated_json_request,
     validation::{
         Validatable, validate_json_credentials, validate_optional_credential_name,
-        validate_recovery_code, validate_role, validate_text, validate_username,
+        validate_recovery_code, validate_text, validate_username,
     },
 };
 
@@ -19,16 +19,11 @@ pub struct BeginRequest {
         schema(example = "john_doe", min_length = 3, max_length = 64)
     )]
     pub username: Box<str>,
-    #[cfg_attr(feature = "openapi", schema(example = "admin"))]
-    pub role: Option<Box<str>>,
 }
 
 impl Validatable for BeginRequest {
     fn validate(&self) -> Result<(), crate::error::HttpError> {
         validate_username(&self.username)?;
-        if let Some(role) = &self.role {
-            validate_role(role)?;
-        }
         Ok(())
     }
 }
@@ -37,7 +32,6 @@ impl From<BeginRequest> for domain_auth::BeginCommand {
     fn from(req: BeginRequest) -> Self {
         domain_auth::BeginCommand {
             username: req.username,
-            role: req.role,
         }
     }
 }
@@ -87,7 +81,7 @@ impl From<FinishRequest> for domain_auth::FinishCommand {
 impl_validated_json_request!(BeginRequest);
 impl_validated_json_request!(FinishRequest);
 
-/// Body of `POST /auth/recovery/begin`. This is the one flow where identity is
+/// Body of `POST /v1/auth/recovery/begin`. This is the one flow where identity is
 /// NOT a passkey or a Bearer token: the user presents their username plus a
 /// single unused recovery code. `deny_unknown_fields` keeps the surface tight.
 #[derive(Debug, Deserialize)]
@@ -126,7 +120,7 @@ impl From<RecoveryVerifyRequest> for domain_auth::VerifyRecoveryCodeCommand {
 
 impl_validated_json_request!(RecoveryVerifyRequest);
 
-/// Body of `POST /auth/credentials/finish`. Unlike `FinishRequest` there is
+/// Body of `POST /v1/auth/credentials/finish`. Unlike `FinishRequest` there is
 /// no username: the authenticated user is derived from the Bearer token, so
 /// the body carries only the ceremony artifacts plus the optional name.
 #[derive(Debug, Deserialize)]

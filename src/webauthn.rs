@@ -1,7 +1,7 @@
 //! `WebAuthnConfig`/`Webauthn` construction doesn't fit cleanly into either
 //! infra crate (touches neither postgres nor redis) and `domain_auth::AuthService`
 //! just takes a ready-built `Webauthn` — so it's wired here in the bin crate.
-//! Takes `rp_id`/`rp_origin` as plain params (not `http::OriginConfig`
+//! Takes `rp_id`/`rp_origin` as plain params (not `http::AuthHostConfig`
 //! directly) to avoid pulling an `http` dependency into this decision.
 use std::env;
 

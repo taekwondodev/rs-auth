@@ -17,18 +17,17 @@ fn crypto() -> JwtCrypto {
     JwtCrypto::from_secret(TEST_SECRET, ISSUER, AUDIENCE)
 }
 
-fn user() -> (UserId, &'static str, Option<&'static str>) {
-    (UserId::from(Uuid::new_v4()), "alice", Some("user"))
+fn user() -> (UserId, &'static str) {
+    (UserId::from(Uuid::new_v4()), "alice")
 }
 
 #[test]
 fn access_token_roundtrip_preserves_claims() {
-    let (id, username, role) = user();
+    let (id, username) = user();
     let c = crypto();
     let claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        role.map(str::to_string),
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
@@ -39,19 +38,17 @@ fn access_token_roundtrip_preserves_claims() {
 
     assert_eq!(decoded.sub, id);
     assert_eq!(decoded.username.as_ref(), username);
-    assert_eq!(decoded.role.as_deref(), role);
     assert_eq!(decoded.iss.as_ref(), ISSUER);
     assert_eq!(decoded.aud.as_ref(), AUDIENCE);
 }
 
 #[test]
 fn access_token_wrong_issuer_rejected() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c = crypto();
     let claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        None,
         "https://evil.com",
         AUDIENCE,
         Duration::from_secs(300),
@@ -63,12 +60,11 @@ fn access_token_wrong_issuer_rejected() {
 
 #[test]
 fn access_token_wrong_audience_rejected() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c = crypto();
     let claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        None,
         ISSUER,
         "https://evil.com",
         Duration::from_secs(300),
@@ -80,12 +76,11 @@ fn access_token_wrong_audience_rejected() {
 
 #[test]
 fn access_token_expired_rejected() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c = crypto();
     let mut claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        None,
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
@@ -98,12 +93,11 @@ fn access_token_expired_rejected() {
 
 #[test]
 fn access_token_tampered_signature_rejected() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c = crypto();
     let claims = AccessTokenClaims::new(
         id,
         username.to_string(),
-        None,
         ISSUER,
         AUDIENCE,
         Duration::from_secs(300),
@@ -121,12 +115,11 @@ fn access_token_tampered_signature_rejected() {
 
 #[test]
 fn refresh_token_not_accepted_as_access_token() {
-    let (id, username, _) = user();
+    let (id, username) = user();
     let c = crypto();
     let refresh = RefreshTokenClaims::new(
         id,
         username.to_string(),
-        None,
         None,
         ISSUER,
         AUDIENCE,
