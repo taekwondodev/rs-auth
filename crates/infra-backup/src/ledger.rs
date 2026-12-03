@@ -26,15 +26,15 @@ pub struct ErasureLedgerConfig {
 
 impl ErasureLedgerConfig {
     pub fn from_env() -> anyhow::Result<Self> {
-        let raw = match std::env::var(ERASURE_LEDGER_PATH_ENV) {
-            Ok(val) => val,
-            Err(std::env::VarError::NotPresent) => DEFAULT_ERASURE_LEDGER_PATH.to_owned(),
-            Err(err) => {
-                return Err(anyhow::anyhow!(
-                    "Invalid {ERASURE_LEDGER_PATH_ENV} environment variable: {err}"
-                ));
-            }
-        };
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    pub(crate) fn from_lookup<F>(get: F) -> anyhow::Result<Self>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let raw =
+            get(ERASURE_LEDGER_PATH_ENV).unwrap_or_else(|| DEFAULT_ERASURE_LEDGER_PATH.to_owned());
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(anyhow::anyhow!(
@@ -86,9 +86,31 @@ impl FileErasureLedger {
             .await
             .context("erasure ledger reader task panicked")?
     }
+
+    /// Atomically compacts the erasure ledger under a cross-process advisory
+    /// file lock, removing only entries strictly older than `cutoff`.
+    pub async fn prune_before(&self, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+        let _guard = self.write_lock.lock().await;
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || prune_before_sync(&path, cutoff))
+            .await
+            .context("erasure ledger prune task panicked")?
+    }
 }
 
-fn open_append_file(path: &Path) -> anyhow::Result<fs::File> {
+fn ledger_lock_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn ledger_temp_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".tmp");
+    PathBuf::from(os)
+}
+
+fn ensure_parent_dir(path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -99,6 +121,61 @@ fn open_append_file(path: &Path) -> anyhow::Result<fs::File> {
             )
         })?;
     }
+    Ok(())
+}
+
+fn sync_parent_dir(path: &Path) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+}
+
+fn acquire_exclusive_lock(path: &Path) -> anyhow::Result<fs::File> {
+    ensure_parent_dir(path)?;
+    let lock_path = ledger_lock_path(path);
+    let mut options = OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock_file = options.open(&lock_path).with_context(|| {
+        format!(
+            "failed to open erasure ledger lock '{}'",
+            lock_path.display()
+        )
+    })?;
+    lock_file
+        .lock()
+        .with_context(|| format!("failed to lock erasure ledger '{}'", lock_path.display()))?;
+    Ok(lock_file)
+}
+
+fn try_acquire_shared_lock(path: &Path) -> anyhow::Result<Option<fs::File>> {
+    let lock_path = ledger_lock_path(path);
+    let file = match fs::File::open(&lock_path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!(
+                    "failed to open erasure ledger lock '{}'",
+                    lock_path.display()
+                )
+            });
+        }
+    };
+    file.lock_shared()
+        .with_context(|| format!("failed to shared-lock '{}'", lock_path.display()))?;
+    Ok(Some(file))
+}
+
+fn open_append_file(path: &Path) -> anyhow::Result<fs::File> {
+    ensure_parent_dir(path)?;
 
     let mut options = OpenOptions::new();
     options.create(true).append(true);
@@ -113,6 +190,7 @@ fn open_append_file(path: &Path) -> anyhow::Result<fs::File> {
 }
 
 fn append_record_sync(path: &Path, record: &ErasureRecord) -> anyhow::Result<()> {
+    let _file_lock = acquire_exclusive_lock(path)?;
     let existed = path.exists();
     let mut line = serde_json::to_string(record).context("failed to serialize erasure record")?;
     line.push('\n');
@@ -123,17 +201,13 @@ fn append_record_sync(path: &Path, record: &ErasureRecord) -> anyhow::Result<()>
     file.sync_data()
         .with_context(|| format!("failed to fsync erasure ledger '{}'", path.display()))?;
 
-    if !existed
-        && let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Ok(dir) = fs::File::open(parent)
-    {
-        let _ = dir.sync_all();
+    if !existed {
+        sync_parent_dir(path);
     }
     Ok(())
 }
 
-fn read_records_sync(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
+fn read_records_unlocked(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -183,6 +257,62 @@ fn read_records_sync(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
         .collect();
     records.sort_by_key(|r| (r.deleted_at, r.user_id.into_inner()));
     Ok(records)
+}
+
+fn read_records_sync(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
+    let _shared_lock = try_acquire_shared_lock(path)?;
+    read_records_unlocked(path)
+}
+
+fn prune_before_sync(path: &Path, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+    if !path.exists() {
+        return Ok(0);
+    }
+    let _file_lock = acquire_exclusive_lock(path)?;
+    let records = read_records_unlocked(path)?;
+    let original_len = records.len();
+    let kept: Vec<ErasureRecord> = records
+        .into_iter()
+        .filter(|r| r.deleted_at >= cutoff)
+        .collect();
+    let pruned = original_len - kept.len();
+    if pruned == 0 {
+        return Ok(0);
+    }
+
+    let tmp_path = ledger_temp_path(path);
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut tmp_file = options
+        .open(&tmp_path)
+        .with_context(|| format!("failed to open temp ledger '{}'", tmp_path.display()))?;
+    for record in &kept {
+        let mut line =
+            serde_json::to_string(record).context("failed to serialize erasure record")?;
+        line.push('\n');
+        tmp_file
+            .write_all(line.as_bytes())
+            .with_context(|| format!("failed to write temp ledger '{}'", tmp_path.display()))?;
+    }
+    tmp_file
+        .sync_all()
+        .with_context(|| format!("failed to sync temp ledger '{}'", tmp_path.display()))?;
+    drop(tmp_file);
+
+    fs::rename(&tmp_path, path).with_context(|| {
+        format!(
+            "failed to replace erasure ledger '{}' from '{}'",
+            path.display(),
+            tmp_path.display()
+        )
+    })?;
+    sync_parent_dir(path);
+    Ok(pruned)
 }
 
 impl ErasureLedger for FileErasureLedger {

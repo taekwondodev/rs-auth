@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use infra_backup::{ErasureLedgerConfig, FileErasureLedger};
+use infra_backup::{BackupConfig, ErasureLedgerConfig, FileErasureLedger};
 use infra_jwt::{JwtConfig, JwtCrypto, RedisConfig, RedisSessionStore};
 use infra_postgres::{DbConfig, Repository};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig, HealthIndicator};
@@ -43,6 +43,74 @@ async fn main() -> ExitCode {
                 Err(err) => {
                     tracing::error!(error = %err, "migrations.failed");
                     eprintln!("Migration failed: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        cli::CliCommand::Backup { daemon } => {
+            tracing_init::init_tracing();
+            let config = match BackupConfig::from_env() {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    tracing::error!(error = %err, "backup.config_invalid");
+                    eprintln!("Backup configuration error: {err:#}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if daemon {
+                match infra_backup::run_backup_daemon(&config).await {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(err) => {
+                        tracing::error!(error = %err, "backup.daemon_failed");
+                        eprintln!("Backup daemon failed: {err:#}");
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                match infra_backup::run_backup_once(&config).await {
+                    Ok(report) => {
+                        tracing::info!(
+                            backup_path = %report.backup_path.display(),
+                            encrypted_bytes = report.encrypted_bytes,
+                            pruned_backups = report.pruned_backups,
+                            surviving_backups = report.surviving_backups,
+                            pruned_ledger_entries = report.pruned_ledger_entries,
+                            "backup.completed"
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        tracing::error!(error = %err, "backup.failed");
+                        eprintln!("Backup failed: {err:#}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+        }
+        cli::CliCommand::Restore { backup_file } => {
+            tracing_init::init_tracing();
+            let config = match BackupConfig::from_env() {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    tracing::error!(error = %err, "restore.config_invalid");
+                    eprintln!("Restore configuration error: {err:#}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match infra_backup::run_restore(&config, &backup_file).await {
+                Ok(report) => {
+                    tracing::info!(
+                        backup_path = %report.backup_path.display(),
+                        decrypted_bytes = report.decrypted_bytes,
+                        ledger_entries_checked = report.ledger_entries_checked,
+                        users_erased = report.users_erased,
+                        "restore.completed"
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "restore.failed");
+                    eprintln!("Restore failed: {err:#}");
                     ExitCode::FAILURE
                 }
             }

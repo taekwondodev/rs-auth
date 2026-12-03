@@ -1,15 +1,21 @@
+use std::path::PathBuf;
+
 pub const USAGE: &str = "\
 Usage: rs-auth [COMMAND]
 
 Commands:
   (none)                          Start the public and internal HTTP servers
   migrate [--baseline <VERSION>]  Apply pending SQL migrations (optionally adopting V1..VERSION)
+  backup [--daemon]               Create an encrypted PostgreSQL backup (or run scheduled daemon)
+  restore <BACKUP_FILE>           Decrypt, restore a backup, and replay the GDPR erasure ledger
   help                            Show this usage message";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
     Serve,
     Migrate { baseline: Option<i32> },
+    Backup { daemon: bool },
+    Restore { backup_file: PathBuf },
     Help,
 }
 
@@ -27,6 +33,8 @@ where
 
     match first.as_ref() {
         "migrate" => parse_migrate_args(iter),
+        "backup" => parse_backup_args(iter),
+        "restore" => parse_restore_args(iter),
         "help" | "-h" | "--help" => {
             if iter.next().is_some() {
                 return Err(format!("Unexpected extra arguments.\n\n{USAGE}"));
@@ -35,6 +43,49 @@ where
         }
         other => Err(format!("Unknown command '{other}'.\n\n{USAGE}")),
     }
+}
+
+fn parse_backup_args<I, S>(mut rest: I) -> Result<CliCommand, String>
+where
+    I: Iterator<Item = S>,
+    S: AsRef<str>,
+{
+    let Some(flag) = rest.next() else {
+        return Ok(CliCommand::Backup { daemon: false });
+    };
+    if flag.as_ref() != "--daemon" {
+        return Err(format!(
+            "Unknown flag '{}' for backup.\n\n{USAGE}",
+            flag.as_ref()
+        ));
+    }
+    if rest.next().is_some() {
+        return Err(format!("Unexpected extra arguments.\n\n{USAGE}"));
+    }
+    Ok(CliCommand::Backup { daemon: true })
+}
+
+fn parse_restore_args<I, S>(mut rest: I) -> Result<CliCommand, String>
+where
+    I: Iterator<Item = S>,
+    S: AsRef<str>,
+{
+    let Some(file) = rest.next() else {
+        return Err(format!("Missing <BACKUP_FILE> for restore.\n\n{USAGE}"));
+    };
+    let raw = file.as_ref().trim();
+    if raw.is_empty() || raw.starts_with('-') {
+        return Err(format!(
+            "Invalid backup file argument '{}'.\n\n{USAGE}",
+            file.as_ref()
+        ));
+    }
+    if rest.next().is_some() {
+        return Err(format!("Unexpected extra arguments.\n\n{USAGE}"));
+    }
+    Ok(CliCommand::Restore {
+        backup_file: PathBuf::from(raw),
+    })
 }
 
 fn parse_migrate_args<I, S>(mut rest: I) -> Result<CliCommand, String>

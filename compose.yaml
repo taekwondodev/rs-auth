@@ -34,11 +34,26 @@ services:
       redis:
         condition: service_healthy
 
+  backup:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: server_backup
+    command: ["/bin/server", "backup", "--daemon"]
+    env_file:
+      - .env
+    volumes:
+      - backup-data:/var/backups/rs-auth
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   postgres:
-    image: postgres:alpine
+    image: postgres:17-alpine
     container_name: server_postgres
     volumes:
-      - db-data:/var/lib/postgresql
+      - db-data:/var/lib/postgresql/data
       - ./migrations/V0__Create_Application_Role.sql:/docker-entrypoint-initdb.d/V0__Create_Application_Role.sql:ro
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER}

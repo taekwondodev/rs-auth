@@ -32,7 +32,8 @@ RUN --mount=type=cache,target=/app/target/ \
 FROM alpine:3.21 AS final
 
 ARG UID=10001
-RUN adduser \
+RUN apk add --no-cache postgresql17-client && \
+    adduser \
     --disabled-password \
     --gecos "" \
     --home "/nonexistent" \

@@ -1583,13 +1583,18 @@ name = "infra-backup"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "chrono",
  "domain-auth",
  "domain-shared",
+ "getrandom 0.4.3",
+ "hkdf",
  "rs-repository-utils",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
+ "tokio-postgres",
  "tracing",
  "uuid",
 ]
