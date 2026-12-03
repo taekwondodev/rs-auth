@@ -74,7 +74,7 @@ or `jsonwebtoken` in sight. `infra-*`/`http` each depend on their one domain cra
 in the workspace (health-checking comes from the `rs-repository-utils` library dependency, not a
 local crate). Adding a second feature (payments, notifications, ...) means adding a parallel
 `domain-<name>`/`infra-<name>` crate set, not editing `domain-auth` — see
-[`.claude/CLAUDE.md`](.claude/CLAUDE.md) for the full walkthrough.
+[`AGENTS.md`](AGENTS.md#nuovi-bounded-context) for the full walkthrough.
 
 ## Quick Start
 
@@ -122,7 +122,7 @@ docker compose restart server
 
 ## Usage Guide
 
-For setup instructions and project adaptation guidance, see [`.claude/CLAUDE.md`](.claude/CLAUDE.md) — loaded automatically by Claude Code.
+For setup instructions and project adaptation guidance, see [`AGENTS.md`](AGENTS.md#setup-iniziale).
 
 ## Testing
 
