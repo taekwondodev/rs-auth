@@ -5,7 +5,7 @@ Authentication service: WebAuthn passkey + JWT (EdDSA access, HS256 refresh) aut
 ## Language
 
 **UserId**:
-Cross-context identifier for "which user", living in the `domain-shared` crate so other bounded contexts can reference a user without depending on `domain-auth`. See ADR-0001/`domain-shared`'s scope rule in `CLAUDE.md`.
+Cross-context identifier for "which user", living in the `domain-shared` crate so other bounded contexts can reference a user without depending on `domain-auth`. See ADR-0001/`domain-shared`'s scope rule in `AGENTS.md`.
 _Avoid_: User (that's `domain-auth`'s entity, not the shared-kernel identifier)
 
 **Session**:

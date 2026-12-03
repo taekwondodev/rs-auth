@@ -6,7 +6,7 @@ Questo repository usa un layout single-context.
 
 Leggi:
 
-- `CONTEXT.md` alla root.
+- `GLOSSARY.md` alla root.
 - Gli ADR in `docs/adr/` che riguardano l'area da modificare.
 
 Se un documento non esiste, procedi senza segnalare l'assenza. Il domain
@@ -17,7 +17,7 @@ effettivamente risolto.
 
 ```text
 /
-├── CONTEXT.md
+├── GLOSSARY.md
 ├── docs/adr/
 └── crates/
 ```
@@ -25,7 +25,7 @@ effettivamente risolto.
 ## Vocabolario
 
 Quando un output nomina un concetto di dominio, usa il termine definito in
-`CONTEXT.md`. Non sostituirlo con sinonimi che il glossario sconsiglia.
+`GLOSSARY.md`. Non sostituirlo con sinonimi che il glossario sconsiglia.
 
 Se il concetto necessario non è ancora definito, trattalo come possibile gap di
 domain modeling invece di inventare una nuova terminologia.

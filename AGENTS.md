@@ -8,6 +8,16 @@ Rust 1.85+, Axum, PostgreSQL tramite deadpool, Redis, WebAuthn passkey, JWT
 Il repository è un Cargo workspace con architettura esagonale,
 ports-and-adapters. Leggi il layout prima di modificare il codice.
 
+## Verifica
+
+Prima di consegnare, esegui:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
 ## Workspace layout
 
 Ogni crate ha un ruolo architetturale distinto. La direzione delle dipendenze è
@@ -37,15 +47,15 @@ una funzione di conversione al confine in ogni crate infrastrutturale.
 Le motivazioni sono in ADR-0001 e ADR-0002.
 
 `domain-shared` è un shared kernel di soli identificatori. Leggi la voce
-`UserId` in `CONTEXT.md`; quando contiene una regola di business, quella regola
+`UserId` in `GLOSSARY.md`; quando contiene una regola di business, quella regola
 appartiene a un crate di dominio specifico.
 
 Per aggiungere un health indicator, implementa `HealthIndicator` nell'adapter e
 aggiungilo al vettore `health_indicators` costruito nel `main.rs` del crate
 root. Non modificare i crate di dominio.
 
-Leggi `CONTEXT.md` per il vocabolario del dominio e `docs/adr/` per le decisioni
-architetturali. Non duplicare o ridefinire quei contenuti in questo file.
+Quando tocchi concetti di dominio o decisioni architetturali, leggi
+`GLOSSARY.md` e gli ADR pertinenti in `docs/adr/`. Non duplicare o ridefinire quei contenuti in questo file.
 
 ## Setup iniziale
 
@@ -128,22 +138,26 @@ Prima di modificare l'autenticazione, leggi gli ADR pertinenti:
 - ADR-0004 per la derivazione HKDF da un singolo secret.
 - ADR-0005 per la separazione tra dati dei claims e crittografia.
 - ADR-0008 per i recovery codes.
-- `CONTEXT.md` per il vocabolario auth.
+- `GLOSSARY.md` per il vocabolario auth.
 
 ## Dev cycle
 
 ### Issue tracker
 
 Gli issue, le specifiche e i ticket vivono in GitHub Issues e si gestiscono con
-`gh`. Vedi `docs/agents/issue-tracker.md`.
+`gh-axi`, con `gh` come fallback. Vedi `docs/agents/issue-tracker.md`.
 
 ### Issue labels
 
 Il dev-cycle usa `needs-grilling` per un issue iniziale incompleto e
-`ready-for-agent` quando la specifica è completa. Vedi
-`docs/agents/triage-labels.md`.
+`ready-for-agent` quando la specifica è completa; `parked` e `in-flight`
+indicano lo stato di attività. Vedi `docs/agents/triage-labels.md`.
+
+### Delivery
+
+Prima di scegliere la route o consegnare, leggi `docs/agents/delivery.md`.
 
 ### Domain docs
 
-Repository single-context: leggi `CONTEXT.md` prima dell'esplorazione e gli ADR
-pertinenti prima di modificare un'area. Vedi `docs/agents/domain.md`.
+Repository single-context: quando tocchi concetti di dominio, leggi
+`GLOSSARY.md` e gli ADR pertinenti. Vedi `docs/agents/domain.md`.
