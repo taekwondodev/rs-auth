@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
-use domain_auth::{AccessTokenClaims, DomainError, PublicJwk, RefreshTokenClaims, SigningAlg};
+use domain_auth::{
+    AccessTokenClaims, DomainError, IdTokenClaims, OAuthTokenParams, OAuthTokenSet, PublicJwk,
+    RefreshTokenClaims, SigningAlg,
+};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use jsonwebtoken::{
@@ -171,6 +174,93 @@ impl JwtCrypto {
         claims: &AccessTokenClaims,
         alg: SigningAlg,
     ) -> Result<Box<str>, DomainError> {
+        self.encode_access_with_alg_and_typ(claims, alg, "JWT")
+    }
+
+    /// Encodes a client-bound OAuth 2.1 access token with RFC 9068
+    /// `typ: "at+jwt"` so it is cryptographically distinct from central SSO
+    /// access tokens (`typ: "JWT"`) verified by `decode_access`.
+    pub fn encode_oauth_access_with_alg(
+        &self,
+        claims: &AccessTokenClaims,
+        alg: SigningAlg,
+    ) -> Result<Box<str>, DomainError> {
+        self.encode_access_with_alg_and_typ(claims, alg, "at+jwt")
+    }
+
+    fn encode_access_with_alg_and_typ(
+        &self,
+        claims: &AccessTokenClaims,
+        alg: SigningAlg,
+        typ: &str,
+    ) -> Result<Box<str>, DomainError> {
+        let active = self.active_access_keys.get(&alg).ok_or_else(|| {
+            DomainError::Internal(anyhow::anyhow!(
+                "no active signing key configured for algorithm {alg}"
+            ))
+        })?;
+
+        let mut header = Header::new(to_jwt_alg(alg));
+        header.typ = Some(typ.to_string());
+        header.kid = Some(active.kid.to_string());
+
+        encode(&header, claims, &active.encoding_key)
+            .map(String::into_boxed_str)
+            .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode JWT: {e}")))
+    }
+
+    /// Pure-crypto OAuth 2.1 / OIDC token minting shared by `Jwt` and
+    /// integration tests so both exercise the exact same signing path.
+    pub fn build_oauth_tokens(
+        &self,
+        params: &OAuthTokenParams<'_>,
+    ) -> Result<OAuthTokenSet, DomainError> {
+        let access_claims = AccessTokenClaims::new(
+            params.user_id,
+            params.username.to_owned(),
+            &self.issuer,
+            params.client_id,
+            self.access_token_duration,
+        );
+
+        let id_claims = IdTokenClaims::new(
+            params.user_id,
+            params.username.to_owned(),
+            &self.issuer,
+            params.client_id,
+            self.access_token_duration,
+            params.nonce.map(str::to_owned),
+        );
+
+        let refresh_claims = RefreshTokenClaims::new(
+            params.user_id,
+            params.username.to_owned(),
+            Some(params.family_id.to_owned()),
+            &self.issuer,
+            params.client_id,
+            self.refresh_token_duration,
+        );
+
+        let access_token = self.encode_oauth_access_with_alg(&access_claims, params.signing_alg)?;
+        let id_token = self.encode_id_token_with_alg(&id_claims, params.signing_alg)?;
+        let refresh_token = self.encode_refresh(&refresh_claims);
+
+        Ok(OAuthTokenSet {
+            access_token,
+            id_token,
+            refresh_token,
+            expires_in: self.access_token_duration.as_secs(),
+            refresh_jti: refresh_claims.jti,
+            refresh_family_id: refresh_claims.family_id,
+            refresh_exp: refresh_claims.exp,
+        })
+    }
+
+    pub fn encode_id_token_with_alg(
+        &self,
+        claims: &IdTokenClaims,
+        alg: SigningAlg,
+    ) -> Result<Box<str>, DomainError> {
         let active = self.active_access_keys.get(&alg).ok_or_else(|| {
             DomainError::Internal(anyhow::anyhow!(
                 "no active signing key configured for algorithm {alg}"
@@ -183,12 +273,44 @@ impl JwtCrypto {
 
         encode(&header, claims, &active.encoding_key)
             .map(String::into_boxed_str)
-            .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode JWT: {e}")))
+            .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode ID token: {e}")))
+    }
+
+    /// Decodes an OIDC `id_token_hint` verifying `(kid, alg)` signature and
+    /// `iss` against the key ring while allowing expired tokens (OIDC
+    /// RP-Initiated Logout 1.0 §2). Caller validates `aud` against registered
+    /// clients.
+    pub fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
+        let header =
+            decode_header(token).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        let alg = from_jwt_alg(header.alg).ok_or(DomainError::Unauthorized("Invalid token"))?;
+        let kid = header
+            .kid
+            .as_deref()
+            .ok_or(DomainError::Unauthorized("Invalid token"))?;
+
+        let decoding_key = self
+            .access_verification_keys
+            .get(&alg)
+            .and_then(|keys| keys.get(kid))
+            .ok_or(DomainError::Unauthorized("Invalid token"))?;
+
+        let mut validation = Validation::new(to_jwt_alg(alg));
+        validation.set_issuer(&[&self.issuer]);
+        validation.validate_aud = false;
+        validation.validate_exp = false;
+
+        let token_data = decode::<IdTokenClaims>(token, decoding_key, &validation)
+            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        Ok(token_data.claims)
     }
 
     pub fn decode_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
         let header =
             decode_header(token).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        if header.typ.as_deref() != Some("JWT") {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
         let alg = from_jwt_alg(header.alg).ok_or(DomainError::Unauthorized("Invalid token"))?;
         let kid = header
             .kid
@@ -225,6 +347,22 @@ impl JwtCrypto {
     /// the redis session check + reuse-detection revocation on top, since
     /// that needs the full `Jwt` (crypto + redis), not just `JwtCrypto`.
     pub fn decode_refresh_unchecked(&self, token: &str) -> Result<RefreshTokenClaims, DomainError> {
+        let claims = self.decode_refresh_unchecked_any_aud(token, true)?;
+        if claims.aud.as_ref() != self.audience.as_ref() {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        Ok(claims)
+    }
+
+    /// Decodes a refresh token verifying `(kid, HS256)` signature, `iss`, and
+    /// optionally `exp`, without pinning `aud` to the central SSO audience so
+    /// client-bound OAuth 2.1 refresh tokens (`aud = client_id`) can be
+    /// verified and cross-client reuse can trigger `revoke_family`.
+    pub fn decode_refresh_unchecked_any_aud(
+        &self,
+        token: &str,
+        validate_exp: bool,
+    ) -> Result<RefreshTokenClaims, DomainError> {
         let header =
             decode_header(token).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
         if header.alg != Algorithm::HS256 {
@@ -242,7 +380,8 @@ impl JwtCrypto {
 
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&[&self.issuer]);
-        validation.set_audience(&[&self.audience]);
+        validation.validate_aud = false;
+        validation.validate_exp = validate_exp;
 
         let token_data = decode::<RefreshTokenClaims>(token, decoding_key, &validation)
             .map_err(|_| DomainError::Unauthorized("Invalid token"))?;

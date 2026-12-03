@@ -421,6 +421,12 @@ impl JwtService for FakeJwt {
     ) -> TokenPair {
         unimplemented!()
     }
+    fn generate_oauth_tokens(
+        &self,
+        _params: &crate::traits::OAuthTokenParams<'_>,
+    ) -> Result<crate::traits::OAuthTokenSet, DomainError> {
+        unimplemented!()
+    }
     async fn validate_refresh(
         &self,
         _token: &str,
@@ -431,6 +437,26 @@ impl JwtService for FakeJwt {
             .unwrap()
             .clone()
             .ok_or(DomainError::Unauthorized("Invalid token"))
+    }
+    async fn validate_oauth_refresh(
+        &self,
+        _token: &str,
+        _client_id: &str,
+        _client: &ClientContext,
+    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+        unimplemented!()
+    }
+    fn decode_refresh_for_revocation(
+        &self,
+        _token: &str,
+    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+        unimplemented!()
+    }
+    fn decode_id_token_hint(
+        &self,
+        _token: &str,
+    ) -> Result<crate::claims::IdTokenClaims, DomainError> {
+        unimplemented!()
     }
     async fn validate_access(
         &self,
@@ -443,7 +469,15 @@ impl JwtService for FakeJwt {
         _user_id: UserId,
         _jti: &str,
         _family_id: &str,
+        _audience: crate::model::SessionAudience<'_>,
         _exp: i64,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+    async fn rotate_session(
+        &self,
+        _params: &crate::traits::RotateSessionParams<'_>,
+        _client: &ClientContext,
     ) -> Result<(), DomainError> {
         Ok(())
     }
@@ -465,9 +499,39 @@ impl JwtService for FakeJwt {
             .push((user_id, family_id.to_owned()));
         Ok(())
     }
+    async fn revoke_oauth_family(
+        &self,
+        user_id: UserId,
+        family_id: &str,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        self.revoked_families
+            .lock()
+            .unwrap()
+            .push((user_id, family_id.to_owned()));
+        Ok(())
+    }
     async fn revoke_user_sessions(&self, user_id: UserId) -> Result<(), DomainError> {
         self.revoked_users.lock().unwrap().push(user_id);
         Ok(())
+    }
+    async fn store_authorization_code(
+        &self,
+        _code_hash: &str,
+        _record: &crate::model::AuthorizationCodeRecord,
+        _ttl_secs: u64,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+    async fn consume_authorization_code(
+        &self,
+        _code_hash: &str,
+        _family_id: &str,
+    ) -> Result<crate::model::AuthCodeConsumeOutcome, DomainError> {
+        unimplemented!()
+    }
+    fn sso_audience(&self) -> &str {
+        "https://api.example.com"
     }
     fn public_jwks(&self) -> &[crate::model::PublicJwk] {
         &[]

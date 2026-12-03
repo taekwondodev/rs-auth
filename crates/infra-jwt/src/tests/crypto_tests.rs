@@ -328,4 +328,81 @@ fn session_redis_key_helpers_namespace_by_user_family_and_jti() {
         crate::queries::session::user_revoked_before_key(uid),
         "user_revoked_before:00000000-0000-0000-0000-000000000000"
     );
+    assert_eq!(
+        crate::queries::session::family_revoked_key("fam-1"),
+        "family_revoked:fam-1"
+    );
+    assert_eq!(crate::queries::auth_code::key("hash-1"), "auth_code:hash-1");
+}
+
+#[test]
+fn id_token_roundtrip_and_expired_hint_verification() {
+    let (id, username) = user();
+    let c = crypto();
+    let mut claims = domain_auth::IdTokenClaims::new(
+        id,
+        username.to_string(),
+        ISSUER,
+        "web-client",
+        Duration::from_secs(300),
+        Some("nonce-abc".to_string()),
+    );
+
+    let token = c
+        .encode_id_token_with_alg(&claims, SigningAlg::EdDsa)
+        .unwrap();
+    let decoded = c.decode_id_token_hint(&token).unwrap();
+    assert_eq!(decoded.sub, id);
+    assert_eq!(decoded.aud.as_ref(), "web-client");
+    assert_eq!(decoded.preferred_username.as_ref(), username);
+    assert_eq!(decoded.nonce.as_deref(), Some("nonce-abc"));
+
+    // OIDC RP-Initiated Logout 1.0 §2: expired id_token_hint still verifies signature + iss.
+    claims.exp = claims.iat - 120;
+    let expired = c
+        .encode_id_token_with_alg(&claims, SigningAlg::EdDsa)
+        .unwrap();
+    assert_eq!(
+        c.decode_id_token_hint(&expired).unwrap().aud.as_ref(),
+        "web-client"
+    );
+
+    // Client-bound refresh token decodes via decode_refresh_unchecked_any_aud but
+    // is rejected by SSO-pinned decode_refresh_unchecked.
+    let client_refresh = RefreshTokenClaims::new(
+        id,
+        username.to_string(),
+        None,
+        ISSUER,
+        "web-client",
+        Duration::from_secs(300),
+    );
+    let rt = c.encode_refresh(&client_refresh);
+    assert!(c.decode_refresh_unchecked(&rt).is_err());
+    let any = c.decode_refresh_unchecked_any_aud(&rt, true).unwrap();
+    assert_eq!(any.aud.as_ref(), "web-client");
+}
+
+#[test]
+fn oauth_access_token_uses_at_jwt_typ_and_is_rejected_by_sso_decode_access() {
+    let (id, username) = user();
+    let c = crypto();
+
+    // Even if `client_id` somehow matched the central SSO AUDIENCE, an OAuth
+    // access token carries RFC 9068 `typ: "at+jwt"` and MUST be rejected by
+    // `decode_access` (which guards central `/v1/auth/*` endpoints).
+    let tokens = c
+        .build_oauth_tokens(&domain_auth::OAuthTokenParams {
+            user_id: id,
+            username,
+            client_id: AUDIENCE,
+            signing_alg: SigningAlg::EdDsa,
+            family_id: "fam-1",
+            nonce: None,
+        })
+        .unwrap();
+    let header = decode_header(&*tokens.access_token).unwrap();
+    assert_eq!(header.typ.as_deref(), Some("at+jwt"));
+    assert_eq!(header.alg, Algorithm::EdDSA);
+    assert!(c.decode_access(&tokens.access_token).is_err());
 }

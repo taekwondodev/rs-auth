@@ -377,11 +377,41 @@ impl JwtService for MockJwtService {
         unimplemented!()
     }
 
+    fn generate_oauth_tokens(
+        &self,
+        _params: &crate::traits::OAuthTokenParams<'_>,
+    ) -> Result<crate::traits::OAuthTokenSet, DomainError> {
+        unimplemented!()
+    }
+
     async fn validate_refresh(
         &self,
         _token: &str,
         _client: &ClientContext,
     ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+        unimplemented!()
+    }
+
+    async fn validate_oauth_refresh(
+        &self,
+        _token: &str,
+        _client_id: &str,
+        _client: &ClientContext,
+    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+        unimplemented!()
+    }
+
+    fn decode_refresh_for_revocation(
+        &self,
+        _token: &str,
+    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+        unimplemented!()
+    }
+
+    fn decode_id_token_hint(
+        &self,
+        _token: &str,
+    ) -> Result<crate::claims::IdTokenClaims, DomainError> {
         unimplemented!()
     }
 
@@ -397,7 +427,16 @@ impl JwtService for MockJwtService {
         _user_id: UserId,
         _jti: &str,
         _family_id: &str,
+        _audience: crate::model::SessionAudience<'_>,
         _exp: i64,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+
+    async fn rotate_session(
+        &self,
+        _params: &crate::traits::RotateSessionParams<'_>,
+        _client: &ClientContext,
     ) -> Result<(), DomainError> {
         unimplemented!()
     }
@@ -419,8 +458,38 @@ impl JwtService for MockJwtService {
         unimplemented!()
     }
 
+    async fn revoke_oauth_family(
+        &self,
+        _user_id: UserId,
+        _family_id: &str,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+
     async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         unimplemented!()
+    }
+
+    async fn store_authorization_code(
+        &self,
+        _code_hash: &str,
+        _record: &crate::model::AuthorizationCodeRecord,
+        _ttl_secs: u64,
+    ) -> Result<(), DomainError> {
+        unimplemented!()
+    }
+
+    async fn consume_authorization_code(
+        &self,
+        _code_hash: &str,
+        _family_id: &str,
+    ) -> Result<crate::model::AuthCodeConsumeOutcome, DomainError> {
+        unimplemented!()
+    }
+
+    fn sso_audience(&self) -> &str {
+        "https://api.example.com"
     }
 
     fn public_jwks(&self) -> &[crate::PublicJwk] {

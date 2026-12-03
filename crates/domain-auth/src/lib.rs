@@ -5,6 +5,7 @@ pub mod dto;
 pub mod error;
 pub mod metrics;
 pub mod model;
+pub mod oauth;
 pub mod recovery;
 pub mod security_audit;
 pub mod service;
@@ -12,25 +13,29 @@ pub mod traits;
 
 pub use domain_shared::UserId;
 
-pub use claims::{AccessTokenClaims, RefreshTokenClaims};
+pub use claims::{AccessTokenClaims, IdTokenClaims, RefreshTokenClaims};
 pub use commands::{
-    AddCredentialCommand, BeginCommand, CreateOAuthClientCommand, FinishAddCredentialCommand,
-    FinishCommand, ManageRecoveryCodesCommand, RemoveCredentialCommand, SeedOAuthClientCommand,
-    UpdateOAuthClientCommand, VerifyRecoveryCodeCommand,
+    AddCredentialCommand, BeginCommand, CreateOAuthClientCommand, ExchangeAuthorizationCodeCommand,
+    FinishAddCredentialCommand, FinishCommand, ManageRecoveryCodesCommand, OAuthAuthorizeCommand,
+    OAuthLogoutCommand, RefreshOAuthTokenCommand, RemoveCredentialCommand, RevokeOAuthTokenCommand,
+    SeedOAuthClientCommand, UpdateOAuthClientCommand, VerifyRecoveryCodeCommand,
 };
 pub use dto::{
-    BeginResult, CreatedOAuthClientResult, MessageResult, RecoveryCodesResult, RegistrationKind,
-    TokenResult,
+    BeginResult, CreatedOAuthClientResult, MessageResult, OAuthAuthorizeResult, OAuthLogoutResult,
+    OAuthTokenResult, RecoveryCodesResult, RegistrationKind, TokenResult,
 };
 pub use error::DomainError;
 pub use model::{
-    AccessMode, AdminApiKey, ClientType, Credential, NewOAuthClient, OAuthClient, OAuthClientPatch,
-    PublicJwk, RegistrationOutcome, SigningAlg, User, WebAuthnSession, admin_scopes,
+    AccessMode, AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientType,
+    Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk, RegistrationOutcome,
+    SessionAudience, SigningAlg, User, WebAuthnSession, admin_scopes,
 };
 pub use recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState};
 pub use security_audit::{ClientContext, SecurityEvent};
 pub use service::AuthService;
-pub use traits::{AuthRepository, JwtService, TokenPair};
+pub use traits::{
+    AuthRepository, JwtService, OAuthTokenParams, OAuthTokenSet, RotateSessionParams, TokenPair,
+};
 
 #[cfg(test)]
 mod tests;

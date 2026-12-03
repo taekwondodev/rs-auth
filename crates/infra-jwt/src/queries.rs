@@ -9,11 +9,21 @@ pub mod session {
         format!("family:{family_id}")
     }
 
+    pub fn family_revoked_key(family_id: &str) -> String {
+        format!("family_revoked:{family_id}")
+    }
+
     pub fn user_families_key(user_id: UserId) -> String {
         format!("user_families:{user_id}")
     }
 
     pub fn user_revoked_before_key(user_id: UserId) -> String {
         format!("user_revoked_before:{user_id}")
+    }
+}
+
+pub mod auth_code {
+    pub fn key(code_hash: &str) -> String {
+        format!("auth_code:{code_hash}")
     }
 }

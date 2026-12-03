@@ -6,6 +6,7 @@ pub mod dto;
 pub mod error;
 pub mod handler;
 pub mod middleware;
+pub mod oauth_handler;
 pub mod router;
 pub mod state;
 pub mod validation;

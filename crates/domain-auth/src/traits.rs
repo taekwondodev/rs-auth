@@ -5,11 +5,12 @@ use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::{
-    claims::{AccessTokenClaims, RefreshTokenClaims},
+    claims::{AccessTokenClaims, IdTokenClaims, RefreshTokenClaims},
     error::DomainError,
     model::{
-        AdminApiKey, Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk,
-        RegistrationOutcome, SigningAlg, User, WebAuthnSession,
+        AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, Credential, NewOAuthClient,
+        OAuthClient, OAuthClientPatch, PublicJwk, RegistrationOutcome, SessionAudience, SigningAlg,
+        User, WebAuthnSession,
     },
     recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState},
     security_audit::ClientContext,
@@ -214,11 +215,40 @@ pub trait JwtService: Send + Sync {
         family_id: &str,
     ) -> TokenPair;
 
+    /// Mints client-bound OAuth 2.1 / OIDC `access_token` (`aud = client_id`,
+    /// signed per `params.signing_alg`), OIDC `id_token`, and client-bound
+    /// `refresh_token` belonging to `params.family_id`.
+    fn generate_oauth_tokens(
+        &self,
+        params: &OAuthTokenParams<'_>,
+    ) -> Result<OAuthTokenSet, DomainError>;
+
     fn validate_refresh(
         &self,
         token: &str,
         client: &ClientContext,
     ) -> impl Future<Output = Result<RefreshTokenClaims, DomainError>> + Send;
+
+    /// Validates an OAuth client's refresh token, enforcing `(UserId, client_id)`
+    /// binding and `Reuse detection` (`revoke_family` on missing session or
+    /// mismatched `client_id`/`UserId`).
+    fn validate_oauth_refresh(
+        &self,
+        token: &str,
+        client_id: &str,
+        client: &ClientContext,
+    ) -> impl Future<Output = Result<RefreshTokenClaims, DomainError>> + Send;
+
+    /// Decodes a refresh token verifying signature and issuer (ignoring expiry
+    /// and Redis session state) so `POST /oauth/revoke` can inspect `aud` and
+    /// `family_id` without triggering reuse detection.
+    fn decode_refresh_for_revocation(&self, token: &str)
+    -> Result<RefreshTokenClaims, DomainError>;
+
+    /// Decodes an OIDC `id_token_hint` verifying signature and issuer (ignoring
+    /// expiry per OIDC RP-Initiated Logout 1.0) so `GET /oauth/logout` can
+    /// resolve the client when `client_id` is omitted.
+    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError>;
 
     fn validate_access(
         &self,
@@ -230,7 +260,20 @@ pub trait JwtService: Send + Sync {
         user_id: UserId,
         jti: &str,
         family_id: &str,
+        audience: SessionAudience<'_>,
         exp: i64,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Atomically verifies that `params.old_jti` is the current head of
+    /// `params.family_id` bound to `(params.user_id, params.audience)` (and not
+    /// superseded by `user_revoked_before` or `family_revoked`) and rotates it
+    /// to `params.new_jti` without removing `family_id` from
+    /// `user_families:{user_id}`. On any mismatch or concurrent replay,
+    /// atomically revokes the entire `Family` and returns `Unauthorized`.
+    fn rotate_session(
+        &self,
+        params: &RotateSessionParams<'_>,
+        client: &ClientContext,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     fn validate_session(&self, jti: &str) -> impl Future<Output = Result<(), DomainError>> + Send;
@@ -248,12 +291,45 @@ pub trait JwtService: Send + Sync {
         family_id: &str,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
+    /// Revokes `family_id` only if its Redis binding matches
+    /// `SessionAudience::OAuthClient(client_id)`, guaranteeing OAuth revocation
+    /// can never touch a central SSO `Family`.
+    fn revoke_oauth_family(
+        &self,
+        user_id: UserId,
+        family_id: &str,
+        client_id: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     /// Invalidates every active Redis `Session` and `Family` belonging to
     /// `user_id` across all devices and OAuth clients.
     fn revoke_user_sessions(
         &self,
         user_id: UserId,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Persists a hashed single-use OAuth 2.1 authorization code in Redis with
+    /// `ttl_secs` expiration (60s).
+    fn store_authorization_code(
+        &self,
+        code_hash: &str,
+        record: &AuthorizationCodeRecord,
+        ttl_secs: u64,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Atomically consumes a pending authorization code, recording `family_id`
+    /// on its replay tombstone so any subsequent presentation returns
+    /// `AuthCodeConsumeOutcome::Replayed`. Rejects codes issued at or before
+    /// `user_revoked_before:{user_id}`.
+    fn consume_authorization_code(
+        &self,
+        code_hash: &str,
+        family_id: &str,
+    ) -> impl Future<Output = Result<AuthCodeConsumeOutcome, DomainError>> + Send;
+
+    /// Reserved central SSO audience (`JWT_AUDIENCE`). Registered OAuth
+    /// `client_id` values must not collide with this value.
+    fn sso_audience(&self) -> &str;
 
     /// Public verification keys (active signing keys plus any retained previous
     /// keys) published at `GET /.well-known/jwks.json`.
@@ -271,6 +347,41 @@ pub trait JwtService: Send + Sync {
 pub struct TokenPair {
     pub access_token: Box<str>,
     pub refresh_token: Box<str>,
+    pub refresh_jti: Box<str>,
+    pub refresh_family_id: Box<str>,
+    pub refresh_exp: i64,
+}
+
+/// Parameters for atomic compare-and-rotate session rotation in Redis.
+#[derive(Debug, Clone, Copy)]
+pub struct RotateSessionParams<'a> {
+    pub user_id: UserId,
+    pub old_jti: &'a str,
+    pub new_jti: &'a str,
+    pub family_id: &'a str,
+    pub audience: SessionAudience<'a>,
+    pub new_exp: i64,
+}
+
+/// Parameters for minting a client-bound OAuth 2.1 / OIDC token set.
+#[derive(Debug, Clone, Copy)]
+pub struct OAuthTokenParams<'a> {
+    pub user_id: UserId,
+    pub username: &'a str,
+    pub client_id: &'a str,
+    pub signing_alg: SigningAlg,
+    pub family_id: &'a str,
+    pub nonce: Option<&'a str>,
+}
+
+/// Pure data — access token, OIDC ID token, and client-bound refresh token
+/// minted by `JwtService::generate_oauth_tokens`.
+#[derive(Debug)]
+pub struct OAuthTokenSet {
+    pub access_token: Box<str>,
+    pub id_token: Box<str>,
+    pub refresh_token: Box<str>,
+    pub expires_in: u64,
     pub refresh_jti: Box<str>,
     pub refresh_family_id: Box<str>,
     pub refresh_exp: i64,

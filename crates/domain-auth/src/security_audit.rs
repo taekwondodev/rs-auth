@@ -129,6 +129,46 @@ pub enum SecurityEvent<'a> {
         user_id: UserId,
         client: &'a ClientContext,
     },
+    OAuthCodeIssued {
+        user_id: UserId,
+        client_id: &'a str,
+        client: &'a ClientContext,
+    },
+    OAuthAuthorizeRejected {
+        client_id: &'a str,
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
+    OAuthAccessDenied {
+        user_id: UserId,
+        client_id: &'a str,
+        stage: &'a str,
+        client: &'a ClientContext,
+    },
+    OAuthTokenRejected {
+        client_id: &'a str,
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
+    /// A previously consumed authorization code was replayed at `POST /oauth/token`.
+    /// Triggers revocation of the entire `Family` minted on the first exchange.
+    AuthCodeReplayed {
+        user_id: UserId,
+        client_id: &'a str,
+        family_id: &'a str,
+        client: &'a ClientContext,
+    },
+    OAuthTokenRevoked {
+        user_id: UserId,
+        client_id: &'a str,
+        family_id: &'a str,
+        client: &'a ClientContext,
+    },
+    OAuthLogoutRejected {
+        client_id: &'a str,
+        reason: &'a str,
+        client: &'a ClientContext,
+    },
 }
 
 impl SecurityEvent<'_> {
@@ -241,6 +281,58 @@ impl SecurityEvent<'_> {
                 client,
             } => {
                 tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_sessions_revoked")
+            }
+            Self::OAuthCodeIssued {
+                user_id,
+                client_id,
+                client,
+            } => {
+                tracing::info!(security = true, %user_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_issued")
+            }
+            Self::OAuthAuthorizeRejected {
+                client_id,
+                reason,
+                client,
+            } => {
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.authorize_rejected")
+            }
+            Self::OAuthAccessDenied {
+                user_id,
+                client_id,
+                stage,
+                client,
+            } => {
+                tracing::warn!(security = true, %user_id, client_id, stage, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.access_denied")
+            }
+            Self::OAuthTokenRejected {
+                client_id,
+                reason,
+                client,
+            } => {
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_rejected")
+            }
+            Self::AuthCodeReplayed {
+                user_id,
+                client_id,
+                family_id,
+                client,
+            } => {
+                tracing::error!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_replayed")
+            }
+            Self::OAuthTokenRevoked {
+                user_id,
+                client_id,
+                family_id,
+                client,
+            } => {
+                tracing::info!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_revoked")
+            }
+            Self::OAuthLogoutRejected {
+                client_id,
+                reason,
+                client,
+            } => {
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.logout_rejected")
             }
         }
     }

@@ -1558,6 +1558,7 @@ dependencies = [
  "redis",
  "rs-repository-utils",
  "sha2",
+ "tokio",
  "tracing",
  "uuid",
 ]

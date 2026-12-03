@@ -11,7 +11,9 @@ use utoipa_axum::router::OpenApiRouter;
 #[cfg(feature = "openapi")]
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::{admin_handler, handler, http_trace_layer, middleware::metrics, state::AppState};
+use crate::{
+    admin_handler, handler, http_trace_layer, middleware::metrics, oauth_handler, state::AppState,
+};
 
 #[cfg(feature = "openapi")]
 #[derive(OpenApi)]
@@ -33,6 +35,10 @@ use crate::{admin_handler, handler, http_trace_layer, middleware::metrics, state
         handler::logout,
         handler::jwks,
         handler::openid_configuration,
+        oauth_handler::authorize,
+        oauth_handler::token,
+        oauth_handler::revoke,
+        oauth_handler::logout,
     ),
     components(
         schemas(
@@ -48,12 +54,15 @@ use crate::{admin_handler, handler, http_trace_layer, middleware::metrics, state
             crate::dto::JwksResponse,
             crate::dto::JwkResponse,
             crate::dto::OidcConfigurationResponse,
+            crate::dto::OAuthTokenResponse,
+            crate::dto::OAuthErrorResponse,
             crate::error::ErrorResponse,
         )
     ),
     tags(
         (name = "Authentication", description = "WebAuthn-based authentication endpoints"),
         (name = "OIDC Discovery", description = "OpenID Connect provider metadata and JWKS endpoints"),
+        (name = "OAuth 2.1", description = "OAuth 2.1 Authorization Code + PKCE (S256), token, revocation, and logout endpoints"),
     ),
     info(
         title = "server API",
@@ -108,6 +117,10 @@ where
             "/.well-known/openid-configuration",
             get(handler::openid_configuration),
         )
+        .route("/oauth/authorize", get(oauth_handler::authorize))
+        .route("/oauth/token", post(oauth_handler::token))
+        .route("/oauth/revoke", post(oauth_handler::revoke))
+        .route("/oauth/logout", get(oauth_handler::logout))
         .with_state(state)
         .split_for_parts();
 
@@ -157,6 +170,10 @@ where
             "/.well-known/openid-configuration",
             get(handler::openid_configuration),
         )
+        .route("/oauth/authorize", get(oauth_handler::authorize))
+        .route("/oauth/token", post(oauth_handler::token))
+        .route("/oauth/revoke", post(oauth_handler::revoke))
+        .route("/oauth/logout", get(oauth_handler::logout))
         .with_state(state);
 
     finalize_router(router)

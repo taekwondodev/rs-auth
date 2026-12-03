@@ -8,7 +8,8 @@ pub use request::{
 pub use response::{
     BeginResponse, CreatedOAuthClientResponse, CredentialResponse, HealthChecks, HealthResponse,
     HealthStatus, JwkResponse, JwksResponse, MessageResponse, OAuthClientResponse,
-    OidcConfigurationResponse, RecoveryCodesResponse, ServiceHealth, TokenResponse,
+    OAuthErrorResponse, OAuthTokenResponse, OidcConfigurationResponse, RecoveryCodesResponse,
+    ServiceHealth, TokenResponse,
 };
 
 #[cfg(test)]

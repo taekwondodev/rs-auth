@@ -20,3 +20,6 @@ uuid = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 rs-repository-utils = { workspace = true, features = ["redis", "health"] }
+
+[dev-dependencies]
+tokio = { workspace = true }

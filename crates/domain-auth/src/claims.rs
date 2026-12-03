@@ -49,6 +49,54 @@ impl AccessTokenClaims {
     }
 }
 
+/// Plain OIDC ID token claim data — no crypto (ADR-0005).
+///
+/// Emitted alongside `AccessTokenClaims` by `POST /oauth/token` and signed with
+/// the client's configured `SigningAlg` from the active JWKS key ring.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdTokenClaims {
+    pub iss: Box<str>,
+    pub aud: Box<str>,
+    pub sub: UserId,
+    pub preferred_username: Box<str>,
+    pub iat: i64,
+    pub exp: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<Box<str>>,
+}
+
+impl IdTokenClaims {
+    pub fn new(
+        user_id: UserId,
+        username: String,
+        issuer: &str,
+        audience: &str,
+        duration: Duration,
+        nonce: Option<String>,
+    ) -> Self {
+        let now = Utc::now();
+        let exp = now + chrono::Duration::from_std(duration).unwrap();
+
+        Self {
+            iss: issuer.into(),
+            aud: audience.into(),
+            sub: user_id,
+            preferred_username: username.into_boxed_str(),
+            iat: now.timestamp(),
+            exp: exp.timestamp(),
+            nonce: nonce.map(String::into_boxed_str),
+        }
+    }
+
+    pub fn sub(&self) -> &UserId {
+        &self.sub
+    }
+
+    pub fn preferred_username(&self) -> &str {
+        &self.preferred_username
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefreshTokenClaims {
     pub iss: Box<str>,

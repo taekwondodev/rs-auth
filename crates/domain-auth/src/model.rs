@@ -254,3 +254,45 @@ impl AdminApiKey {
             .any(|s| &**s == admin_scopes::ALL || &**s == required)
     }
 }
+
+/// Identifies the refresh-session binding scope in Redis so central SSO
+/// browser cookies and per-client OAuth refresh tokens can never be cross-used,
+/// even if a registered `client_id` equals `JWT_AUDIENCE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAudience<'a> {
+    CentralSso,
+    OAuthClient(&'a str),
+}
+
+/// Ephemeral single-use OAuth 2.1 authorization code payload persisted in
+/// Redis for 60 seconds between `GET /oauth/authorize` and `POST /oauth/token`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationCodeRecord {
+    pub user_id: UserId,
+    pub username: Box<str>,
+    pub client_id: Box<str>,
+    pub redirect_uri: Box<str>,
+    pub code_challenge: Box<str>,
+    pub scope: Option<Box<str>>,
+    pub nonce: Option<Box<str>>,
+    /// Issuance timestamp in Unix milliseconds, checked against
+    /// `user_revoked_before:{user_id}` so pre-revocation codes cannot bypass
+    /// global session revocation.
+    pub issued_at_ms: i64,
+}
+
+/// Outcome of atomically consuming an authorization code in Redis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthCodeConsumeOutcome {
+    /// First-time atomic consumption; `family_id` has been recorded on the
+    /// consumed tombstone for replay detection.
+    Consumed(AuthorizationCodeRecord),
+    /// The authorization code was already consumed earlier; caller MUST revoke
+    /// `family_id` and reject the token exchange.
+    Replayed {
+        user_id: UserId,
+        family_id: Box<str>,
+    },
+    /// Unknown or expired authorization code.
+    NotFound,
+}

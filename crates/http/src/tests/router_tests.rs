@@ -278,11 +278,41 @@ impl JwtService for StubJwtService {
         unimplemented!("not exercised by router tests")
     }
 
+    fn generate_oauth_tokens(
+        &self,
+        _params: &domain_auth::OAuthTokenParams<'_>,
+    ) -> Result<domain_auth::OAuthTokenSet, DomainError> {
+        unimplemented!("not exercised by router tests")
+    }
+
     async fn validate_refresh(
         &self,
         _token: &str,
         _client: &ClientContext,
     ) -> Result<RefreshTokenClaims, DomainError> {
+        Err(DomainError::Unauthorized("Invalid token"))
+    }
+
+    async fn validate_oauth_refresh(
+        &self,
+        _token: &str,
+        _client_id: &str,
+        _client: &ClientContext,
+    ) -> Result<RefreshTokenClaims, DomainError> {
+        Err(DomainError::Unauthorized("Invalid token"))
+    }
+
+    fn decode_refresh_for_revocation(
+        &self,
+        _token: &str,
+    ) -> Result<RefreshTokenClaims, DomainError> {
+        Err(DomainError::Unauthorized("Invalid token"))
+    }
+
+    fn decode_id_token_hint(
+        &self,
+        _token: &str,
+    ) -> Result<domain_auth::IdTokenClaims, DomainError> {
         Err(DomainError::Unauthorized("Invalid token"))
     }
 
@@ -295,7 +325,16 @@ impl JwtService for StubJwtService {
         _user_id: UserId,
         _jti: &str,
         _family_id: &str,
+        _audience: domain_auth::SessionAudience<'_>,
         _exp: i64,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn rotate_session(
+        &self,
+        _params: &domain_auth::RotateSessionParams<'_>,
+        _client: &ClientContext,
     ) -> Result<(), DomainError> {
         Ok(())
     }
@@ -317,8 +356,38 @@ impl JwtService for StubJwtService {
         Ok(())
     }
 
+    async fn revoke_oauth_family(
+        &self,
+        _user_id: UserId,
+        _family_id: &str,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         Ok(())
+    }
+
+    async fn store_authorization_code(
+        &self,
+        _code_hash: &str,
+        _record: &domain_auth::AuthorizationCodeRecord,
+        _ttl_secs: u64,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn consume_authorization_code(
+        &self,
+        _code_hash: &str,
+        _family_id: &str,
+    ) -> Result<domain_auth::AuthCodeConsumeOutcome, DomainError> {
+        Ok(domain_auth::AuthCodeConsumeOutcome::NotFound)
+    }
+
+    fn sso_audience(&self) -> &str {
+        "https://api.example.com"
     }
 
     fn public_jwks(&self) -> &[PublicJwk] {
@@ -564,6 +633,10 @@ async fn openapi_documents_v1_auth_paths_only() {
         "/v1/auth/logout",
         "/.well-known/jwks.json",
         "/.well-known/openid-configuration",
+        "/oauth/authorize",
+        "/oauth/token",
+        "/oauth/revoke",
+        "/oauth/logout",
     ];
     for path in expected_paths {
         assert!(paths.contains_key(path), "missing OpenAPI path {path}");

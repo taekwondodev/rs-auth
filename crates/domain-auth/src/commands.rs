@@ -143,3 +143,130 @@ impl fmt::Debug for SeedOAuthClientCommand {
             .finish()
     }
 }
+
+/// Domain command for `GET /oauth/authorize`.
+#[derive(Clone)]
+pub struct OAuthAuthorizeCommand {
+    pub response_type: Box<str>,
+    pub client_id: Box<str>,
+    pub redirect_uri: Box<str>,
+    pub code_challenge: Box<str>,
+    pub code_challenge_method: Box<str>,
+    pub state: Box<str>,
+    pub scope: Option<Box<str>>,
+    pub nonce: Option<Box<str>>,
+    pub sso_refresh_token: Option<Box<str>>,
+    pub client: ClientContext,
+}
+
+impl fmt::Debug for OAuthAuthorizeCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthAuthorizeCommand")
+            .field("response_type", &self.response_type)
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code_challenge_method", &self.code_challenge_method)
+            .field("scope", &self.scope)
+            .field("has_nonce", &self.nonce.is_some())
+            .field("has_sso_cookie", &self.sso_refresh_token.is_some())
+            .field("client", &self.client)
+            .finish()
+    }
+}
+
+/// Domain command for `POST /oauth/token` (`grant_type=authorization_code`).
+#[derive(Clone)]
+pub struct ExchangeAuthorizationCodeCommand {
+    pub code: Box<str>,
+    pub client_id: Box<str>,
+    pub redirect_uri: Box<str>,
+    pub code_verifier: Box<str>,
+    pub client_secret: Option<Box<str>>,
+    pub client: ClientContext,
+}
+
+impl fmt::Debug for ExchangeAuthorizationCodeCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExchangeAuthorizationCodeCommand")
+            .field("code", &"[REDACTED]")
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code_verifier", &"[REDACTED]")
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client", &self.client)
+            .finish()
+    }
+}
+
+/// Domain command for `POST /oauth/token` (`grant_type=refresh_token`).
+#[derive(Clone)]
+pub struct RefreshOAuthTokenCommand {
+    pub refresh_token: Box<str>,
+    pub client_id: Box<str>,
+    pub client_secret: Option<Box<str>>,
+    pub client: ClientContext,
+}
+
+impl fmt::Debug for RefreshOAuthTokenCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RefreshOAuthTokenCommand")
+            .field("refresh_token", &"[REDACTED]")
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client", &self.client)
+            .finish()
+    }
+}
+
+/// Domain command for `POST /oauth/revoke` (RFC 7009).
+#[derive(Clone)]
+pub struct RevokeOAuthTokenCommand {
+    pub token: Box<str>,
+    pub client_id: Option<Box<str>>,
+    pub client_secret: Option<Box<str>>,
+    pub client: ClientContext,
+}
+
+impl fmt::Debug for RevokeOAuthTokenCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RevokeOAuthTokenCommand")
+            .field("token", &"[REDACTED]")
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client", &self.client)
+            .finish()
+    }
+}
+
+/// Domain command for `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0).
+#[derive(Clone)]
+pub struct OAuthLogoutCommand {
+    pub post_logout_redirect_uri: Option<Box<str>>,
+    pub client_id: Option<Box<str>>,
+    pub id_token_hint: Option<Box<str>>,
+    pub state: Option<Box<str>>,
+    pub sso_refresh_token: Option<Box<str>>,
+    pub client: ClientContext,
+}
+
+impl fmt::Debug for OAuthLogoutCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthLogoutCommand")
+            .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .field("client_id", &self.client_id)
+            .field("has_id_token_hint", &self.id_token_hint.is_some())
+            .field("has_state", &self.state.is_some())
+            .field("has_sso_cookie", &self.sso_refresh_token.is_some())
+            .field("client", &self.client)
+            .finish()
+    }
+}

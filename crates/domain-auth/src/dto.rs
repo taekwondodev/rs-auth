@@ -60,3 +60,50 @@ impl fmt::Debug for CreatedOAuthClientResult {
             .finish()
     }
 }
+
+/// Result of `AuthService::authorize_oauth`: validated redirect destination and
+/// single-use authorization code to emit in the `302 Found` `Location` query.
+pub struct OAuthAuthorizeResult {
+    pub redirect_uri: Box<str>,
+    pub code: Box<str>,
+    pub state: Box<str>,
+}
+
+impl fmt::Debug for OAuthAuthorizeResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthAuthorizeResult")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code", &"[REDACTED]")
+            .field("state", &self.state)
+            .finish()
+    }
+}
+
+/// Result of `POST /oauth/token` (`authorization_code` or `refresh_token` grant).
+pub struct OAuthTokenResult {
+    pub access_token: Box<str>,
+    pub token_type: &'static str,
+    pub expires_in: u64,
+    pub id_token: Box<str>,
+    pub refresh_token: Box<str>,
+}
+
+impl fmt::Debug for OAuthTokenResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokenResult")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("access_token", &"[REDACTED]")
+            .field("id_token", &"[REDACTED]")
+            .field("refresh_token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Result of `AuthService::oauth_logout`: optional validated post-logout
+/// redirect URI (and optional `state` to echo back).
+#[derive(Debug)]
+pub struct OAuthLogoutResult {
+    pub redirect_uri: Option<Box<str>>,
+    pub state: Option<Box<str>>,
+}

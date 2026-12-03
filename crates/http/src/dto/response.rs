@@ -415,3 +415,39 @@ impl From<domain_auth::CreatedOAuthClientResult> for CreatedOAuthClientResponse 
         }
     }
 }
+
+/// Standard OAuth 2.1 / OIDC token response returned by `POST /oauth/token`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct OAuthTokenResponse {
+    pub access_token: Box<str>,
+    #[cfg_attr(feature = "openapi", schema(example = "Bearer"))]
+    pub token_type: &'static str,
+    #[cfg_attr(feature = "openapi", schema(example = 300))]
+    pub expires_in: u64,
+    pub id_token: Box<str>,
+    pub refresh_token: Box<str>,
+}
+
+impl From<domain_auth::OAuthTokenResult> for OAuthTokenResponse {
+    fn from(r: domain_auth::OAuthTokenResult) -> Self {
+        Self {
+            access_token: r.access_token,
+            token_type: r.token_type,
+            expires_in: r.expires_in,
+            id_token: r.id_token,
+            refresh_token: r.refresh_token,
+        }
+    }
+}
+
+/// Standard OAuth 2.1 error body (RFC 6749 §5.2) returned by `/oauth/token`
+/// and `/oauth/revoke`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(ToSchema))]
+pub struct OAuthErrorResponse {
+    #[cfg_attr(feature = "openapi", schema(example = "invalid_grant"))]
+    pub error: &'static str,
+    #[cfg_attr(feature = "openapi", schema(example = "Invalid or expired grant"))]
+    pub error_description: Cow<'static, str>,
+}

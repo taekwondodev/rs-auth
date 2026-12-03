@@ -9,15 +9,15 @@ Cross-context identifier for "which user", living in the `domain-shared` crate s
 _Avoid_: User (that's `domain-auth`'s entity, not the shared-kernel identifier)
 
 **Session**:
-A single active refresh-token grant, tracked in Redis as `session:{jti} → "1"` with a TTL; deleting the key invalidates that specific token.
+A single active refresh-token grant, tracked in Redis as a Hash at `session:{jti} → { user_id, client_id, family_id }` with a TTL, binding each refresh token to `(UserId, client_id)` (or the `sso` namespace for central browser sessions); deleting the key invalidates that specific token.
 _Avoid_: token, JTI (JTI is the technical field a session is keyed by, not the domain concept)
 
 **Family**:
-The rotation chain of refresh tokens issued from one login, tracked in Redis as `family:{family_id} → jti`. Reuse of a token outside its family's current head signals replay and triggers revocation of the whole chain. See ADR-0003.
+The rotation chain of refresh tokens issued from one login or OAuth grant, tracked in Redis as a Hash at `family:{family_id} → { jti, user_id, client_id }`. Reuse of a token outside its family's current head, or with a mismatched `(UserId, client_id)` binding, signals replay and triggers revocation of the whole chain. See ADR-0003.
 _Avoid_: chain, lineage
 
 **Reuse detection**:
-The check that a presented refresh token's `session:{jti}` still exists in Redis; a valid JWT with a missing session means replay after rotation, and triggers `revoke_family`.
+The check that a presented refresh token's `session:{jti}` still exists in Redis and matches the expected `(UserId, client_id, family_id)` binding; a valid JWT with a missing session or mismatched client binding means replay or cross-client misuse, and triggers `revoke_family`.
 _Avoid_: replay check
 
 **Credential**:

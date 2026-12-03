@@ -3,16 +3,19 @@
 //! cleanly against public keys fetched from `GET /.well-known/jwks.json` and
 //! metadata served by `GET /.well-known/openid-configuration`.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, Utc};
 use domain_auth::{
-    AccessTokenClaims, AdminApiKey, AuthRepository, AuthService, ClientContext, Credential,
-    DomainError, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk,
-    RecoveryCodeRecord, RecoveryLockout, RecoveryState, RefreshTokenClaims, RegistrationOutcome,
-    SigningAlg, TokenPair, User, UserId, WebAuthnSession,
+    AccessMode, AccessTokenClaims, AdminApiKey, AuthCodeConsumeOutcome, AuthRepository,
+    AuthService, AuthorizationCodeRecord, ClientContext, ClientType, Credential, DomainError,
+    IdTokenClaims, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthTokenParams,
+    OAuthTokenSet, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState,
+    RefreshTokenClaims, RegistrationOutcome, RotateSessionParams, SessionAudience, SigningAlg,
+    TokenPair, User, UserId, WebAuthnSession,
 };
 use http::{AppState, AuthHostConfig, CookieService, create_router};
 use infra_jwt::{JwtConfig, JwtCrypto};
@@ -28,7 +31,11 @@ const PUBLIC_URL: &str = "https://auth.example.com";
 const RP_ID: &str = "auth.example.com";
 const AUDIENCE: &str = "https://api.example.com";
 
-struct NoopAuthRepository;
+#[derive(Default)]
+struct NoopAuthRepository {
+    users: Mutex<HashMap<UserId, User>>,
+    clients: Mutex<HashMap<String, OAuthClient>>,
+}
 
 impl AuthRepository for NoopAuthRepository {
     async fn create_user(&self, _username: &str) -> Result<RegistrationOutcome, DomainError> {
@@ -149,8 +156,8 @@ impl AuthRepository for NoopAuthRepository {
     ) -> Result<OAuthClient, DomainError> {
         unimplemented!()
     }
-    async fn get_oauth_client(&self, _client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
-        unimplemented!()
+    async fn get_oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
+        Ok(self.clients.lock().unwrap().get(client_id).cloned())
     }
     async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
         unimplemented!()
@@ -186,8 +193,8 @@ impl AuthRepository for NoopAuthRepository {
     ) -> Result<bool, DomainError> {
         unimplemented!()
     }
-    async fn get_user_by_id(&self, _user_id: UserId) -> Result<Option<User>, DomainError> {
-        unimplemented!()
+    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
+        Ok(self.users.lock().unwrap().get(&user_id).cloned())
     }
     async fn set_user_active(
         &self,
@@ -217,6 +224,7 @@ impl AuthRepository for NoopAuthRepository {
 /// through the HTTP router without requiring a live Redis daemon.
 struct CryptoJwtService {
     crypto: JwtCrypto,
+    codes: Mutex<HashMap<String, AuthorizationCodeRecord>>,
 }
 
 impl CryptoJwtService {
@@ -230,6 +238,7 @@ impl CryptoJwtService {
         .expect("valid JwtConfig");
         Self {
             crypto: JwtCrypto::from_config(&cfg).expect("valid JwtCrypto"),
+            codes: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -269,12 +278,45 @@ impl JwtService for CryptoJwtService {
         self.generate_token_pair(user_id, username)
     }
 
+    fn generate_oauth_tokens(
+        &self,
+        params: &OAuthTokenParams<'_>,
+    ) -> Result<OAuthTokenSet, DomainError> {
+        self.crypto.build_oauth_tokens(params)
+    }
+
     async fn validate_refresh(
         &self,
         token: &str,
         _client: &ClientContext,
     ) -> Result<RefreshTokenClaims, DomainError> {
         self.crypto.decode_refresh_unchecked(token)
+    }
+
+    async fn validate_oauth_refresh(
+        &self,
+        token: &str,
+        client_id: &str,
+        _client: &ClientContext,
+    ) -> Result<RefreshTokenClaims, DomainError> {
+        let claims = self.crypto.decode_refresh_unchecked_any_aud(token, true)?;
+        if claims.aud.as_ref() != client_id {
+            return Err(DomainError::Unauthorized(
+                "Session not found or token reused",
+            ));
+        }
+        Ok(claims)
+    }
+
+    fn decode_refresh_for_revocation(
+        &self,
+        token: &str,
+    ) -> Result<RefreshTokenClaims, DomainError> {
+        self.crypto.decode_refresh_unchecked_any_aud(token, false)
+    }
+
+    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
+        self.crypto.decode_id_token_hint(token)
     }
 
     async fn validate_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
@@ -286,7 +328,16 @@ impl JwtService for CryptoJwtService {
         _user_id: UserId,
         _jti: &str,
         _family_id: &str,
+        _audience: SessionAudience<'_>,
         _exp: i64,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    async fn rotate_session(
+        &self,
+        _params: &RotateSessionParams<'_>,
+        _client: &ClientContext,
     ) -> Result<(), DomainError> {
         Ok(())
     }
@@ -308,8 +359,45 @@ impl JwtService for CryptoJwtService {
         Ok(())
     }
 
+    async fn revoke_oauth_family(
+        &self,
+        _user_id: UserId,
+        _family_id: &str,
+        _client_id: &str,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
         Ok(())
+    }
+
+    async fn store_authorization_code(
+        &self,
+        code_hash: &str,
+        record: &AuthorizationCodeRecord,
+        _ttl_secs: u64,
+    ) -> Result<(), DomainError> {
+        self.codes
+            .lock()
+            .unwrap()
+            .insert(code_hash.to_owned(), record.clone());
+        Ok(())
+    }
+
+    async fn consume_authorization_code(
+        &self,
+        code_hash: &str,
+        _family_id: &str,
+    ) -> Result<AuthCodeConsumeOutcome, DomainError> {
+        Ok(match self.codes.lock().unwrap().remove(code_hash) {
+            Some(rec) => AuthCodeConsumeOutcome::Consumed(rec),
+            None => AuthCodeConsumeOutcome::NotFound,
+        })
+    }
+
+    fn sso_audience(&self) -> &str {
+        self.crypto.audience()
     }
 
     fn public_jwks(&self) -> &[PublicJwk] {
@@ -321,16 +409,23 @@ impl JwtService for CryptoJwtService {
     }
 }
 
-fn build_app(active: &str, previous: &[&str]) -> (axum::Router, Arc<CryptoJwtService>) {
+fn build_app_with_repo(
+    active: &str,
+    previous: &[&str],
+) -> (axum::Router, Arc<NoopAuthRepository>, Arc<CryptoJwtService>) {
     let auth_host = Arc::new(AuthHostConfig::new(PUBLIC_URL, RP_ID).unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
         .unwrap()
         .rp_name("rs-server")
         .build()
         .unwrap();
-    let repo = Arc::new(NoopAuthRepository);
+    let repo = Arc::new(NoopAuthRepository::default());
     let jwt = Arc::new(CryptoJwtService::from_secrets(active, previous, &auth_host));
-    let auth_service = Arc::new(AuthService::new(webauthn, repo, Arc::clone(&jwt)));
+    let auth_service = Arc::new(AuthService::new(
+        webauthn,
+        Arc::clone(&repo),
+        Arc::clone(&jwt),
+    ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
     let router = create_router(AppState {
@@ -340,6 +435,11 @@ fn build_app(active: &str, previous: &[&str]) -> (axum::Router, Arc<CryptoJwtSer
         auth_host,
         health_indicators: Vec::new(),
     });
+    (router, repo, jwt)
+}
+
+fn build_app(active: &str, previous: &[&str]) -> (axum::Router, Arc<CryptoJwtService>) {
+    let (router, _, jwt) = build_app_with_repo(active, previous);
     (router, jwt)
 }
 
@@ -444,4 +544,129 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
     assert!(retired_jwks.find(&old_kid).is_none());
     assert!(retired_jwt.validate_access(&old_token).await.is_err());
     verify_token_against_jwks(&new_token, &retired_jwks, PUBLIC_URL);
+}
+
+#[tokio::test]
+async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
+    let (mut router, repo, jwt) = build_app_with_repo(ACTIVE_SECRET, &[]);
+    let user_id = UserId::from(Uuid::new_v4());
+    let now = Utc::now();
+
+    repo.users.lock().unwrap().insert(
+        user_id,
+        User {
+            id: user_id,
+            username: "alice".into(),
+            status: "active".into(),
+            created_at: now,
+            updated_at: now,
+            is_active: true,
+        },
+    );
+    repo.clients.lock().unwrap().insert(
+        "mobile-app".to_owned(),
+        OAuthClient {
+            client_id: "mobile-app".into(),
+            name: "Mobile App".into(),
+            redirect_uris: vec!["com.example.mobile://callback".into()],
+            post_logout_redirect_uris: vec![],
+            access_mode: AccessMode::Open,
+            client_type: ClientType::Public,
+            signing_alg: SigningAlg::EdDsa,
+            client_secret_hash: None,
+            created_at: now,
+            updated_at: now,
+        },
+    );
+
+    // 1. Mint a real central SSO refresh cookie and obtain an auth code via GET /oauth/authorize.
+    let sso_pair = jwt.generate_token_pair(user_id, "alice");
+    let pkce_verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let pkce_challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    let auth_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!(
+            "/oauth/authorize?response_type=code&client_id=mobile-app&redirect_uri=com.example.mobile%3A%2F%2Fcallback&code_challenge={pkce_challenge}&code_challenge_method=S256&state=st-e2e&nonce=nonce-xyz"
+        ))
+        .header(
+            header::COOKIE,
+            format!("refresh_token={}", sso_pair.refresh_token),
+        )
+        .body(Body::empty())
+        .unwrap();
+    std::future::poll_fn(|cx| {
+        <axum::Router as Service<Request<Body>>>::poll_ready(&mut router, cx)
+    })
+    .await
+    .unwrap();
+    let auth_resp = router.call(auth_req).await.unwrap();
+    assert_eq!(auth_resp.status(), StatusCode::FOUND);
+    let loc = auth_resp
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let code = loc
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // 2. Exchange authorization code via POST /oauth/token through the real Axum router.
+    let token_req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "grant_type=authorization_code&code={code}&client_id=mobile-app&redirect_uri=com.example.mobile%3A%2F%2Fcallback&code_verifier={pkce_verifier}"
+        )))
+        .unwrap();
+    std::future::poll_fn(|cx| {
+        <axum::Router as Service<Request<Body>>>::poll_ready(&mut router, cx)
+    })
+    .await
+    .unwrap();
+    let token_resp = router.call(token_req).await.unwrap();
+    assert_eq!(token_resp.status(), StatusCode::OK);
+    let token_bytes = axum::body::to_bytes(token_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let token_json: serde_json::Value = serde_json::from_slice(&token_bytes).unwrap();
+    let access_token = token_json["access_token"].as_str().unwrap();
+    let id_token = token_json["id_token"].as_str().unwrap();
+
+    // 3. Verify both minted tokens statelessly against GET /.well-known/jwks.json.
+    let jwks: JwkSet =
+        serde_json::from_value(get_json(&mut router, "/.well-known/jwks.json").await).unwrap();
+
+    let access_header = decode_header(access_token).unwrap();
+    assert_eq!(access_header.typ.as_deref(), Some("at+jwt"));
+    let jwk = jwks.find(access_header.kid.as_deref().unwrap()).unwrap();
+    let key = DecodingKey::from_jwk(jwk).unwrap();
+
+    let mut validation = Validation::new(Algorithm::EdDSA);
+    validation.set_issuer(&[PUBLIC_URL]);
+    validation.set_audience(&["mobile-app"]);
+
+    let access_claims = decode::<AccessTokenClaims>(access_token, &key, &validation)
+        .unwrap()
+        .claims;
+    assert_eq!(access_claims.sub, user_id);
+    assert_eq!(access_claims.aud.as_ref(), "mobile-app");
+    assert_eq!(access_claims.username.as_ref(), "alice");
+
+    let id_claims = decode::<IdTokenClaims>(id_token, &key, &validation)
+        .unwrap()
+        .claims;
+    assert_eq!(id_claims.sub, user_id);
+    assert_eq!(id_claims.aud.as_ref(), "mobile-app");
+    assert_eq!(id_claims.preferred_username.as_ref(), "alice");
+    assert_eq!(id_claims.nonce.as_deref(), Some("nonce-xyz"));
+
+    // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.
+    assert!(jwt.validate_access(access_token).await.is_err());
 }
