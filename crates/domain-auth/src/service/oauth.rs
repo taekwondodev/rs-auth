@@ -312,6 +312,7 @@ where
             signing_alg: oauth_client.signing_alg,
             family_id: &family_id,
             nonce: record.nonce.as_deref(),
+            include_id_token: true,
         })?;
 
         self.session_store
@@ -460,6 +461,7 @@ where
             signing_alg: oauth_client.signing_alg,
             family_id: claims.family_id(),
             nonce: None,
+            include_id_token: false,
         })?;
 
         self.session_store

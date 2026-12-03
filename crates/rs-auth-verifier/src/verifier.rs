@@ -1,17 +1,16 @@
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aws_lc_rs::signature::ParsedPublicKey;
+use aws_lc_rs::signature::{ED25519, ParsedPublicKey, UnparsedPublicKey};
 use base64::{DecodeSliceError, Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use jsonwebtoken::{Algorithm, Validation, decode, errors::ErrorKind};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::claims::{UserId, VerifiedClaims};
 use crate::error::VerifierError;
 use crate::jwks::{
-    JwksFetcher, KeyRing, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_SIGNATURE_LEN, SupportedAlg,
-    VerificationKey, index_signing_keys,
+    ED25519_PUBLIC_KEY_LEN, ED25519_SIGNATURE_LEN, JwksFetcher, KeyRing, ML_DSA_44_SIGNATURE_LEN,
+    ML_DSA_65_SIGNATURE_LEN, SupportedAlg, VerificationKey, index_signing_keys,
 };
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -21,6 +20,12 @@ const DEFAULT_LEEWAY_SECS: u64 = 30;
 /// cannot be forced into unbounded allocations (ML-DSA-65 JWTs are ~5 KiB).
 const MAX_JWT_LEN: usize = 16 * 1024;
 const MAX_JWS_HEADER_B64_LEN: usize = 1024;
+/// Exact decoded ceiling for `MAX_JWS_HEADER_B64_LEN` base64url bytes (with 3-byte headroom).
+const MAX_JWS_HEADER_DECODED_LEN: usize = (MAX_JWS_HEADER_B64_LEN / 4 + 1) * 3;
+/// Stack-buffer fast path for typical access-token payloads (~200–350 bytes);
+/// larger payloads fall back transparently to a heap `Vec<u8>`.
+const STACK_PAYLOAD_BUF_LEN: usize = 1024;
+const STACK_PAYLOAD_MAX_B64_LEN: usize = (STACK_PAYLOAD_BUF_LEN / 3) * 4;
 
 /// Injectable clock for deterministic expiration, cache-TTL, and
 /// refresh-cooldown checks without wall-clock sleeps.
@@ -213,7 +218,6 @@ struct RawAccessClaims {
 /// singleflight refresh and rate-limited unknown-`(kid, alg)` reloading.
 pub struct JwksVerifier<F, C = SystemClock> {
     config: VerifierConfig,
-    eddsa_validation: Validation,
     fetcher: F,
     clock: C,
     cache: RwLock<CacheState>,
@@ -242,17 +246,8 @@ where
     C: Clock,
 {
     pub fn with_fetcher_and_clock(config: VerifierConfig, fetcher: F, clock: C) -> Self {
-        // Pre-built once so EdDSA verification does not allocate and clear
-        // `Validation`'s internal `HashSet` on every request.
-        let mut eddsa_validation = Validation::new(Algorithm::EdDSA);
-        eddsa_validation.validate_exp = false;
-        eddsa_validation.validate_nbf = false;
-        eddsa_validation.validate_aud = false;
-        eddsa_validation.required_spec_claims.clear();
-
         Self {
             config,
-            eddsa_validation,
             fetcher,
             clock,
             cache: RwLock::new(CacheState::default()),
@@ -287,11 +282,12 @@ where
             return Err(VerifierError::MalformedToken);
         }
 
-        let header_bytes = URL_SAFE_NO_PAD
-            .decode(header_b64)
+        let mut header_buf = [0u8; MAX_JWS_HEADER_DECODED_LEN];
+        let header_len = URL_SAFE_NO_PAD
+            .decode_slice(header_b64, &mut header_buf)
             .map_err(|_| VerifierError::MalformedToken)?;
-        let header: RawJwsHeader =
-            serde_json::from_slice(&header_bytes).map_err(|_| VerifierError::MalformedToken)?;
+        let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
+            .map_err(|_| VerifierError::MalformedToken)?;
 
         // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
         if header.crit.is_some() {
@@ -317,14 +313,7 @@ where
 
         let verification_key = self.resolve_key(alg, kid).await?;
         let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
-        self.decode_and_validate(
-            token,
-            signing_input,
-            payload_b64,
-            sig_b64,
-            alg,
-            &verification_key,
-        )
+        self.decode_and_validate(signing_input, payload_b64, sig_b64, alg, &verification_key)
     }
 
     fn is_accepted_typ(&self, raw_typ: &str) -> bool {
@@ -441,26 +430,15 @@ where
 
     fn decode_and_validate(
         &self,
-        token: &str,
         signing_input: &str,
         payload_b64: &str,
         sig_b64: &str,
         alg: SupportedAlg,
         verification_key: &VerificationKey,
     ) -> Result<VerifiedClaims, VerifierError> {
-        let raw = match (alg, verification_key) {
-            (SupportedAlg::EdDsa, VerificationKey::EdDsa(decoding_key)) => {
-                decode::<RawAccessClaims>(token, decoding_key, &self.eddsa_validation)
-                    .map_err(|err| match err.kind() {
-                        ErrorKind::InvalidSignature => VerifierError::InvalidSignature,
-                        ErrorKind::InvalidToken
-                        | ErrorKind::Base64(_)
-                        | ErrorKind::Utf8(_)
-                        | ErrorKind::Json(_) => VerifierError::MalformedToken,
-                        ErrorKind::InvalidAlgorithm => VerifierError::UnsupportedAlgorithm,
-                        _ => VerifierError::InvalidClaims,
-                    })?
-                    .claims
+        match (alg, verification_key) {
+            (SupportedAlg::EdDsa, VerificationKey::EdDsa(pub_key_bytes)) => {
+                verify_ed25519_signature(pub_key_bytes, signing_input.as_bytes(), sig_b64)?;
             }
             (SupportedAlg::MlDsa44, VerificationKey::MlDsa44(pub_key)) => {
                 verify_ml_dsa_signature(
@@ -469,7 +447,6 @@ where
                     sig_b64,
                     ML_DSA_44_SIGNATURE_LEN,
                 )?;
-                decode_payload_claims(payload_b64)?
             }
             (SupportedAlg::MlDsa65, VerificationKey::MlDsa65(pub_key)) => {
                 verify_ml_dsa_signature(
@@ -478,10 +455,10 @@ where
                     sig_b64,
                     ML_DSA_65_SIGNATURE_LEN,
                 )?;
-                decode_payload_claims(payload_b64)?
             }
             _ => return Err(VerifierError::UnsupportedAlgorithm),
-        };
+        }
+        let raw = decode_payload_claims(payload_b64)?;
 
         let iss = raw.iss.ok_or(VerifierError::InvalidIssuer)?;
         if iss != self.config.issuer {
@@ -529,6 +506,26 @@ where
     }
 }
 
+fn verify_ed25519_signature(
+    public_key: &[u8; ED25519_PUBLIC_KEY_LEN],
+    signing_input: &[u8],
+    sig_b64: &str,
+) -> Result<(), VerifierError> {
+    let mut sig_buf = [0u8; ED25519_SIGNATURE_LEN];
+    let decoded_len = match URL_SAFE_NO_PAD.decode_slice(sig_b64, &mut sig_buf) {
+        Ok(len) => len,
+        Err(DecodeSliceError::OutputSliceTooSmall) => return Err(VerifierError::InvalidSignature),
+        Err(DecodeSliceError::DecodeError(_)) => return Err(VerifierError::MalformedToken),
+    };
+    if decoded_len != ED25519_SIGNATURE_LEN {
+        return Err(VerifierError::InvalidSignature);
+    }
+
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(signing_input, &sig_buf)
+        .map_err(|_| VerifierError::InvalidSignature)
+}
+
 fn verify_ml_dsa_signature(
     public_key: &ParsedPublicKey,
     signing_input: &[u8],
@@ -552,6 +549,14 @@ fn verify_ml_dsa_signature(
 }
 
 fn decode_payload_claims(payload_b64: &str) -> Result<RawAccessClaims, VerifierError> {
+    if payload_b64.len() <= STACK_PAYLOAD_MAX_B64_LEN {
+        let mut buf = [0u8; STACK_PAYLOAD_BUF_LEN];
+        let len = URL_SAFE_NO_PAD
+            .decode_slice(payload_b64, &mut buf)
+            .map_err(|_| VerifierError::MalformedToken)?;
+        return serde_json::from_slice(&buf[..len]).map_err(|_| VerifierError::MalformedToken);
+    }
+
     let payload_bytes = URL_SAFE_NO_PAD
         .decode(payload_b64)
         .map_err(|_| VerifierError::MalformedToken)?;

@@ -473,9 +473,11 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             signing_alg: SigningAlg::EdDsa,
             family_id: "bob-fam",
             nonce: None,
+            include_id_token: true,
         })
         .unwrap()
-        .id_token;
+        .id_token
+        .expect("authorization-code mint produces id_token");
     let sub_mismatch = svc
         .oauth_logout(OAuthLogoutCommand {
             post_logout_redirect_uri: Some("https://a.example.com/after-logout".into()),
@@ -495,7 +497,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         .oauth_logout(OAuthLogoutCommand {
             post_logout_redirect_uri: Some("https://a.example.com/after-logout".into()),
             client_id: None,
-            id_token_hint: Some(t1.id_token),
+            id_token_hint: t1.id_token,
             state: Some("bye-1".into()),
             sso_refresh_token: Some(sso_cookie.clone()),
             client: ClientContext::default(),
@@ -845,14 +847,24 @@ async fn refresh_hot_paths_execute_in_two_network_round_trips() {
         .store(0, Ordering::Relaxed);
     sessions.rotate_session_calls.store(0, Ordering::Relaxed);
 
-    svc.refresh_oauth_token(RefreshOAuthTokenCommand {
-        refresh_token: tok.refresh_token,
-        client_id: "restricted-app".into(),
-        client_secret: None,
-        client: ClientContext::default(),
-    })
-    .await
-    .expect("restricted OAuth refresh succeeds");
+    assert!(
+        tok.id_token.is_some(),
+        "authorization_code exchange must include id_token"
+    );
+
+    let refreshed = svc
+        .refresh_oauth_token(RefreshOAuthTokenCommand {
+            refresh_token: tok.refresh_token,
+            client_id: "restricted-app".into(),
+            client_secret: None,
+            client: ClientContext::default(),
+        })
+        .await
+        .expect("restricted OAuth refresh succeeds");
+    assert!(
+        refreshed.id_token.is_none(),
+        "refresh_token grant must omit id_token per OIDC Core §12.2"
+    );
 
     // Exactly 1 combined Postgres query + 1 atomic Redis rotate_session (0 redundant checks).
     assert_eq!(

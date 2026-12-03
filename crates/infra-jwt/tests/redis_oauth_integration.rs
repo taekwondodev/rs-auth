@@ -128,6 +128,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             signing_alg: SigningAlg::EdDsa,
             family_id: &fam1,
             nonce: None,
+            include_id_token: true,
         })
         .unwrap();
     store
@@ -183,6 +184,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             signing_alg: SigningAlg::EdDsa,
             family_id: &fam2,
             nonce: None,
+            include_id_token: true,
         })
         .unwrap();
     store
@@ -204,6 +206,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             signing_alg: SigningAlg::EdDsa,
             family_id: &fam2,
             nonce: None,
+            include_id_token: false,
         })
         .unwrap();
     let next_b = crypto
@@ -214,6 +217,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             signing_alg: SigningAlg::EdDsa,
             family_id: &fam2,
             nonce: None,
+            include_id_token: false,
         })
         .unwrap();
 

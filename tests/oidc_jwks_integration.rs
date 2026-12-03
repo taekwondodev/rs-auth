@@ -540,6 +540,7 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
                 signing_alg: alg,
                 family_id: "fam-old",
                 nonce: None,
+                include_id_token: false,
             })
             .unwrap();
         let old_hdr = decode_raw_header(&old_tokens.access_token);

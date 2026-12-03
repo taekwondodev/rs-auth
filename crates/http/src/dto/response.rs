@@ -450,7 +450,10 @@ pub struct OAuthTokenResponse {
     pub token_type: &'static str,
     #[cfg_attr(feature = "openapi", schema(example = 300))]
     pub expires_in: u64,
-    pub id_token: String,
+    /// OIDC ID token (present on `grant_type=authorization_code`; omitted on
+    /// `grant_type=refresh_token` per OIDC Core 1.0 §12.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
     pub refresh_token: String,
 }
 

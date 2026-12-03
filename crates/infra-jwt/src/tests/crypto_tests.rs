@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use base64::Engine;
-use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use domain_auth::{AccessTokenClaims, PublicJwk, RefreshTokenClaims, SigningAlg, UserId};
 use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
@@ -19,8 +19,25 @@ use uuid::Uuid;
 use crate::config::{JwtConfig, parse_previous_secret_keys};
 use crate::crypto::{
     JwtCrypto, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN, akp_jwk_thumbprint, ed25519_jwk_thumbprint, ed25519_to_pem,
+    ML_DSA_65_SIGNATURE_LEN, akp_jwk_thumbprint, ed25519_jwk_thumbprint,
 };
+
+fn ed25519_to_pem(signing_key: &SigningKey) -> Vec<u8> {
+    let mut pkcs8 = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    pkcs8.extend_from_slice(&signing_key.to_bytes());
+    let encoded = BASE64_STANDARD.encode(&pkcs8);
+    let mut pem = Vec::new();
+    pem.extend_from_slice(b"-----BEGIN PRIVATE KEY-----\n");
+    for chunk in encoded.as_bytes().chunks(64) {
+        pem.extend_from_slice(chunk);
+        pem.push(b'\n');
+    }
+    pem.extend_from_slice(b"-----END PRIVATE KEY-----\n");
+    pem
+}
 
 const ACTIVE_SECRET: &[u8] = b"active-secret-key-at-least-32-bytes!!";
 const PREVIOUS_SECRET: &[u8] = b"previous-secret-key-at-least-32-bytes!";
@@ -405,6 +422,7 @@ fn oauth_access_token_uses_at_jwt_typ_and_is_rejected_by_sso_decode_access() {
             signing_alg: SigningAlg::EdDsa,
             family_id: "fam-1",
             nonce: None,
+            include_id_token: true,
         })
         .unwrap();
     let header = decode_header(&*tokens.access_token).unwrap();
@@ -491,6 +509,7 @@ fn ml_dsa_44_and_65_roundtrip_emits_rfc9964_akp_thumbprint_and_valid_sizes() {
                 signing_alg: alg,
                 family_id: "fam-pq",
                 nonce: Some("nonce-pq"),
+                include_id_token: true,
             })
             .unwrap();
         let access_hdr = decode_raw_header(&oauth.access_token);
@@ -499,10 +518,28 @@ fn ml_dsa_44_and_65_roundtrip_emits_rfc9964_akp_thumbprint_and_valid_sizes() {
         assert_eq!(access_hdr["kid"], kid);
         assert!(c.decode_access(&oauth.access_token).is_err());
 
-        let id_decoded = c.decode_id_token_hint(&oauth.id_token).unwrap();
+        let id_token = oauth
+            .id_token
+            .as_deref()
+            .expect("include_id_token=true must mint id_token");
+        let id_decoded = c.decode_id_token_hint(id_token).unwrap();
         assert_eq!(id_decoded.sub, id);
         assert_eq!(id_decoded.aud, "pq-client");
         assert_eq!(id_decoded.nonce.as_deref(), Some("nonce-pq"));
+
+        // Refresh path (`include_id_token = false`) skips id_token signing entirely.
+        let refresh_oauth = c
+            .build_oauth_tokens(&domain_auth::OAuthTokenParams {
+                user_id: id,
+                username,
+                client_id: "pq-client",
+                signing_alg: alg,
+                family_id: "fam-pq",
+                nonce: None,
+                include_id_token: false,
+            })
+            .unwrap();
+        assert!(refresh_oauth.id_token.is_none());
     }
 }
 
@@ -708,6 +745,7 @@ fn decode_id_token_hint_rejects_at_jwt_and_jws_rejects_empty_crit_and_oversized_
             signing_alg: SigningAlg::MlDsa44,
             family_id: "fam-1",
             nonce: None,
+            include_id_token: false,
         })
         .unwrap();
     assert!(c.decode_id_token_hint(&oauth.access_token).is_err());

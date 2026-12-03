@@ -202,7 +202,9 @@ pub trait TokenSigner: Send + Sync {
     fn mint_sso_pair(&self, user_id: UserId, username: &str, family_id: Option<&str>) -> TokenPair;
 
     /// Mints client-bound OAuth 2.1 / OIDC `access_token` (`aud = client_id`,
-    /// `typ: "at+jwt"`), OIDC `id_token`, and client-bound `refresh_token`.
+    /// `typ: "at+jwt"`), optional OIDC `id_token` (present on authorization-code
+    /// exchange, omitted on refresh per OIDC Core §12.2), and client-bound
+    /// `refresh_token`.
     fn mint_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
@@ -378,14 +380,18 @@ pub struct OAuthTokenParams<'a> {
     pub signing_alg: SigningAlg,
     pub family_id: &'a str,
     pub nonce: Option<&'a str>,
+    /// Whether to sign and include an OIDC `id_token`. Set `true` for
+    /// `grant_type=authorization_code` and `false` for `grant_type=refresh_token`
+    /// (OIDC Core 1.0 §12.2) so refreshes avoid redundant PQ/EdDSA signing.
+    pub include_id_token: bool,
 }
 
-/// Pure data — access token, OIDC ID token, and client-bound refresh token
-/// minted by `TokenSigner::mint_oauth_tokens`.
+/// Pure data — access token, optional OIDC ID token, and client-bound refresh
+/// token minted by `TokenSigner::mint_oauth_tokens`.
 #[derive(Debug)]
 pub struct OAuthTokenSet {
     pub access_token: String,
-    pub id_token: String,
+    pub id_token: Option<String>,
     pub refresh_token: String,
     pub expires_in: u64,
     pub refresh_jti: String,

@@ -1,22 +1,19 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use aws_lc_rs::hmac::{self, HMAC_SHA256};
 use aws_lc_rs::signature::{
-    KeyPair, ML_DSA_44, ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING, ParsedPublicKey,
-    PqdsaKeyPair, PqdsaSigningAlgorithm,
+    ED25519, Ed25519KeyPair, KeyPair, ML_DSA_44, ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING,
+    ParsedPublicKey, PqdsaKeyPair, PqdsaSigningAlgorithm, UnparsedPublicKey,
 };
 use base64::Engine;
-use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::Utc;
 use domain_auth::{
     AccessTokenClaims, DomainError, IdTokenClaims, OAuthTokenParams, OAuthTokenSet, PublicJwk,
     RefreshTokenClaims, SigningAlg, TokenPair, TokenSigner, UserId,
 };
-use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
-use jsonwebtoken::{
-    Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
-};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,13 +23,22 @@ use crate::config::JwtConfig;
 const ACCESS_TOKEN_DURATION: Duration = Duration::from_secs(5 * 60);
 const REFRESH_TOKEN_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const MIN_SECRET_LEN: usize = 32;
-/// Matches `jsonwebtoken::Validation::default().leeway` so EdDSA and ML-DSA
-/// enforce identical clock-skew tolerance on `exp`.
+/// Clock-skew tolerance enforced uniformly across all signing algorithms on `exp`.
 const EXP_LEEWAY_SECS: i64 = 60;
 /// Defensive bounds applied prior to base64/JSON decoding so untrusted tokens
 /// cannot trigger unbounded allocations (ML-DSA-65 JWTs are ~5 KiB).
 const MAX_JWT_LEN: usize = 16 * 1024;
 const MAX_JWS_HEADER_B64_LEN: usize = 1024;
+/// Exact decoded ceiling for `MAX_JWS_HEADER_B64_LEN` base64url bytes (with 3-byte headroom).
+const MAX_JWS_HEADER_DECODED_LEN: usize = (MAX_JWS_HEADER_B64_LEN / 4 + 1) * 3;
+/// Stack-buffer fast path for typical JWT payloads (~200–350 bytes); larger
+/// payloads fall back transparently to a heap `Vec<u8>`.
+const STACK_PAYLOAD_BUF_LEN: usize = 1024;
+const STACK_PAYLOAD_MAX_B64_LEN: usize = (STACK_PAYLOAD_BUF_LEN / 3) * 4;
+
+const ED25519_PUBLIC_KEY_LEN: usize = 32;
+const ED25519_SIGNATURE_LEN: usize = 64;
+const HS256_SIGNATURE_LEN: usize = 32;
 
 /// FIPS 204 ML-DSA-44 and ML-DSA-65 raw byte lengths.
 pub(crate) const ML_DSA_44_PUBLIC_KEY_LEN: usize = 1312;
@@ -41,13 +47,13 @@ pub(crate) const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
 pub(crate) const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
 
 enum AccessSigningKey {
-    EdDsa(EncodingKey),
+    EdDsa(Ed25519KeyPair),
     MlDsa44(PqdsaKeyPair),
     MlDsa65(PqdsaKeyPair),
 }
 
 enum AccessVerificationKey {
-    EdDsa(DecodingKey),
+    EdDsa([u8; ED25519_PUBLIC_KEY_LEN]),
     MlDsa44(ParsedPublicKey),
     MlDsa65(ParsedPublicKey),
 }
@@ -59,7 +65,7 @@ struct ActiveAccessKey {
 
 struct ActiveRefreshKey {
     kid: String,
-    encoding_key: EncodingKey,
+    key: hmac::Key,
 }
 
 #[derive(Serialize)]
@@ -88,10 +94,9 @@ struct RawJwsHeader {
 /// refresh-token keys.
 ///
 /// All crypto concerns (HKDF derivation, RFC 7638 / RFC 9964 JWK thumbprints,
-/// Ed25519 / FIPS 204 ML-DSA / HS256 keys, PKCS8/SPKI PEM wrapping, compact
-/// JWS signing/verification) live here operating on
-/// `domain_auth::AccessTokenClaims`/`RefreshTokenClaims`'s public fields — the
-/// claim structs themselves carry none of this (ADR-0005).
+/// Ed25519 / FIPS 204 ML-DSA / HS256 keys, compact JWS signing/verification)
+/// live here operating on `domain_auth::AccessTokenClaims`/`RefreshTokenClaims`'s
+/// public fields — the claim structs themselves carry none of this (ADR-0005).
 pub struct JwtCrypto {
     issuer: String,
     audience: String,
@@ -100,7 +105,7 @@ pub struct JwtCrypto {
     supported_signing_algs: Vec<SigningAlg>,
     public_jwks: Vec<PublicJwk>,
     active_refresh_key: ActiveRefreshKey,
-    refresh_verification_keys: HashMap<String, DecodingKey>,
+    refresh_verification_keys: HashMap<String, hmac::Key>,
     access_token_duration: Duration,
     refresh_token_duration: Duration,
 }
@@ -172,11 +177,11 @@ impl JwtCrypto {
 
         refresh_verification_keys.insert(
             active_gen.refresh.kid.clone(),
-            active_gen.refresh.decoding_key,
+            active_gen.refresh.key.clone(),
         );
         let active_refresh_key = ActiveRefreshKey {
             kid: active_gen.refresh.kid,
-            encoding_key: active_gen.refresh.encoding_key,
+            key: active_gen.refresh.key,
         };
 
         for (idx, prev_secret) in previous_secrets.iter().enumerate() {
@@ -212,7 +217,7 @@ impl JwtCrypto {
                     prev_gen.refresh.kid
                 ));
             }
-            refresh_verification_keys.insert(prev_gen.refresh.kid, prev_gen.refresh.decoding_key);
+            refresh_verification_keys.insert(prev_gen.refresh.kid, prev_gen.refresh.key);
         }
 
         let supported_signing_algs =
@@ -269,14 +274,14 @@ impl JwtCrypto {
         })?;
 
         match &active.key {
-            AccessSigningKey::EdDsa(encoding_key) => {
-                let mut header = Header::new(Algorithm::EdDSA);
-                header.typ = Some(typ.to_owned());
-                header.kid = Some(active.kid.clone());
-                encode(&header, claims, encoding_key).map_err(|e| {
-                    DomainError::Internal(anyhow::anyhow!("failed to encode JWT: {e}"))
-                })
-            }
+            AccessSigningKey::EdDsa(key_pair) => encode_jws(
+                claims,
+                alg.as_str(),
+                typ,
+                &active.kid,
+                ED25519_SIGNATURE_LEN,
+                |signing_input| Ok(key_pair.sign(signing_input)),
+            ),
             AccessSigningKey::MlDsa44(key_pair) => encode_ml_dsa_jws(
                 claims,
                 alg,
@@ -310,15 +315,20 @@ impl JwtCrypto {
             self.access_token_duration,
         );
 
-        let id_claims = IdTokenClaims::new(
-            params.user_id,
-            params.username.to_owned(),
-            &self.issuer,
-            params.client_id,
-            self.access_token_duration,
-            params.nonce.map(str::to_owned),
-        );
-
+        let access_token = self.encode_oauth_access_with_alg(&access_claims, params.signing_alg)?;
+        let id_token = if params.include_id_token {
+            let id_claims = IdTokenClaims::new(
+                params.user_id,
+                params.username.to_owned(),
+                &self.issuer,
+                params.client_id,
+                self.access_token_duration,
+                params.nonce.map(str::to_owned),
+            );
+            Some(self.encode_id_token_with_alg(&id_claims, params.signing_alg)?)
+        } else {
+            None
+        };
         let refresh_claims = RefreshTokenClaims::new(
             params.user_id,
             params.username.to_owned(),
@@ -327,9 +337,6 @@ impl JwtCrypto {
             params.client_id,
             self.refresh_token_duration,
         );
-
-        let access_token = self.encode_oauth_access_with_alg(&access_claims, params.signing_alg)?;
-        let id_token = self.encode_id_token_with_alg(&id_claims, params.signing_alg)?;
         let refresh_token = self.encode_refresh(&refresh_claims);
 
         Ok(OAuthTokenSet {
@@ -379,30 +386,8 @@ impl JwtCrypto {
         token: &str,
         required_typ: Option<&str>,
     ) -> Result<T, DomainError> {
-        if token.len() > MAX_JWT_LEN {
-            return Err(DomainError::Unauthorized("Invalid token"));
-        }
+        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
 
-        let mut parts = token.split('.');
-        let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(DomainError::Unauthorized("Invalid token"));
-        };
-        if header_b64.len() > MAX_JWS_HEADER_B64_LEN {
-            return Err(DomainError::Unauthorized("Invalid token"));
-        }
-
-        let header_bytes = BASE64_URL_SAFE_NO_PAD
-            .decode(header_b64)
-            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        let header: RawJwsHeader = serde_json::from_slice(&header_bytes)
-            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-
-        // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
-        if header.crit.is_some() {
-            return Err(DomainError::Unauthorized("Invalid token"));
-        }
         if let Some(expected_typ) = required_typ
             && header.typ.as_deref() != Some(expected_typ)
         {
@@ -424,50 +409,40 @@ impl JwtCrypto {
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
 
         match (alg, verification_key) {
-            (SigningAlg::EdDsa, AccessVerificationKey::EdDsa(decoding_key)) => {
-                // Signature-only decode pinned strictly to EdDSA; callers
-                // validate `iss`, `aud`, and `exp` uniformly for all algorithms.
-                let mut validation = Validation::new(Algorithm::EdDSA);
-                validation.validate_aud = false;
-                validation.validate_exp = false;
-                validation.validate_nbf = false;
-                validation.required_spec_claims.clear();
-
-                decode::<T>(token, decoding_key, &validation)
-                    .map(|data| data.claims)
-                    .map_err(|_| DomainError::Unauthorized("Invalid token"))
+            (SigningAlg::EdDsa, AccessVerificationKey::EdDsa(pub_key)) => {
+                verify_ed25519_signature(pub_key, signing_input.as_bytes(), sig_b64)?;
             }
             (SigningAlg::MlDsa44, AccessVerificationKey::MlDsa44(pub_key)) => {
-                let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
                 verify_ml_dsa_signature(
                     pub_key,
                     signing_input.as_bytes(),
                     sig_b64,
                     ML_DSA_44_SIGNATURE_LEN,
                 )?;
-                decode_jws_payload(payload_b64)
             }
             (SigningAlg::MlDsa65, AccessVerificationKey::MlDsa65(pub_key)) => {
-                let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
                 verify_ml_dsa_signature(
                     pub_key,
                     signing_input.as_bytes(),
                     sig_b64,
                     ML_DSA_65_SIGNATURE_LEN,
                 )?;
-                decode_jws_payload(payload_b64)
             }
-            _ => Err(DomainError::Unauthorized("Invalid token")),
+            _ => return Err(DomainError::Unauthorized("Invalid token")),
         }
+        decode_jws_payload(payload_b64)
     }
 
     pub fn encode_refresh(&self, claims: &RefreshTokenClaims) -> String {
-        let mut header = Header::new(Algorithm::HS256);
-        header.typ = Some("JWT".to_string());
-        header.kid = Some(self.active_refresh_key.kid.clone());
-
-        encode(&header, claims, &self.active_refresh_key.encoding_key)
-            .expect("Expected Refresh token claims")
+        encode_jws(
+            claims,
+            "HS256",
+            "JWT",
+            &self.active_refresh_key.kid,
+            HS256_SIGNATURE_LEN,
+            |signing_input| Ok(hmac::sign(&self.active_refresh_key.key, signing_input)),
+        )
+        .expect("Expected Refresh token claims")
     }
 
     /// Decodes and verifies signature/issuer/audience/expiry only — no Redis
@@ -491,29 +466,39 @@ impl JwtCrypto {
         token: &str,
         validate_exp: bool,
     ) -> Result<RefreshTokenClaims, DomainError> {
-        let header =
-            decode_header(token).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        if header.alg != Algorithm::HS256 {
+        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
+        if header.alg != "HS256" {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
         let kid = header
             .kid
             .as_deref()
+            .filter(|k| !k.is_empty())
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
 
-        let decoding_key = self
+        let verification_key = self
             .refresh_verification_keys
             .get(kid)
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
 
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_issuer(&[&self.issuer]);
-        validation.validate_aud = false;
-        validation.validate_exp = validate_exp;
-
-        let token_data = decode::<RefreshTokenClaims>(token, decoding_key, &validation)
+        let mut sig_buf = [0u8; HS256_SIGNATURE_LEN];
+        let decoded_len = BASE64_URL_SAFE_NO_PAD
+            .decode_slice(sig_b64, &mut sig_buf)
             .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        Ok(token_data.claims)
+        if decoded_len != HS256_SIGNATURE_LEN {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        hmac::verify(verification_key, signing_input.as_bytes(), &sig_buf)
+            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+
+        let claims: RefreshTokenClaims = decode_jws_payload(payload_b64)?;
+        if claims.iss != self.issuer {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        if validate_exp && is_expired(claims.exp) {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        Ok(claims)
     }
 
     pub fn build_sso_token_pair(
@@ -619,19 +604,53 @@ fn is_expired(exp: i64) -> bool {
     now >= exp.saturating_add(EXP_LEEWAY_SECS)
 }
 
-fn encode_ml_dsa_jws<T: Serialize>(
+fn parse_jws_parts_and_header(
+    token: &str,
+) -> Result<(RawJwsHeader, &str, &str, &str), DomainError> {
+    if token.len() > MAX_JWT_LEN {
+        return Err(DomainError::Unauthorized("Invalid token"));
+    }
+
+    let mut parts = token.split('.');
+    let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(DomainError::Unauthorized("Invalid token"));
+    };
+    if header_b64.len() > MAX_JWS_HEADER_B64_LEN {
+        return Err(DomainError::Unauthorized("Invalid token"));
+    }
+
+    let mut header_buf = [0u8; MAX_JWS_HEADER_DECODED_LEN];
+    let header_len = BASE64_URL_SAFE_NO_PAD
+        .decode_slice(header_b64, &mut header_buf)
+        .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+    let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
+        .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+
+    // RFC 7515 §4.1.11: we support no critical extensions and empty `crit` is invalid.
+    if header.crit.is_some() {
+        return Err(DomainError::Unauthorized("Invalid token"));
+    }
+
+    let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
+    Ok((header, signing_input, payload_b64, sig_b64))
+}
+
+fn encode_jws<T, S, F>(
     claims: &T,
-    alg: SigningAlg,
+    alg: &str,
     typ: &str,
     kid: &str,
-    key_pair: &PqdsaKeyPair,
     expected_sig_len: usize,
-) -> Result<String, DomainError> {
-    let header = JwsProtectedHeader {
-        typ,
-        alg: alg.as_str(),
-        kid,
-    };
+    sign: F,
+) -> Result<String, DomainError>
+where
+    T: Serialize,
+    S: AsRef<[u8]>,
+    F: FnOnce(&[u8]) -> Result<S, DomainError>,
+{
+    let header = JwsProtectedHeader { typ, alg, kid };
     let header_json = serde_json::to_vec(&header).map_err(|e| {
         DomainError::Internal(anyhow::anyhow!("failed to serialize JWS header: {e}"))
     })?;
@@ -652,19 +671,62 @@ fn encode_ml_dsa_jws<T: Serialize>(
     token.push('.');
     BASE64_URL_SAFE_NO_PAD.encode_string(&payload_json, &mut token);
 
-    let mut sig_buf = [0u8; ML_DSA_65_SIGNATURE_LEN];
-    let sig_len = key_pair
-        .sign(token.as_bytes(), &mut sig_buf[..expected_sig_len])
-        .map_err(|_| DomainError::Internal(anyhow::anyhow!("ML-DSA signing failed for {alg}")))?;
-    if sig_len != expected_sig_len {
+    let sig = sign(token.as_bytes())?;
+    let sig_bytes = sig.as_ref();
+    if sig_bytes.len() != expected_sig_len {
         return Err(DomainError::Internal(anyhow::anyhow!(
-            "unexpected {alg} signature length: expected {expected_sig_len}, got {sig_len}"
+            "unexpected {alg} signature length: expected {expected_sig_len}, got {}",
+            sig_bytes.len()
         )));
     }
 
     token.push('.');
-    BASE64_URL_SAFE_NO_PAD.encode_string(&sig_buf[..sig_len], &mut token);
+    BASE64_URL_SAFE_NO_PAD.encode_string(sig_bytes, &mut token);
     Ok(token)
+}
+
+fn encode_ml_dsa_jws<T: Serialize>(
+    claims: &T,
+    alg: SigningAlg,
+    typ: &str,
+    kid: &str,
+    key_pair: &PqdsaKeyPair,
+    expected_sig_len: usize,
+) -> Result<String, DomainError> {
+    let mut sig_buf = [0u8; ML_DSA_65_SIGNATURE_LEN];
+    encode_jws(
+        claims,
+        alg.as_str(),
+        typ,
+        kid,
+        expected_sig_len,
+        |signing_input| {
+            let sig_len = key_pair
+                .sign(signing_input, &mut sig_buf[..expected_sig_len])
+                .map_err(|_| {
+                    DomainError::Internal(anyhow::anyhow!("ML-DSA signing failed for {alg}"))
+                })?;
+            Ok(&sig_buf[..sig_len])
+        },
+    )
+}
+
+fn verify_ed25519_signature(
+    public_key: &[u8; ED25519_PUBLIC_KEY_LEN],
+    signing_input: &[u8],
+    sig_b64: &str,
+) -> Result<(), DomainError> {
+    let mut sig_buf = [0u8; ED25519_SIGNATURE_LEN];
+    let decoded_len = BASE64_URL_SAFE_NO_PAD
+        .decode_slice(sig_b64, &mut sig_buf)
+        .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+    if decoded_len != ED25519_SIGNATURE_LEN {
+        return Err(DomainError::Unauthorized("Invalid token"));
+    }
+
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(signing_input, &sig_buf)
+        .map_err(|_| DomainError::Unauthorized("Invalid token"))
 }
 
 fn verify_ml_dsa_signature(
@@ -687,6 +749,15 @@ fn verify_ml_dsa_signature(
 }
 
 fn decode_jws_payload<T: DeserializeOwned>(payload_b64: &str) -> Result<T, DomainError> {
+    if payload_b64.len() <= STACK_PAYLOAD_MAX_B64_LEN {
+        let mut buf = [0u8; STACK_PAYLOAD_BUF_LEN];
+        let len = BASE64_URL_SAFE_NO_PAD
+            .decode_slice(payload_b64, &mut buf)
+            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        return serde_json::from_slice(&buf[..len])
+            .map_err(|_| DomainError::Unauthorized("Invalid token"));
+    }
+
     let payload_bytes = BASE64_URL_SAFE_NO_PAD
         .decode(payload_b64)
         .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
@@ -702,8 +773,7 @@ struct DerivedAsymmetric {
 
 struct DerivedRefresh {
     kid: String,
-    encoding_key: EncodingKey,
-    decoding_key: DecodingKey,
+    key: hmac::Key,
 }
 
 struct DerivedGeneration {
@@ -775,16 +845,16 @@ fn derive_generation(secret: &[u8]) -> DerivedGeneration {
     hk.expand(b"refresh-token-kid", &mut refresh_kid_bytes)
         .expect("HKDF expand failed for refresh kid");
 
-    let signing_key = SigningKey::from_bytes(&access_key_bytes);
-    let verifying_key = signing_key.verifying_key();
+    let ed_key_pair = Ed25519KeyPair::from_seed_unchecked(&access_key_bytes)
+        .expect("Failed to derive Ed25519 key pair from 32-byte HKDF seed");
+    let ed_pub_bytes: [u8; ED25519_PUBLIC_KEY_LEN] = ed_key_pair
+        .public_key()
+        .as_ref()
+        .try_into()
+        .expect("Ed25519 public key must be 32 bytes");
 
-    let x = BASE64_URL_SAFE_NO_PAD.encode(verifying_key.to_bytes());
+    let x = BASE64_URL_SAFE_NO_PAD.encode(ed_pub_bytes);
     let ed_kid = ed25519_jwk_thumbprint(&x);
-
-    let ed_encoding_key = EncodingKey::from_ed_pem(&ed25519_to_pem(&signing_key))
-        .expect("Failed to create encoding key from Ed25519 private key");
-    let ed_decoding_key = DecodingKey::from_ed_pem(&ed25519_public_to_pem(&verifying_key))
-        .expect("Failed to create decoding key from Ed25519 public key");
 
     let ed_public_jwk = PublicJwk::Okp {
         kid: ed_kid.clone(),
@@ -807,24 +877,20 @@ fn derive_generation(secret: &[u8]) -> DerivedGeneration {
     );
 
     let refresh_kid = BASE64_URL_SAFE_NO_PAD.encode(refresh_kid_bytes);
-    let refresh_encoding_key = EncodingKey::from_secret(&refresh_key_bytes)
-        .expect("Failed to create encoding key from refresh secret");
-    let refresh_decoding_key = DecodingKey::from_secret(&refresh_key_bytes)
-        .expect("Failed to create decoding key from refresh secret");
+    let refresh_key = hmac::Key::new(HMAC_SHA256, &refresh_key_bytes);
 
     DerivedGeneration {
         ed25519: DerivedAsymmetric {
             kid: ed_kid,
-            signing_key: AccessSigningKey::EdDsa(ed_encoding_key),
-            verification_key: AccessVerificationKey::EdDsa(ed_decoding_key),
+            signing_key: AccessSigningKey::EdDsa(ed_key_pair),
+            verification_key: AccessVerificationKey::EdDsa(ed_pub_bytes),
             public_jwk: ed_public_jwk,
         },
         ml_dsa_44,
         ml_dsa_65,
         refresh: DerivedRefresh {
             kid: refresh_kid,
-            encoding_key: refresh_encoding_key,
-            decoding_key: refresh_decoding_key,
+            key: refresh_key,
         },
     }
 }
@@ -894,53 +960,4 @@ pub(crate) fn akp_jwk_thumbprint(alg: SigningAlg, pub_key: &str) -> String {
     );
     let digest = Sha256::digest(canonical.as_bytes());
     BASE64_URL_SAFE_NO_PAD.encode(digest)
-}
-
-pub(crate) fn ed25519_to_pem(signing_key: &SigningKey) -> Vec<u8> {
-    let private_key_bytes = signing_key.to_bytes();
-
-    let mut pkcs8 = vec![
-        0x30, 0x2e, // SEQUENCE (46 bytes)
-        0x02, 0x01, 0x00, // INTEGER (version = 0)
-        0x30, 0x05, // SEQUENCE (5 bytes)
-        0x06, 0x03, 0x2b, 0x65, 0x70, // OID for Ed25519
-        0x04, 0x22, // OCTET STRING (34 bytes)
-        0x04, 0x20, // OCTET STRING (32 bytes)
-    ];
-    pkcs8.extend_from_slice(&private_key_bytes);
-
-    let encoded = BASE64_STANDARD.encode(&pkcs8);
-
-    let mut pem = Vec::new();
-    pem.extend_from_slice(b"-----BEGIN PRIVATE KEY-----\n");
-    for chunk in encoded.as_bytes().chunks(64) {
-        pem.extend_from_slice(chunk);
-        pem.push(b'\n');
-    }
-    pem.extend_from_slice(b"-----END PRIVATE KEY-----\n");
-    pem
-}
-
-fn ed25519_public_to_pem(verifying_key: &VerifyingKey) -> Vec<u8> {
-    let public_key_bytes = verifying_key.to_bytes();
-
-    let mut spki = vec![
-        0x30, 0x2a, // SEQUENCE (42 bytes)
-        0x30, 0x05, // SEQUENCE (5 bytes)
-        0x06, 0x03, 0x2b, 0x65, 0x70, // OID for Ed25519
-        0x03, 0x21, // BIT STRING (33 bytes)
-        0x00, // no unused bits
-    ];
-    spki.extend_from_slice(&public_key_bytes);
-
-    let encoded = BASE64_STANDARD.encode(&spki);
-
-    let mut pem = Vec::new();
-    pem.extend_from_slice(b"-----BEGIN PUBLIC KEY-----\n");
-    for chunk in encoded.as_bytes().chunks(64) {
-        pem.extend_from_slice(chunk);
-        pem.push(b'\n');
-    }
-    pem.extend_from_slice(b"-----END PUBLIC KEY-----\n");
-    pem
 }

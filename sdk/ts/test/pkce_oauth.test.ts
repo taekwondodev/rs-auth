@@ -233,13 +233,14 @@ describe("OAuth 2.1 URL and payload formatting", () => {
         );
       }
 
+      const isRefresh = String(init?.body).includes("grant_type=refresh_token");
       return Promise.resolve(
         new Response(
           JSON.stringify({
-            access_token: "at-1",
+            access_token: isRefresh ? "at-2" : "at-1",
             token_type: "Bearer",
             expires_in: 300,
-            id_token: "id-1",
+            ...(isRefresh ? {} : { id_token: "id-1" }),
             refresh_token: "rt-2",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -267,13 +268,16 @@ describe("OAuth 2.1 URL and payload formatting", () => {
       codeVerifier: authReq.codeVerifier,
     });
     assert.equal(tokens.access_token, "at-1");
+    assert.equal(tokens.id_token, "id-1");
     assert.equal(calls[0]!.url, "https://auth.example.com/oauth/token");
     assert.equal(calls[0]!.contentType, "application/x-www-form-urlencoded");
     const sentExchange = new URLSearchParams(calls[0]!.body);
     assert.equal(sentExchange.get("grant_type"), "authorization_code");
     assert.equal(sentExchange.get("code_verifier"), authReq.codeVerifier);
 
-    await client.refreshToken("rt-1");
+    const refreshed = await client.refreshToken("rt-1");
+    assert.equal(refreshed.access_token, "at-2");
+    assert.equal(refreshed.id_token, undefined);
     const sentRefresh = new URLSearchParams(calls[1]!.body);
     assert.equal(sentRefresh.get("grant_type"), "refresh_token");
     assert.equal(sentRefresh.get("refresh_token"), "rt-1");

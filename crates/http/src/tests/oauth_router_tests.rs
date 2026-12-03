@@ -218,6 +218,10 @@ async fn full_oauth_pkce_flow_refresh_rotation_and_reuse_detection() {
     .await;
     assert_eq!(rot_resp.status(), StatusCode::OK);
     let t2 = body_json(rot_resp).await;
+    assert!(
+        t2.get("id_token").is_none(),
+        "refresh_token response must omit id_token per OIDC Core §12.2"
+    );
     let rt2 = t2["refresh_token"].as_str().unwrap().to_owned();
     assert_ne!(rt1, rt2);
 

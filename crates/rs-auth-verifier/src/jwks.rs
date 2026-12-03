@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use aws_lc_rs::signature::{ML_DSA_44, ML_DSA_65, ParsedPublicKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use jsonwebtoken::DecodingKey;
 use serde::{Deserialize, Serialize};
 
 use crate::VerifierError;
 
-const ED25519_PUBLIC_KEY_LEN: usize = 32;
+pub(crate) const ED25519_PUBLIC_KEY_LEN: usize = 32;
+pub(crate) const ED25519_SIGNATURE_LEN: usize = 64;
 pub(crate) const ML_DSA_44_PUBLIC_KEY_LEN: usize = 1312;
 pub(crate) const ML_DSA_44_SIGNATURE_LEN: usize = 2420;
 pub(crate) const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
@@ -43,11 +43,12 @@ impl SupportedAlg {
 }
 
 /// Verified, pre-parsed public key material cached per `(alg, kid)`.
-/// All variants wrap their key handle in `Arc` so hot-path cache reads
-/// perform a single refcount bump with zero heap allocation.
+/// `EdDsa` stores the 32-byte raw public key inline (`Copy`, zero heap
+/// allocation); ML-DSA variants wrap their pre-parsed key handle in `Arc`
+/// so hot-path cache reads perform at most a single refcount bump.
 #[derive(Clone)]
 pub(crate) enum VerificationKey {
-    EdDsa(Arc<DecodingKey>),
+    EdDsa([u8; ED25519_PUBLIC_KEY_LEN]),
     MlDsa44(Arc<ParsedPublicKey>),
     MlDsa65(Arc<ParsedPublicKey>),
 }
@@ -165,12 +166,7 @@ fn index_okp_key(ring: &mut KeyRing, jwk: &Jwk) -> Result<(), VerifierError> {
         )));
     }
 
-    let decoding_key = DecodingKey::from_ed_components(x)
-        .map_err(|e| VerifierError::InvalidJwks(format!("invalid Ed25519 JWK '{kid}': {e}")))?;
-    ed_keys.insert(
-        kid.to_owned(),
-        VerificationKey::EdDsa(Arc::new(decoding_key)),
-    );
+    ed_keys.insert(kid.to_owned(), VerificationKey::EdDsa(raw_key));
     Ok(())
 }
 

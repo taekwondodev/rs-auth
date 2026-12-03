@@ -41,7 +41,8 @@ export interface OAuthTokenResponse {
   access_token: string;
   token_type: "Bearer";
   expires_in: number;
-  id_token: string;
+  /** Present on `grant_type=authorization_code`; omitted on `grant_type=refresh_token` (OIDC Core §12.2). */
+  id_token?: string;
   refresh_token: string;
 }
 

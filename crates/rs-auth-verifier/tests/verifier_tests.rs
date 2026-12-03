@@ -8,8 +8,7 @@ use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use ed25519_dalek::SigningKey;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use rs_auth_verifier::{
-    Clock, Jwk, Jwks, JwksFetcher, JwksVerifier, UserId, VerifiedClaims, VerifierConfig,
-    VerifierError,
+    Clock, Jwk, Jwks, JwksFetcher, JwksVerifier, UserId, VerifierConfig, VerifierError,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -877,6 +876,7 @@ mod axum_tests {
     use axum::middleware;
     use axum::routing::get;
     use axum::{Json, Router};
+    use rs_auth_verifier::VerifiedClaims;
     use rs_auth_verifier::axum_support::{VerifierState, require_auth};
     use tower::ServiceExt;
 

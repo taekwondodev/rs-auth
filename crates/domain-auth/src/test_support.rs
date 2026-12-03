@@ -567,14 +567,17 @@ impl TokenSigner for FakeTokenSigner {
             params.client_id,
             Duration::from_secs(300),
         );
-        let id_claims = IdTokenClaims::new(
-            params.user_id,
-            params.username.to_owned(),
-            &self.issuer,
-            params.client_id,
-            Duration::from_secs(300),
-            params.nonce.map(str::to_owned),
-        );
+        let id_token = params.include_id_token.then(|| {
+            let id_claims = IdTokenClaims::new(
+                params.user_id,
+                params.username.to_owned(),
+                &self.issuer,
+                params.client_id,
+                Duration::from_secs(300),
+                params.nonce.map(str::to_owned),
+            );
+            self.encode_id_token(&id_claims)
+        });
         let refresh_claims = RefreshTokenClaims::new(
             params.user_id,
             params.username.to_owned(),
@@ -588,7 +591,7 @@ impl TokenSigner for FakeTokenSigner {
                 "oauth_at:{}",
                 serde_json::to_string(&access_claims).unwrap()
             ),
-            id_token: self.encode_id_token(&id_claims),
+            id_token,
             refresh_token: self.encode_refresh_token(&refresh_claims),
             expires_in: 300,
             refresh_jti: refresh_claims.jti,

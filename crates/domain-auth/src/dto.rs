@@ -83,7 +83,9 @@ pub struct OAuthTokenResult {
     pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
-    pub id_token: String,
+    /// Present on `grant_type=authorization_code`; omitted on `grant_type=refresh_token`
+    /// per OIDC Core 1.0 §12.2.
+    pub id_token: Option<String>,
     pub refresh_token: String,
 }
 
@@ -93,7 +95,7 @@ impl fmt::Debug for OAuthTokenResult {
             .field("token_type", &self.token_type)
             .field("expires_in", &self.expires_in)
             .field("access_token", &"[REDACTED]")
-            .field("id_token", &"[REDACTED]")
+            .field("id_token", &self.id_token.as_ref().map(|_| "[REDACTED]"))
             .field("refresh_token", &"[REDACTED]")
             .finish()
     }
