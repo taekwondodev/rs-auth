@@ -156,11 +156,10 @@ where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
-    let params = query.map(|Query(q)| q).unwrap_or_default();
+    let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
-    let username = sanitize_username_prefill(params.username.as_deref())
-        .map(escape_html)
-        .unwrap_or_default();
+    let username =
+        sanitize_username_prefill(params.username.as_deref()).map_or_else(String::new, escape_html);
 
     let initial_status = if params.recovered.as_deref() == Some("1") {
         Some((
@@ -211,7 +210,7 @@ where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
-    let params = query.map(|Query(q)| q).unwrap_or_default();
+    let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
     let login_href = escape_html(&build_nav_href("/login", return_to));
 
@@ -253,7 +252,7 @@ where
     R: AuthRepository + 'static,
     J: JwtService + 'static,
 {
-    let params = query.map(|Query(q)| q).unwrap_or_default();
+    let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
     let login_href = escape_html(&build_nav_href("/login", return_to));
 

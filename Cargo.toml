@@ -1,6 +1,49 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/http"]
+members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/http", "crates/rs-auth-verifier"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+# Async and concurrency safety
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+large_futures = "warn"
+mutex_atomic = "warn"
+rc_mutex = "warn"
+
+# Production hygiene and safety
+dbg_macro = "warn"
+exit = "warn"
+lossy_float_literal = "warn"
+mem_forget = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+todo = "warn"
+
+# Memory and allocation discipline (docs/agents/rust-memory.md)
+cloned_instead_of_copied = "warn"
+flat_map_option = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+needless_collect = "warn"
+needless_pass_by_value = "warn"
+ref_option = "warn"
+string_add = "warn"
+string_add_assign = "warn"
+unnecessary_join = "warn"
+verbose_file_reads = "warn"
+zero_sized_map_values = "warn"
+
+# Modern idiomatic Rust
+explicit_iter_loop = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
 
 [workspace.dependencies]
 tokio = { version = "1.54.1", features = ["full"] }
@@ -46,6 +89,7 @@ domain-auth = { path = "crates/domain-auth" }
 infra-postgres = { path = "crates/infra-postgres" }
 infra-jwt = { path = "crates/infra-jwt" }
 http = { path = "crates/http" }
+rs-auth-verifier = { path = "crates/rs-auth-verifier" }
 
 [package]
 name = "rs-server"
@@ -76,6 +120,10 @@ http = { workspace = true }
 [dev-dependencies]
 chrono = { workspace = true }
 jsonwebtoken = { workspace = true }
+rs-auth-verifier = { workspace = true, features = ["axum"] }
 serde_json = { workspace = true }
 tower = { workspace = true }
 uuid = { workspace = true }
+
+[lints]
+workspace = true

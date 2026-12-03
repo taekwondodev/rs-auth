@@ -426,7 +426,7 @@ impl AuthRepository for Repository {
         self.base
             .execute_with_circuit_breaker("insert", "webauthn_sessions", |db| async move {
                 let client = db.get().await?;
-                let expire_at = chrono::Utc::now() + chrono::Duration::seconds(60);
+                let expire_at = Utc::now() + chrono::Duration::seconds(60);
 
                 client
                     .execute(queries::webauthn_sessions::DELETE_EXPIRED, &[])
@@ -779,8 +779,10 @@ impl AuthRepository for Repository {
         client_id: &str,
         patch: &OAuthClientPatch,
     ) -> Result<Option<OAuthClient>, DomainError> {
-        let access_mode: Option<&'static str> = patch.access_mode.map(|m| m.as_str());
-        let signing_alg: Option<&'static str> = patch.signing_alg.map(|a| a.as_str());
+        let access_mode: Option<&'static str> =
+            patch.access_mode.map(domain_auth::AccessMode::as_str);
+        let signing_alg: Option<&'static str> =
+            patch.signing_alg.map(domain_auth::SigningAlg::as_str);
 
         self.base
             .execute_with_circuit_breaker("update", "oauth_clients", |db| async move {

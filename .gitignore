@@ -14,3 +14,7 @@
 
 # Handoff notes
 HANDOFF.md
+
+# TypeScript SDK build artifacts and local dependencies
+sdk/ts/node_modules/
+sdk/ts/dist/

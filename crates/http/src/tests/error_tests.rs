@@ -10,7 +10,6 @@ async fn extract_message(err: HttpError) -> String {
     serde_json::from_slice::<ErrorResponse>(&bytes)
         .unwrap()
         .message
-        .to_string()
 }
 
 async fn extract_status(err: HttpError) -> u16 {

@@ -48,7 +48,7 @@ const MAX_CREDENTIAL_NAME_LEN: usize = 64;
 #[inline]
 pub fn validate_text(text: &str, field: &str) -> Result<(), HttpError> {
     if text.trim().is_empty() {
-        return Err(HttpError::bad_request(format!("{} cannot be empty", field)));
+        return Err(HttpError::bad_request(format!("{field} cannot be empty")));
     }
     Ok(())
 }

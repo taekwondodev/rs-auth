@@ -143,5 +143,5 @@ async fn serve() {
     let public_app = http::create_router(state).layer(cors_layer);
 
     let server_config = server::ServerConfig::from_env();
-    server::start_servers(public_app, internal_app, &server_config).await
+    server::start_servers(public_app, internal_app, &server_config).await;
 }

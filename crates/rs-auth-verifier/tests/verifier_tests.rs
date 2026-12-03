@@ -1,0 +1,721 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+use ed25519_dalek::SigningKey;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use rs_auth_verifier::{
+    Clock, Jwk, Jwks, JwksFetcher, JwksVerifier, UserId, VerifiedClaims, VerifierConfig,
+    VerifierError,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+const ISSUER: &str = "https://auth.example.com";
+const AUDIENCE: &str = "billing-api";
+const BASE_NOW: u64 = 1_750_000_000;
+
+struct FakeClock {
+    now: AtomicU64,
+}
+
+impl FakeClock {
+    fn new(unix_secs: u64) -> Self {
+        Self {
+            now: AtomicU64::new(unix_secs),
+        }
+    }
+
+    fn advance(&self, secs: u64) {
+        self.now.fetch_add(secs, Ordering::SeqCst);
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_unix_secs(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeFetcher {
+    responses: Mutex<VecDeque<Result<Jwks, VerifierError>>>,
+    fallback: Mutex<Option<Jwks>>,
+    calls: AtomicUsize,
+}
+
+impl FakeFetcher {
+    fn static_jwks(jwks: Jwks) -> Arc<Self> {
+        Arc::new(Self {
+            responses: Mutex::new(VecDeque::new()),
+            fallback: Mutex::new(Some(jwks)),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn sequence(items: Vec<Result<Jwks, VerifierError>>) -> Arc<Self> {
+        Arc::new(Self {
+            responses: Mutex::new(items.into()),
+            fallback: Mutex::new(None),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn set_jwks(&self, jwks: Jwks) {
+        *self.fallback.lock().unwrap() = Some(jwks);
+    }
+
+    fn fetch_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl JwksFetcher for FakeFetcher {
+    async fn fetch_jwks(&self) -> Result<Jwks, VerifierError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(next) = self.responses.lock().unwrap().pop_front() {
+            return next;
+        }
+        self.fallback
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| VerifierError::JwksFetch("no fixture configured".to_owned()))
+    }
+}
+
+struct TestEdKey {
+    kid: String,
+    encoding_key: EncodingKey,
+    public_jwk: Jwk,
+}
+
+impl TestEdKey {
+    fn from_seed(seed_byte: u8) -> Self {
+        let signing_key = SigningKey::from_bytes(&[seed_byte; 32]);
+        let verifying_key = signing_key.verifying_key();
+        let x = BASE64_URL_SAFE_NO_PAD.encode(verifying_key.to_bytes());
+        let canonical = format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#);
+        let kid = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()));
+        let encoding_key = EncodingKey::from_ed_pem(&ed25519_to_pkcs8_pem(&signing_key))
+            .expect("valid test Ed25519 key");
+
+        let public_jwk = Jwk {
+            kty: "OKP".to_owned(),
+            kid: Some(kid.clone()),
+            alg: Some("EdDSA".to_owned()),
+            key_use: Some("sig".to_owned()),
+            crv: Some("Ed25519".to_owned()),
+            x: Some(x),
+        };
+
+        Self {
+            kid,
+            encoding_key,
+            public_jwk,
+        }
+    }
+
+    fn sign(&self, claims: &TestClaims, typ: Option<&str>, kid_override: Option<&str>) -> String {
+        let mut header = Header::new(Algorithm::EdDSA);
+        header.typ = typ.map(str::to_owned);
+        header.kid = kid_override.map(str::to_owned);
+        encode(&header, claims, &self.encoding_key).expect("encode EdDSA JWT")
+    }
+}
+
+fn ed25519_to_pkcs8_pem(signing_key: &SigningKey) -> Vec<u8> {
+    let mut pkcs8 = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    pkcs8.extend_from_slice(&signing_key.to_bytes());
+    let encoded = BASE64_STANDARD.encode(&pkcs8);
+    let mut pem = Vec::new();
+    pem.extend_from_slice(b"-----BEGIN PRIVATE KEY-----\n");
+    for chunk in encoded.as_bytes().chunks(64) {
+        pem.extend_from_slice(chunk);
+        pem.push(b'\n');
+    }
+    pem.extend_from_slice(b"-----END PRIVATE KEY-----\n");
+    pem
+}
+
+#[derive(Serialize)]
+struct TestClaims {
+    iss: String,
+    aud: String,
+    sub: UserId,
+    username: String,
+    iat: i64,
+    exp: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nbf: Option<i64>,
+}
+
+impl TestClaims {
+    fn valid(now: u64) -> Self {
+        Self {
+            iss: ISSUER.to_owned(),
+            aud: AUDIENCE.to_owned(),
+            sub: UserId::new(Uuid::new_v4()),
+            username: "alice".to_owned(),
+            iat: now as i64,
+            exp: (now + 300) as i64,
+            nbf: None,
+        }
+    }
+}
+
+fn default_config() -> VerifierConfig {
+    VerifierConfig::new(ISSUER, AUDIENCE)
+        .unwrap()
+        .with_leeway_secs(0)
+        .with_cache_ttl(Duration::from_secs(300))
+        .with_refresh_cooldown(Duration::from_secs(30))
+}
+
+#[tokio::test]
+async fn verifies_valid_eddsa_token_and_caches_jwks() {
+    let key = TestEdKey::from_seed(1);
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![key.public_jwk.clone()],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier =
+        JwksVerifier::with_fetcher_and_clock(default_config(), Arc::clone(&fetcher), clock);
+
+    let claims_in = TestClaims::valid(BASE_NOW);
+    let token = key.sign(&claims_in, Some("at+jwt"), Some(&key.kid));
+
+    let verified = verifier
+        .verify(&token)
+        .await
+        .expect("valid EdDSA token verifies");
+    assert_eq!(verified.sub, claims_in.sub);
+    assert_eq!(verified.user_id(), claims_in.sub);
+    assert_eq!(verified.username(), "alice");
+    assert_eq!(verified.audience(), AUDIENCE);
+    assert_eq!(verified.issuer(), ISSUER);
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // Second verification hits cache without re-fetching JWKS.
+    let verified_again = verifier.verify(&token).await.expect("cached verify");
+    assert_eq!(verified_again, verified);
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // RFC 9068 §2.1 application/at+jwt case-insensitive media type is accepted.
+    let rfc_typ_token = key.sign(&claims_in, Some("application/AT+JWT"), Some(&key.kid));
+    verifier
+        .verify(&rfc_typ_token)
+        .await
+        .expect("application/at+jwt accepted");
+}
+
+#[tokio::test]
+async fn selects_matching_kid_and_ignores_future_non_ed25519_jwks() {
+    let key_old = TestEdKey::from_seed(10);
+    let key_new = TestEdKey::from_seed(11);
+    let future_pq_jwk = Jwk {
+        kty: "AKP".to_owned(),
+        kid: Some("pq-key-1".to_owned()),
+        alg: Some("ML-DSA-65".to_owned()),
+        key_use: Some("sig".to_owned()),
+        crv: None,
+        x: None,
+    };
+
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![
+            future_pq_jwk,
+            key_old.public_jwk.clone(),
+            key_new.public_jwk.clone(),
+        ],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier = JwksVerifier::with_fetcher_and_clock(default_config(), fetcher, clock);
+
+    let claims_in = TestClaims::valid(BASE_NOW);
+    let old_token = key_old.sign(&claims_in, Some("at+jwt"), Some(&key_old.kid));
+    let new_token = key_new.sign(&claims_in, Some("at+jwt"), Some(&key_new.kid));
+
+    assert_eq!(
+        verifier.verify(&old_token).await.unwrap().sub,
+        claims_in.sub
+    );
+    assert_eq!(
+        verifier.verify(&new_token).await.unwrap().sub,
+        claims_in.sub
+    );
+
+    // Signature created by key_new claiming key_old's kid must fail signature verification.
+    let wrong_sig = key_new.sign(&claims_in, Some("at+jwt"), Some(&key_old.kid));
+    assert!(matches!(
+        verifier.verify(&wrong_sig).await,
+        Err(VerifierError::InvalidSignature)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_mismatched_iss_aud_and_expired_tokens_with_injected_clock() {
+    let key = TestEdKey::from_seed(2);
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![key.public_jwk.clone()],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier =
+        JwksVerifier::with_fetcher_and_clock(default_config(), fetcher, Arc::clone(&clock));
+
+    // Wrong issuer.
+    let mut bad_iss = TestClaims::valid(BASE_NOW);
+    bad_iss.iss = "https://evil.example.com".to_owned();
+    let tok = key.sign(&bad_iss, Some("at+jwt"), Some(&key.kid));
+    assert!(matches!(
+        verifier.verify(&tok).await,
+        Err(VerifierError::InvalidIssuer)
+    ));
+
+    // Wrong audience.
+    let mut bad_aud = TestClaims::valid(BASE_NOW);
+    bad_aud.aud = "other-service".to_owned();
+    let tok = key.sign(&bad_aud, Some("at+jwt"), Some(&key.kid));
+    assert!(matches!(
+        verifier.verify(&tok).await,
+        Err(VerifierError::InvalidAudience)
+    ));
+
+    // Expiration boundary with zero leeway: valid at exp - 1, expired at exp.
+    let mut expiring = TestClaims::valid(BASE_NOW);
+    expiring.exp = (BASE_NOW + 60) as i64;
+    let tok = key.sign(&expiring, Some("at+jwt"), Some(&key.kid));
+
+    clock.advance(59);
+    assert!(verifier.verify(&tok).await.is_ok());
+
+    clock.advance(1);
+    assert!(matches!(
+        verifier.verify(&tok).await,
+        Err(VerifierError::TokenExpired)
+    ));
+
+    // Future nbf rejected.
+    let mut future_nbf = TestClaims::valid(BASE_NOW + 60);
+    future_nbf.nbf = Some((BASE_NOW + 120) as i64);
+    let tok = key.sign(&future_nbf, Some("at+jwt"), Some(&key.kid));
+    assert!(matches!(
+        verifier.verify(&tok).await,
+        Err(VerifierError::InvalidClaims)
+    ));
+}
+
+#[tokio::test]
+async fn unknown_kid_triggers_rate_limited_refresh_and_recovers_after_rotation() {
+    let key_v1 = TestEdKey::from_seed(20);
+    let key_v2 = TestEdKey::from_seed(21);
+
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![key_v1.public_jwk.clone()],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config()
+            .with_cache_ttl(Duration::from_secs(300))
+            .with_refresh_cooldown(Duration::from_secs(30)),
+        Arc::clone(&fetcher),
+        Arc::clone(&clock),
+    );
+
+    let claims_in = TestClaims::valid(BASE_NOW);
+    let tok_v1 = key_v1.sign(&claims_in, Some("at+jwt"), Some(&key_v1.kid));
+    verifier.verify(&tok_v1).await.expect("initial v1 verifies");
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // Server rotates to v2 immediately after our initial fetch.
+    fetcher.set_jwks(Jwks {
+        keys: vec![key_v1.public_jwk.clone(), key_v2.public_jwk.clone()],
+    });
+    let tok_v2 = key_v2.sign(&claims_in, Some("at+jwt"), Some(&key_v2.kid));
+
+    // Inside cooldown window (10s < 30s): unknown kid does NOT re-fetch.
+    clock.advance(10);
+    assert!(matches!(
+        verifier.verify(&tok_v2).await,
+        Err(VerifierError::UnknownKeyId)
+    ));
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // Once cooldown elapses (total 30s >= 30s): unknown kid triggers ONE refresh and verifies.
+    clock.advance(20);
+    verifier
+        .verify(&tok_v2)
+        .await
+        .expect("v2 verifies after rate-limited refresh");
+    assert_eq!(fetcher.fetch_count(), 2);
+
+    // Subsequent forged unknown kids within cooldown do not cause extra fetches.
+    let forged = key_v2.sign(&claims_in, Some("at+jwt"), Some("forged-kid-1"));
+    assert!(matches!(
+        verifier.verify(&forged).await,
+        Err(VerifierError::UnknownKeyId)
+    ));
+    assert_eq!(fetcher.fetch_count(), 2);
+
+    // When cache TTL expires (300s after second fetch), next verify refreshes even for known kid.
+    fetcher.set_jwks(Jwks {
+        keys: vec![key_v2.public_jwk.clone()],
+    });
+    clock.advance(300);
+    let fresh_claims = TestClaims::valid(BASE_NOW + 330);
+    let retired_v1 = key_v1.sign(&fresh_claims, Some("at+jwt"), Some(&key_v1.kid));
+    assert!(matches!(
+        verifier.verify(&retired_v1).await,
+        Err(VerifierError::UnknownKeyId)
+    ));
+    assert_eq!(fetcher.fetch_count(), 3);
+}
+
+#[tokio::test]
+async fn rejects_mismatched_alg_missing_kid_and_wrong_typ_before_fetching() {
+    let key = TestEdKey::from_seed(30);
+    let fetcher = FakeFetcher::static_jwks(Jwks {
+        keys: vec![key.public_jwk.clone()],
+    });
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier =
+        JwksVerifier::with_fetcher_and_clock(default_config(), Arc::clone(&fetcher), clock);
+
+    let claims_in = TestClaims::valid(BASE_NOW);
+
+    // Symmetric HS256 token (algorithm-confusion attempt) rejected before JWKS fetch.
+    let mut hs_header = Header::new(Algorithm::HS256);
+    hs_header.typ = Some("at+jwt".to_owned());
+    hs_header.kid = Some(key.kid.clone());
+    let hs_token = encode(
+        &hs_header,
+        &claims_in,
+        &EncodingKey::from_secret(b"not-an-ed25519-key").unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verifier.verify(&hs_token).await,
+        Err(VerifierError::UnsupportedAlgorithm)
+    ));
+    assert_eq!(fetcher.fetch_count(), 0);
+
+    // Missing kid rejected before JWKS fetch.
+    let no_kid = key.sign(&claims_in, Some("at+jwt"), None);
+    assert!(matches!(
+        verifier.verify(&no_kid).await,
+        Err(VerifierError::MissingKeyId)
+    ));
+    assert_eq!(fetcher.fetch_count(), 0);
+
+    // OIDC id_token / central JWT typ rejected by default before JWKS fetch.
+    let jwt_typ = key.sign(&claims_in, Some("JWT"), Some(&key.kid));
+    assert!(matches!(
+        verifier.verify(&jwt_typ).await,
+        Err(VerifierError::InvalidTokenType)
+    ));
+    assert_eq!(fetcher.fetch_count(), 0);
+
+    // Explicitly opting into central SSO "JWT" typ allows it.
+    let permissive = JwksVerifier::with_fetcher_and_clock(
+        default_config().also_accept_jwt_typ(),
+        Arc::clone(&fetcher),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    assert!(permissive.verify(&jwt_typ).await.is_ok());
+}
+
+#[tokio::test]
+async fn config_rejects_empty_issuer_or_audience_and_strips_trailing_slash() {
+    assert!(matches!(
+        VerifierConfig::new("", AUDIENCE),
+        Err(VerifierError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        VerifierConfig::new(ISSUER, "  "),
+        Err(VerifierError::InvalidConfig(_))
+    ));
+
+    let cfg = VerifierConfig::new("https://auth.example.com/", AUDIENCE).unwrap();
+    assert_eq!(cfg.issuer(), "https://auth.example.com");
+    assert_eq!(
+        cfg.jwks_uri(),
+        "https://auth.example.com/.well-known/jwks.json"
+    );
+}
+
+#[tokio::test]
+async fn cold_and_stale_fetch_failures_coalesce_and_respect_cooldown() {
+    let key = TestEdKey::from_seed(35);
+    let fetcher = FakeFetcher::sequence(vec![
+        Err(VerifierError::JwksFetch("upstream 503".to_owned())),
+        Ok(Jwks {
+            keys: vec![key.public_jwk.clone()],
+        }),
+    ]);
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let verifier = Arc::new(JwksVerifier::with_fetcher_and_clock(
+        default_config().with_refresh_cooldown(Duration::from_secs(30)),
+        Arc::clone(&fetcher),
+        Arc::clone(&clock),
+    ));
+
+    let token = key.sign(&TestClaims::valid(BASE_NOW), Some("at+jwt"), Some(&key.kid));
+
+    // 8 concurrent cold-cache requests during an outage must coalesce into 1 upstream fetch.
+    let mut handles = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let v = Arc::clone(&verifier);
+        let t = token.clone();
+        handles.push(tokio::spawn(async move { v.verify(&t).await }));
+    }
+    for h in handles {
+        assert!(matches!(h.await.unwrap(), Err(VerifierError::JwksFetch(_))));
+    }
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // Additional request within cooldown fails fast without hitting upstream.
+    clock.advance(15);
+    assert!(matches!(
+        verifier.verify(&token).await,
+        Err(VerifierError::JwksFetch(_))
+    ));
+    assert_eq!(fetcher.fetch_count(), 1);
+
+    // After cooldown expires, verifier retries once and recovers.
+    clock.advance(15);
+    verifier
+        .verify(&token)
+        .await
+        .expect("verifier recovers after failure cooldown");
+    assert_eq!(fetcher.fetch_count(), 2);
+}
+
+#[tokio::test]
+async fn rejects_malformed_ed25519_jwk_and_duplicate_kids_and_normalizes_typs() {
+    let key = TestEdKey::from_seed(36);
+    let claims = TestClaims::valid(BASE_NOW);
+    let token = key.sign(&claims, Some("at+jwt"), Some(&key.kid));
+
+    // Short Ed25519 `x` (< 32 bytes) must fail JWKS indexing with InvalidJwks.
+    let mut bad_x = key.public_jwk.clone();
+    bad_x.x = Some("AAAA".to_owned());
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        FakeFetcher::static_jwks(Jwks { keys: vec![bad_x] }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    assert!(matches!(
+        verifier.verify(&token).await,
+        Err(VerifierError::InvalidJwks(_))
+    ));
+
+    // Duplicate `kid` in JWKS must fail with InvalidJwks.
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        FakeFetcher::static_jwks(Jwks {
+            keys: vec![key.public_jwk.clone(), key.public_jwk.clone()],
+        }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    assert!(matches!(
+        verifier.verify(&token).await,
+        Err(VerifierError::InvalidJwks(_))
+    ));
+
+    // `with_accepted_typs(["application/at+jwt"])` normalizes the media-type prefix.
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config()
+            .with_accepted_typs(["application/at+jwt"])
+            .unwrap(),
+        FakeFetcher::static_jwks(Jwks {
+            keys: vec![key.public_jwk.clone()],
+        }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    verifier
+        .verify(&token)
+        .await
+        .expect("normalized application/at+jwt config accepts at+jwt");
+}
+
+#[cfg(feature = "axum")]
+mod axum_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::extract::Extension;
+    use axum::http::{Method, Request, StatusCode, header};
+    use axum::middleware;
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use rs_auth_verifier::axum_support::{VerifierState, require_auth};
+    use tower::ServiceExt;
+
+    #[derive(Clone)]
+    struct CustomAppState {
+        verifier: Arc<JwksVerifier<Arc<FakeFetcher>, Arc<FakeClock>>>,
+    }
+
+    impl VerifierState for CustomAppState {
+        type Fetcher = Arc<FakeFetcher>;
+        type Clock = Arc<FakeClock>;
+
+        fn verifier(&self) -> &JwksVerifier<Self::Fetcher, Self::Clock> {
+            &self.verifier
+        }
+    }
+
+    #[tokio::test]
+    async fn axum_extractor_verifies_bearer_and_sanitizes_rejections() {
+        let key = TestEdKey::from_seed(40);
+        let fetcher = FakeFetcher::static_jwks(Jwks {
+            keys: vec![key.public_jwk.clone()],
+        });
+        let clock = Arc::new(FakeClock::new(BASE_NOW));
+        let verifier = Arc::new(JwksVerifier::with_fetcher_and_clock(
+            default_config(),
+            fetcher,
+            clock,
+        ));
+
+        let app = Router::new()
+            .route(
+                "/me",
+                get(|claims: VerifiedClaims| async move {
+                    Json(serde_json::json!({
+                        "user_id": claims.sub,
+                        "username": claims.username,
+                        "aud": claims.aud,
+                    }))
+                }),
+            )
+            .with_state(verifier);
+
+        let claims_in = TestClaims::valid(BASE_NOW);
+        let token = key.sign(&claims_in, Some("at+jwt"), Some(&key.kid));
+
+        // Valid Bearer token succeeds.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/me")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["user_id"], claims_in.sub.to_string());
+        assert_eq!(json["username"], "alice");
+        assert_eq!(json["aud"], AUDIENCE);
+
+        // Missing Authorization header -> 401 with WWW-Authenticate: Bearer.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/me")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            resp.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+            "Bearer"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"error": "unauthorized"})
+        );
+    }
+
+    #[tokio::test]
+    async fn axum_middleware_populates_extension_and_handles_jwks_outage_as_503() {
+        let key = TestEdKey::from_seed(41);
+        let fetcher = FakeFetcher::sequence(vec![
+            Err(VerifierError::JwksFetch("upstream timeout".to_owned())),
+            Ok(Jwks {
+                keys: vec![key.public_jwk.clone()],
+            }),
+        ]);
+        let clock = Arc::new(FakeClock::new(BASE_NOW));
+        let verifier = Arc::new(JwksVerifier::with_fetcher_and_clock(
+            default_config().with_refresh_cooldown(Duration::from_secs(0)),
+            fetcher,
+            clock,
+        ));
+        let state = CustomAppState { verifier };
+
+        let app = Router::new()
+            .route(
+                "/protected",
+                get(|Extension(claims): Extension<VerifiedClaims>| async move { claims.username }),
+            )
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                require_auth::<CustomAppState>,
+            ))
+            .with_state(state);
+
+        let claims_in = TestClaims::valid(BASE_NOW);
+        let token = key.sign(&claims_in, Some("at+jwt"), Some(&key.kid));
+
+        // First call fails JWKS fetch -> 503 sanitized without leaking upstream error text.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/protected")
+                    .header(header::AUTHORIZATION, format!("bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"error": "auth_service_unavailable"})
+        );
+
+        // Second call fetches JWKS successfully -> 200.
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/protected")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"alice");
+    }
+}

@@ -179,7 +179,7 @@ impl SecurityEvent<'_> {
                 event,
                 client,
             } => {
-                tracing::info!(security = true, %user_id, event, ip = ?client.ip, user_agent = ?client.user_agent, "auth.success")
+                tracing::info!(security = true, %user_id, event, ip = ?client.ip, user_agent = ?client.user_agent, "auth.success");
             }
             Self::AuthFailure {
                 user_id,
@@ -187,63 +187,63 @@ impl SecurityEvent<'_> {
                 reason,
                 client,
             } => {
-                tracing::warn!(security = true, %user_id, event, reason, ip = ?client.ip, user_agent = ?client.user_agent, "auth.failure")
+                tracing::warn!(security = true, %user_id, event, reason, ip = ?client.ip, user_agent = ?client.user_agent, "auth.failure");
             }
             Self::TokenRejected { reason, client } => {
-                tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "token.rejected")
+                tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "token.rejected");
             }
             Self::TokenReused {
                 user_id,
                 family_id,
                 client,
             } => {
-                tracing::error!(security = true, %user_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "token.reused")
+                tracing::error!(security = true, %user_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "token.reused");
             }
             Self::Unauthorized { client } => {
-                tracing::warn!(security = true, ip = ?client.ip, user_agent = ?client.user_agent, "access.unauthorized")
+                tracing::warn!(security = true, ip = ?client.ip, user_agent = ?client.user_agent, "access.unauthorized");
             }
             Self::CredentialAdded { user_id, client } => {
-                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "credential.added")
+                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "credential.added");
             }
             Self::CredentialRemoved { user_id, client } => {
-                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "credential.removed")
+                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "credential.removed");
             }
             Self::RecoveryCodeGenerated { user_id, client } => {
-                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.code_generated")
+                tracing::info!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.code_generated");
             }
             Self::RecoveryCodeUsed { user_id, client } => {
-                tracing::error!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.code_used")
+                tracing::error!(security = true, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.code_used");
             }
             Self::RecoveryFailed {
                 user_id,
                 reason,
                 client,
             } => {
-                tracing::warn!(security = true, %user_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.failed")
+                tracing::warn!(security = true, %user_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "recovery.failed");
             }
             Self::AdminAuthRejected { reason, client } => {
-                tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "admin.auth_rejected")
+                tracing::warn!(security = true, reason, ip = ?client.ip, user_agent = ?client.user_agent, "admin.auth_rejected");
             }
             Self::AdminClientCreated {
                 admin_key_id,
                 client_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_created")
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_created");
             }
             Self::AdminClientUpdated {
                 admin_key_id,
                 client_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_updated")
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_updated");
             }
             Self::AdminClientDeleted {
                 admin_key_id,
                 client_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_deleted")
+                tracing::info!(security = true, %admin_key_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.client_deleted");
             }
             Self::AdminAppAccessGranted {
                 admin_key_id,
@@ -251,7 +251,7 @@ impl SecurityEvent<'_> {
                 user_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_granted")
+                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_granted");
             }
             Self::AdminAppAccessRevoked {
                 admin_key_id,
@@ -259,42 +259,42 @@ impl SecurityEvent<'_> {
                 user_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_revoked")
+                tracing::info!(security = true, %admin_key_id, client_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.app_access_revoked");
             }
             Self::AdminUserDisabled {
                 admin_key_id,
                 user_id,
                 client,
             } => {
-                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_disabled")
+                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_disabled");
             }
             Self::AdminUserEnabled {
                 admin_key_id,
                 user_id,
                 client,
             } => {
-                tracing::info!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_enabled")
+                tracing::info!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_enabled");
             }
             Self::AdminUserSessionsRevoked {
                 admin_key_id,
                 user_id,
                 client,
             } => {
-                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_sessions_revoked")
+                tracing::warn!(security = true, %admin_key_id, %user_id, ip = ?client.ip, user_agent = ?client.user_agent, "admin.user_sessions_revoked");
             }
             Self::OAuthCodeIssued {
                 user_id,
                 client_id,
                 client,
             } => {
-                tracing::info!(security = true, %user_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_issued")
+                tracing::info!(security = true, %user_id, client_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_issued");
             }
             Self::OAuthAuthorizeRejected {
                 client_id,
                 reason,
                 client,
             } => {
-                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.authorize_rejected")
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.authorize_rejected");
             }
             Self::OAuthAccessDenied {
                 user_id,
@@ -302,14 +302,14 @@ impl SecurityEvent<'_> {
                 stage,
                 client,
             } => {
-                tracing::warn!(security = true, %user_id, client_id, stage, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.access_denied")
+                tracing::warn!(security = true, %user_id, client_id, stage, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.access_denied");
             }
             Self::OAuthTokenRejected {
                 client_id,
                 reason,
                 client,
             } => {
-                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_rejected")
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_rejected");
             }
             Self::AuthCodeReplayed {
                 user_id,
@@ -317,7 +317,7 @@ impl SecurityEvent<'_> {
                 family_id,
                 client,
             } => {
-                tracing::error!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_replayed")
+                tracing::error!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.code_replayed");
             }
             Self::OAuthTokenRevoked {
                 user_id,
@@ -325,14 +325,14 @@ impl SecurityEvent<'_> {
                 family_id,
                 client,
             } => {
-                tracing::info!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_revoked")
+                tracing::info!(security = true, %user_id, client_id, family_id, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.token_revoked");
             }
             Self::OAuthLogoutRejected {
                 client_id,
                 reason,
                 client,
             } => {
-                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.logout_rejected")
+                tracing::warn!(security = true, client_id, reason, ip = ?client.ip, user_agent = ?client.user_agent, "oauth.logout_rejected");
             }
         }
     }

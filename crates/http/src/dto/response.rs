@@ -335,7 +335,7 @@ pub struct OidcConfigurationResponse {
 impl OidcConfigurationResponse {
     pub fn from_host_and_algs(
         auth_host: &crate::AuthHostConfig,
-        signing_algs: &[domain_auth::SigningAlg],
+        signing_algs: &[SigningAlg],
     ) -> Self {
         let issuer = auth_host.issuer();
         Self {

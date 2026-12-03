@@ -1900,7 +1900,7 @@ where
         session_id_str: &str,
         username: &str,
         session_type: &str,
-    ) -> Result<(Uuid, crate::model::User, WebAuthnSession), DomainError> {
+    ) -> Result<(Uuid, User, WebAuthnSession), DomainError> {
         let session_id = Uuid::try_parse(session_id_str)
             .map_err(|_| DomainError::BadRequest("Invalid identifier format".into()))?;
         let (user, session) = self
@@ -1915,7 +1915,7 @@ where
         session_id_str: &str,
         user_id: UserId,
         session_type: &str,
-    ) -> Result<(Uuid, crate::model::User, WebAuthnSession), DomainError> {
+    ) -> Result<(Uuid, User, WebAuthnSession), DomainError> {
         let session_id = Uuid::try_parse(session_id_str)
             .map_err(|_| DomainError::BadRequest("Invalid identifier format".into()))?;
         let (user, session) = self

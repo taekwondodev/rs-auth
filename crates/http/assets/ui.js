@@ -1,14 +1,112 @@
-(function () {
-  "use strict";
+// @ts-check
 
-  const main = document.querySelector("main[data-page]");
-  if (!main) {
+/**
+ * @typedef {{
+ *   type: PublicKeyCredentialType;
+ *   id: string;
+ *   transports?: AuthenticatorTransport[];
+ * }} CredentialDescriptorJson
+ *
+ * @typedef {{
+ *   publicKey: {
+ *     rp: PublicKeyCredentialRpEntity;
+ *     user: { id: string; name: string; displayName: string };
+ *     challenge: string;
+ *     pubKeyCredParams: PublicKeyCredentialParameters[];
+ *     timeout?: number;
+ *     excludeCredentials?: CredentialDescriptorJson[];
+ *     authenticatorSelection?: AuthenticatorSelectionCriteria;
+ *     attestation?: AttestationConveyancePreference;
+ *     extensions?: AuthenticationExtensionsClientInputs;
+ *   };
+ * }} CreationOptionsJson
+ *
+ * @typedef {{
+ *   publicKey: {
+ *     challenge: string;
+ *     timeout?: number;
+ *     rpId?: string;
+ *     allowCredentials?: CredentialDescriptorJson[];
+ *     userVerification?: UserVerificationRequirement;
+ *     extensions?: AuthenticationExtensionsClientInputs;
+ *   };
+ * }} RequestOptionsJson
+ *
+ * @typedef {{
+ *   session_id: string;
+ *   options: CreationOptionsJson;
+ * }} BeginCreationResponse
+ *
+ * @typedef {{
+ *   session_id: string;
+ *   options: RequestOptionsJson;
+ * }} BeginRequestResponse
+ *
+ * @typedef {{
+ *   access_token: string;
+ * }} TokenResponse
+ *
+ * @typedef {{
+ *   id: string;
+ *   name?: string | null;
+ *   created_at: string;
+ *   last_used_at?: string | null;
+ * }} CredentialItem
+ *
+ * @typedef {{
+ *   codes?: string[];
+ * }} RecoveryCodesResponse
+ *
+ * @typedef {{
+ *   method?: string;
+ *   body?: Record<string, unknown>;
+ *   token?: string;
+ * }} ApiOptions
+ */
+
+(() => {
+  const mainEl = document.querySelector("main[data-page]");
+  if (!(mainEl instanceof HTMLElement)) {
     return;
   }
+  const main = mainEl;
 
   const page = main.dataset.page || "";
   const statusEl = document.getElementById("ui-status");
 
+  class ApiError extends Error {
+    /**
+     * @param {string} message
+     * @param {number} status
+     */
+    constructor(message, status) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+    }
+  }
+
+  /**
+   * @param {unknown} err
+   * @param {string} fallback
+   * @returns {string}
+   */
+  function errorMessage(err, fallback) {
+    return err instanceof Error && err.message ? err.message : fallback;
+  }
+
+  /**
+   * @param {unknown} err
+   * @returns {number | undefined}
+   */
+  function errorStatus(err) {
+    return err instanceof ApiError ? err.status : undefined;
+  }
+
+  /**
+   * @param {string} message
+   * @param {string} kind
+   */
   function setStatus(message, kind) {
     if (!statusEl) {
       return;
@@ -16,15 +114,33 @@
     statusEl.textContent = message || "";
     statusEl.className = "status";
     if (message && kind) {
-      statusEl.classList.add("status-" + kind);
+      statusEl.classList.add(`status-${kind}`);
     }
   }
 
+  /**
+   * @param {string} value
+   * @returns {boolean}
+   */
+  function hasControlChar(value) {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @param {unknown} raw
+   * @returns {string | null}
+   */
   function sanitizeReturnTo(raw) {
     if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) {
       return null;
     }
-    if (raw.includes("\\") || /[\u0000-\u001f\u007f]/.test(raw)) {
+    if (raw.includes("\\") || hasControlChar(raw)) {
       return null;
     }
     if (raw === "/account/credentials" || raw.startsWith("/oauth/authorize?")) {
@@ -33,32 +149,40 @@
     return null;
   }
 
+  /**
+   * @returns {string | null}
+   */
   function getReturnTo() {
     return sanitizeReturnTo(main.dataset.returnTo || "");
   }
 
+  /**
+   * @param {string} input
+   * @returns {Uint8Array<ArrayBuffer>}
+   */
   function base64UrlToBytes(input) {
     const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
     const pad = (4 - (normalized.length % 4)) % 4;
     const binary = window.atob(normalized + "=".repeat(pad));
-    const bytes = new Uint8Array(binary.length);
+    const buffer = new ArrayBuffer(binary.length);
+    const bytes = new Uint8Array(buffer);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
     return bytes;
   }
 
+  /**
+   * @param {ArrayBuffer | Uint8Array} buffer
+   * @returns {string}
+   */
   function bytesToBase64Url(buffer) {
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     let binary = "";
-    for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
     }
-    return window
-      .btoa(binary)
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/g, "");
+    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   }
 
   function assertWebAuthnSupported() {
@@ -67,29 +191,53 @@
     }
   }
 
+  /**
+   * @param {CreationOptionsJson} options
+   * @returns {CredentialCreationOptions}
+   */
   function prepareCreationOptions(options) {
-    const pk = Object.assign({}, options.publicKey);
-    pk.challenge = base64UrlToBytes(pk.challenge);
-    pk.user = Object.assign({}, pk.user, {
-      id: base64UrlToBytes(pk.user.id),
-    });
-    if (Array.isArray(pk.excludeCredentials)) {
-      pk.excludeCredentials = pk.excludeCredentials.map(function (item) {
-        return Object.assign({}, item, {
-          id: base64UrlToBytes(item.id),
-        });
-      });
-    }
-    return { publicKey: pk };
+    const src = options.publicKey;
+    /** @type {PublicKeyCredentialCreationOptions} */
+    const publicKey = {
+      rp: src.rp,
+      user: {
+        id: base64UrlToBytes(src.user.id),
+        name: src.user.name,
+        displayName: src.user.displayName,
+      },
+      challenge: base64UrlToBytes(src.challenge),
+      pubKeyCredParams: src.pubKeyCredParams,
+      ...(src.timeout !== undefined ? { timeout: src.timeout } : {}),
+      ...(Array.isArray(src.excludeCredentials)
+        ? {
+            excludeCredentials: src.excludeCredentials.map((item) => ({
+              type: item.type,
+              id: base64UrlToBytes(item.id),
+              ...(item.transports !== undefined ? { transports: item.transports } : {}),
+            })),
+          }
+        : {}),
+      ...(src.authenticatorSelection !== undefined
+        ? { authenticatorSelection: src.authenticatorSelection }
+        : {}),
+      ...(src.attestation !== undefined ? { attestation: src.attestation } : {}),
+      ...(src.extensions !== undefined ? { extensions: src.extensions } : {}),
+    };
+    return { publicKey };
   }
 
+  /**
+   * @param {PublicKeyCredential} cred
+   */
   function serializeRegistrationCredential(cred) {
+    const attestation = /** @type {AuthenticatorAttestationResponse} */ (cred.response);
+    /** @type {{ clientDataJSON: string; attestationObject: string; transports?: string[] }} */
     const response = {
-      clientDataJSON: bytesToBase64Url(cred.response.clientDataJSON),
-      attestationObject: bytesToBase64Url(cred.response.attestationObject),
+      clientDataJSON: bytesToBase64Url(attestation.clientDataJSON),
+      attestationObject: bytesToBase64Url(attestation.attestationObject),
     };
-    if (typeof cred.response.getTransports === "function") {
-      const transports = cred.response.getTransports();
+    if (typeof attestation.getTransports === "function") {
+      const transports = attestation.getTransports();
       if (Array.isArray(transports) && transports.length > 0) {
         response.transports = transports;
       }
@@ -98,7 +246,7 @@
       id: cred.id,
       rawId: bytesToBase64Url(cred.rawId),
       type: cred.type,
-      response: response,
+      response,
       extensions:
         typeof cred.getClientExtensionResults === "function"
           ? cred.getClientExtensionResults()
@@ -106,33 +254,51 @@
     };
   }
 
+  /**
+   * @param {RequestOptionsJson} options
+   * @returns {CredentialRequestOptions}
+   */
   function prepareRequestOptions(options) {
-    const pk = Object.assign({}, options.publicKey);
-    pk.challenge = base64UrlToBytes(pk.challenge);
-    if (Array.isArray(pk.allowCredentials)) {
-      pk.allowCredentials = pk.allowCredentials.map(function (item) {
-        return Object.assign({}, item, {
-          id: base64UrlToBytes(item.id),
-        });
-      });
-    }
-    return { publicKey: pk };
+    const src = options.publicKey;
+    /** @type {PublicKeyCredentialRequestOptions} */
+    const publicKey = {
+      challenge: base64UrlToBytes(src.challenge),
+      ...(src.timeout !== undefined ? { timeout: src.timeout } : {}),
+      ...(src.rpId !== undefined ? { rpId: src.rpId } : {}),
+      ...(Array.isArray(src.allowCredentials)
+        ? {
+            allowCredentials: src.allowCredentials.map((item) => ({
+              type: item.type,
+              id: base64UrlToBytes(item.id),
+              ...(item.transports !== undefined ? { transports: item.transports } : {}),
+            })),
+          }
+        : {}),
+      ...(src.userVerification !== undefined ? { userVerification: src.userVerification } : {}),
+      ...(src.extensions !== undefined ? { extensions: src.extensions } : {}),
+    };
+    return { publicKey };
   }
 
+  /**
+   * @param {PublicKeyCredential} cred
+   */
   function serializeAuthenticationCredential(cred) {
+    const assertion = /** @type {AuthenticatorAssertionResponse} */ (cred.response);
+    /** @type {{ authenticatorData: string; clientDataJSON: string; signature: string; userHandle?: string }} */
     const response = {
-      authenticatorData: bytesToBase64Url(cred.response.authenticatorData),
-      clientDataJSON: bytesToBase64Url(cred.response.clientDataJSON),
-      signature: bytesToBase64Url(cred.response.signature),
+      authenticatorData: bytesToBase64Url(assertion.authenticatorData),
+      clientDataJSON: bytesToBase64Url(assertion.clientDataJSON),
+      signature: bytesToBase64Url(assertion.signature),
     };
-    if (cred.response.userHandle) {
-      response.userHandle = bytesToBase64Url(cred.response.userHandle);
+    if (assertion.userHandle && assertion.userHandle.byteLength > 0) {
+      response.userHandle = bytesToBase64Url(assertion.userHandle);
     }
     return {
       id: cred.id,
       rawId: bytesToBase64Url(cred.rawId),
       type: cred.type,
-      response: response,
+      response,
       extensions:
         typeof cred.getClientExtensionResults === "function"
           ? cred.getClientExtensionResults()
@@ -140,57 +306,79 @@
     };
   }
 
+  /**
+   * @template T
+   * @param {string} path
+   * @param {ApiOptions} [opts]
+   * @returns {Promise<T>}
+   */
   async function apiJson(path, opts) {
     const options = opts || {};
+    /** @type {Record<string, string>} */
     const headers = {};
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
     if (options.token) {
-      headers["Authorization"] = "Bearer " + options.token;
+      headers.Authorization = `Bearer ${options.token}`;
     }
 
     const res = await fetch(path, {
       method: options.method || "GET",
       credentials: "same-origin",
-      headers: headers,
+      headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
 
+    /** @type {unknown} */
     let data = null;
     try {
       data = await res.json();
-    } catch (_) {
+    } catch {
       data = null;
     }
 
     if (!res.ok) {
-      const err = new Error(
-        (data && typeof data.message === "string" && data.message) ||
-          "Request failed (" + res.status + ")"
-      );
-      err.status = res.status;
-      throw err;
+      const serverMessage =
+        data && typeof data === "object" && "message" in data && typeof data.message === "string"
+          ? data.message
+          : "";
+      throw new ApiError(serverMessage || `Request failed (${res.status})`, res.status);
     }
-    return data;
+    return /** @type {T} */ (data);
   }
 
+  /**
+   * @param {string} id
+   * @returns {string}
+   */
+  function getInputValue(id) {
+    const el = document.getElementById(id);
+    return el instanceof HTMLInputElement ? el.value.trim() : "";
+  }
+
+  /**
+   * @param {HTMLElement} form
+   * @param {boolean} busy
+   */
   function setFormBusy(form, busy) {
     const controls = form.querySelectorAll("button, input");
-    controls.forEach(function (el) {
-      el.disabled = busy;
-    });
+    for (const el of controls) {
+      if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) {
+        el.disabled = busy;
+      }
+    }
   }
 
   function initLogin() {
     const form = document.getElementById("login-form");
-    if (!form) {
+    if (!(form instanceof HTMLFormElement)) {
       return;
     }
-    form.addEventListener("submit", async function (event) {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       setStatus("", "");
-      const username = (document.getElementById("username").value || "").trim();
+      const username = getInputValue("username");
       if (!username) {
         setStatus("Please enter your username.", "error");
         return;
@@ -199,20 +387,19 @@
       setFormBusy(form, true);
       try {
         assertWebAuthnSupported();
+        /** @type {BeginRequestResponse} */
         const begin = await apiJson("/v1/auth/login/begin", {
           method: "POST",
-          body: { username: username },
+          body: { username },
         });
-        const credential = await navigator.credentials.get(
-          prepareRequestOptions(begin.options)
-        );
-        if (!credential) {
+        const credential = await navigator.credentials.get(prepareRequestOptions(begin.options));
+        if (!(credential instanceof PublicKeyCredential)) {
           throw new Error("Passkey sign-in was cancelled.");
         }
         await apiJson("/v1/auth/login/finish", {
           method: "POST",
           body: {
-            username: username,
+            username,
             session_id: begin.session_id,
             credentials: serializeAuthenticationCredential(credential),
           },
@@ -220,7 +407,7 @@
         setStatus("Signed in. Redirecting...", "success");
         window.location.assign(getReturnTo() || "/account/credentials");
       } catch (err) {
-        setStatus(err.message || "Sign-in failed.", "error");
+        setStatus(errorMessage(err, "Sign-in failed."), "error");
         setFormBusy(form, false);
       }
     });
@@ -228,15 +415,14 @@
 
   function initRegister() {
     const form = document.getElementById("register-form");
-    if (!form) {
+    if (!(form instanceof HTMLFormElement)) {
       return;
     }
-    form.addEventListener("submit", async function (event) {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       setStatus("", "");
-      const username = (document.getElementById("username").value || "").trim();
-      const nameInput = document.getElementById("passkey-name");
-      const passkeyName = nameInput ? nameInput.value.trim() : "";
+      const username = getInputValue("username");
+      const passkeyName = getInputValue("passkey-name");
       if (!username) {
         setStatus("Please enter a username.", "error");
         return;
@@ -245,18 +431,20 @@
       setFormBusy(form, true);
       try {
         assertWebAuthnSupported();
+        /** @type {BeginCreationResponse} */
         const begin = await apiJson("/v1/auth/register/begin", {
           method: "POST",
-          body: { username: username },
+          body: { username },
         });
         const credential = await navigator.credentials.create(
-          prepareCreationOptions(begin.options)
+          prepareCreationOptions(begin.options),
         );
-        if (!credential) {
+        if (!(credential instanceof PublicKeyCredential)) {
           throw new Error("Passkey creation was cancelled.");
         }
+        /** @type {Record<string, unknown>} */
         const payload = {
-          username: username,
+          username,
           session_id: begin.session_id,
           credentials: serializeRegistrationCredential(credential),
         };
@@ -270,13 +458,13 @@
         setStatus("Account created. Redirecting...", "success");
         window.location.assign(getReturnTo() || "/account/credentials");
       } catch (err) {
-        if (err && err.status === 503) {
+        if (errorStatus(err) === 503) {
           setStatus(
             "Service temporarily unavailable while finishing sign-in. If your passkey was created, try signing in.",
-            "error"
+            "error",
           );
         } else {
-          setStatus(err.message || "Registration failed.", "error");
+          setStatus(errorMessage(err, "Registration failed."), "error");
         }
         setFormBusy(form, false);
       }
@@ -285,18 +473,15 @@
 
   function initRecovery() {
     const form = document.getElementById("recovery-form");
-    if (!form) {
+    if (!(form instanceof HTMLFormElement)) {
       return;
     }
-    form.addEventListener("submit", async function (event) {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       setStatus("", "");
-      const username = (document.getElementById("username").value || "").trim();
-      const recoveryCode = (
-        document.getElementById("recovery-code").value || ""
-      ).trim();
-      const nameInput = document.getElementById("passkey-name");
-      const passkeyName = nameInput ? nameInput.value.trim() : "";
+      const username = getInputValue("username");
+      const recoveryCode = getInputValue("recovery-code");
+      const passkeyName = getInputValue("passkey-name");
       if (!username || !recoveryCode) {
         setStatus("Please enter your username and recovery code.", "error");
         return;
@@ -305,21 +490,23 @@
       setFormBusy(form, true);
       try {
         assertWebAuthnSupported();
+        /** @type {BeginCreationResponse} */
         const begin = await apiJson("/v1/auth/recovery/begin", {
           method: "POST",
           body: {
-            username: username,
+            username,
             recovery_code: recoveryCode,
           },
         });
         const credential = await navigator.credentials.create(
-          prepareCreationOptions(begin.options)
+          prepareCreationOptions(begin.options),
         );
-        if (!credential) {
+        if (!(credential instanceof PublicKeyCredential)) {
           throw new Error("Passkey enrollment was cancelled.");
         }
+        /** @type {Record<string, unknown>} */
         const payload = {
-          username: username,
+          username,
           session_id: begin.session_id,
           credentials: serializeRegistrationCredential(credential),
         };
@@ -337,9 +524,9 @@
         if (returnTo) {
           params.set("return_to", returnTo);
         }
-        window.location.assign("/login?" + params.toString());
+        window.location.assign(`/login?${params.toString()}`);
       } catch (err) {
-        setStatus(err.message || "Account recovery failed.", "error");
+        setStatus(errorMessage(err, "Account recovery failed."), "error");
         setFormBusy(form, false);
       }
     });
@@ -355,62 +542,74 @@
     const codesList = document.getElementById("recovery-codes-list");
     const logoutBtn = document.getElementById("logout-btn");
 
+    /** @type {string | null} */
     let accessToken = null;
+    /** @type {Promise<string> | null} */
     let refreshInFlight = null;
+    /** @type {string[]} */
     let latestCodes = [];
 
+    /**
+     * @param {boolean} enabled
+     */
     function setPageInteractive(enabled) {
-      if (addForm) {
+      if (addForm instanceof HTMLElement) {
         setFormBusy(addForm, !enabled);
       }
-      if (generateBtn) {
+      if (generateBtn instanceof HTMLButtonElement) {
         generateBtn.disabled = !enabled;
       }
-      if (rotateBtn) {
+      if (rotateBtn instanceof HTMLButtonElement) {
         rotateBtn.disabled = !enabled;
       }
     }
 
     function redirectToLogin() {
-      window.location.assign(
-        "/login?return_to=" + encodeURIComponent("/account/credentials")
-      );
+      window.location.assign(`/login?return_to=${encodeURIComponent("/account/credentials")}`);
     }
 
+    /**
+     * @returns {Promise<string>}
+     */
     function refreshAccessToken() {
       if (refreshInFlight) {
         return refreshInFlight;
       }
-      refreshInFlight = apiJson("/v1/auth/refresh", { method: "POST" })
-        .then(function (data) {
+      refreshInFlight = /** @type {Promise<TokenResponse>} */ (
+        apiJson("/v1/auth/refresh", { method: "POST" })
+      )
+        .then((data) => {
           accessToken = data.access_token;
           return accessToken;
         })
-        .finally(function () {
+        .finally(() => {
           refreshInFlight = null;
         });
       return refreshInFlight;
     }
 
+    /**
+     * @template T
+     * @param {string} path
+     * @param {ApiOptions} [opts]
+     * @returns {Promise<T>}
+     */
     async function authedJson(path, opts) {
       let tokenUsed = accessToken;
       if (!tokenUsed) {
         try {
           tokenUsed = await refreshAccessToken();
         } catch (err) {
-          if (err.status === 401) {
+          if (errorStatus(err) === 401) {
             redirectToLogin();
           }
           throw err;
         }
       }
       try {
-        return await apiJson(
-          path,
-          Object.assign({}, opts, { token: tokenUsed })
-        );
+        return await apiJson(path, { ...opts, token: tokenUsed });
       } catch (err) {
-        if (err.status !== 401) {
+        if (errorStatus(err) !== 401) {
           throw err;
         }
         try {
@@ -422,15 +621,19 @@
             tokenUsed = accessToken;
           }
         } catch (refreshErr) {
-          if (refreshErr.status === 401) {
+          if (errorStatus(refreshErr) === 401) {
             redirectToLogin();
           }
           throw refreshErr;
         }
-        return apiJson(path, Object.assign({}, opts, { token: tokenUsed }));
+        return apiJson(path, { ...opts, token: tokenUsed });
       }
     }
 
+    /**
+     * @param {string | null | undefined} iso
+     * @returns {string}
+     */
     function formatDate(iso) {
       if (!iso) {
         return "Never";
@@ -439,7 +642,13 @@
       return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
     }
 
+    /**
+     * @param {CredentialItem[]} items
+     */
     function renderCredentials(items) {
+      if (!listEl) {
+        return;
+      }
       listEl.replaceChildren();
       if (!Array.isArray(items) || items.length === 0) {
         const empty = document.createElement("li");
@@ -449,7 +658,7 @@
         return;
       }
 
-      items.forEach(function (cred) {
+      for (const cred of items) {
         const li = document.createElement("li");
         li.className = "cred-item";
 
@@ -462,11 +671,7 @@
 
         const datesEl = document.createElement("div");
         datesEl.className = "cred-dates";
-        datesEl.textContent =
-          "Added " +
-          formatDate(cred.created_at) +
-          " · Last used " +
-          formatDate(cred.last_used_at);
+        datesEl.textContent = `Added ${formatDate(cred.created_at)} · Last used ${formatDate(cred.last_used_at)}`;
 
         meta.appendChild(nameEl);
         meta.appendChild(datesEl);
@@ -475,18 +680,17 @@
         removeBtn.type = "button";
         removeBtn.className = "btn btn-danger";
         removeBtn.textContent = "Remove";
-        removeBtn.addEventListener("click", async function () {
+        removeBtn.addEventListener("click", async () => {
           setStatus("", "");
           removeBtn.disabled = true;
           try {
-            await authedJson(
-              "/v1/auth/credentials/" + encodeURIComponent(cred.id),
-              { method: "DELETE" }
-            );
+            await authedJson(`/v1/auth/credentials/${encodeURIComponent(cred.id)}`, {
+              method: "DELETE",
+            });
             setStatus("Passkey removed.", "success");
             await loadCredentials();
           } catch (err) {
-            setStatus(err.message || "Failed to remove passkey.", "error");
+            setStatus(errorMessage(err, "Failed to remove passkey."), "error");
             removeBtn.disabled = false;
           }
         });
@@ -494,43 +698,53 @@
         li.appendChild(meta);
         li.appendChild(removeBtn);
         listEl.appendChild(li);
-      });
+      }
     }
 
     async function loadCredentials() {
+      /** @type {CredentialItem[]} */
       const items = await authedJson("/v1/auth/credentials", { method: "GET" });
       renderCredentials(items);
     }
 
+    /**
+     * @param {string[] | undefined} codes
+     */
     function showRecoveryCodes(codes) {
       latestCodes = Array.isArray(codes) ? codes : [];
-      codesList.replaceChildren();
-      latestCodes.forEach(function (code) {
-        const li = document.createElement("li");
-        li.textContent = code;
-        codesList.appendChild(li);
-      });
-      codesPanel.hidden = latestCodes.length === 0;
+      if (codesList) {
+        codesList.replaceChildren();
+        for (const code of latestCodes) {
+          const li = document.createElement("li");
+          li.textContent = code;
+          codesList.appendChild(li);
+        }
+      }
+      if (codesPanel) {
+        codesPanel.hidden = latestCodes.length === 0;
+      }
     }
 
-    if (addForm) {
-      addForm.addEventListener("submit", async function (event) {
+    if (addForm instanceof HTMLFormElement) {
+      addForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         setStatus("", "");
         const nameInput = document.getElementById("new-passkey-name");
-        const passkeyName = nameInput ? nameInput.value.trim() : "";
+        const passkeyName = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : "";
         setFormBusy(addForm, true);
         try {
           assertWebAuthnSupported();
+          /** @type {BeginCreationResponse} */
           const begin = await authedJson("/v1/auth/credentials/begin", {
             method: "POST",
           });
           const credential = await navigator.credentials.create(
-            prepareCreationOptions(begin.options)
+            prepareCreationOptions(begin.options),
           );
-          if (!credential) {
+          if (!(credential instanceof PublicKeyCredential)) {
             throw new Error("Passkey enrollment was cancelled.");
           }
+          /** @type {Record<string, unknown>} */
           const payload = {
             session_id: begin.session_id,
             credentials: serializeRegistrationCredential(credential),
@@ -542,83 +756,76 @@
             method: "POST",
             body: payload,
           });
-          if (nameInput) {
+          if (nameInput instanceof HTMLInputElement) {
             nameInput.value = "";
           }
           setStatus("Passkey added.", "success");
           await loadCredentials();
         } catch (err) {
-          setStatus(err.message || "Failed to add passkey.", "error");
+          setStatus(errorMessage(err, "Failed to add passkey."), "error");
         } finally {
           setFormBusy(addForm, false);
         }
       });
     }
 
-    if (generateBtn) {
-      generateBtn.addEventListener("click", async function () {
+    if (generateBtn instanceof HTMLButtonElement) {
+      generateBtn.addEventListener("click", async () => {
         setStatus("", "");
         generateBtn.disabled = true;
         try {
+          /** @type {RecoveryCodesResponse} */
           const data = await authedJson("/v1/auth/recovery/generate", {
             method: "POST",
           });
           showRecoveryCodes(data.codes);
           setStatus(
             "Recovery codes generated. Save them offline now; they will not be shown again.",
-            "success"
+            "success",
           );
         } catch (err) {
-          setStatus(
-            err.message || "Failed to generate recovery codes.",
-            "error"
-          );
+          setStatus(errorMessage(err, "Failed to generate recovery codes."), "error");
         } finally {
           generateBtn.disabled = false;
         }
       });
     }
 
-    if (rotateBtn) {
-      rotateBtn.addEventListener("click", async function () {
+    if (rotateBtn instanceof HTMLButtonElement) {
+      rotateBtn.addEventListener("click", async () => {
         setStatus("", "");
         rotateBtn.disabled = true;
         try {
+          /** @type {RecoveryCodesResponse} */
           const data = await authedJson("/v1/auth/recovery/rotate", {
             method: "POST",
           });
           showRecoveryCodes(data.codes);
-          setStatus(
-            "Recovery codes rotated. Previous codes are now invalid.",
-            "success"
-          );
+          setStatus("Recovery codes rotated. Previous codes are now invalid.", "success");
         } catch (err) {
-          setStatus(
-            err.message || "Failed to rotate recovery codes.",
-            "error"
-          );
+          setStatus(errorMessage(err, "Failed to rotate recovery codes."), "error");
         } finally {
           rotateBtn.disabled = false;
         }
       });
     }
 
-    if (copyCodesBtn) {
-      copyCodesBtn.addEventListener("click", async function () {
+    if (copyCodesBtn instanceof HTMLButtonElement) {
+      copyCodesBtn.addEventListener("click", async () => {
         if (latestCodes.length === 0 || !navigator.clipboard) {
           return;
         }
         try {
           await navigator.clipboard.writeText(latestCodes.join("\n"));
           setStatus("Recovery codes copied to clipboard.", "success");
-        } catch (_) {
+        } catch {
           setStatus("Unable to copy codes automatically.", "error");
         }
       });
     }
 
-    if (logoutBtn) {
-      logoutBtn.addEventListener("click", async function () {
+    if (logoutBtn instanceof HTMLButtonElement) {
+      logoutBtn.addEventListener("click", async () => {
         setStatus("", "");
         logoutBtn.disabled = true;
         try {
@@ -626,7 +833,7 @@
           accessToken = null;
           window.location.assign("/login");
         } catch (err) {
-          setStatus(err.message || "Sign-out failed.", "error");
+          setStatus(errorMessage(err, "Sign-out failed."), "error");
           logoutBtn.disabled = false;
         }
       });
@@ -634,12 +841,12 @@
 
     setPageInteractive(false);
     loadCredentials()
-      .then(function () {
+      .then(() => {
         setPageInteractive(true);
       })
-      .catch(function (err) {
-        if (err && err.status !== 401) {
-          setStatus(err.message || "Unable to load passkeys.", "error");
+      .catch((err) => {
+        if (errorStatus(err) !== 401) {
+          setStatus(errorMessage(err, "Unable to load passkeys."), "error");
           setPageInteractive(true);
         }
       });

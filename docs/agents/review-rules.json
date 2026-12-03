@@ -2,6 +2,10 @@
   "checks": [
     "cargo fmt --all --check",
     "cargo clippy --workspace --all-targets --all-features -- -D warnings",
-    "cargo test --workspace --all-features"
+    "cargo test --workspace --all-features",
+    "./sdk/ts/node_modules/.bin/biome check .",
+    "./sdk/ts/node_modules/.bin/tsc -p sdk/ts/tsconfig.json --noEmit",
+    "./sdk/ts/node_modules/.bin/tsc -p sdk/ts/tsconfig.ui.json --noEmit",
+    "cd sdk/ts && node --test test/*.test.ts"
   ]
 }

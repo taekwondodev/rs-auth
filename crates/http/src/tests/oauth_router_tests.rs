@@ -293,7 +293,7 @@ impl OAuthTestJwt {
     fn issue_sso_cookie(&self, user: &User) -> String {
         let claims = RefreshTokenClaims::new(
             user.id,
-            user.username.to_string(),
+            user.username.clone(),
             None,
             "https://auth.example.com",
             "https://auth.example.com",
@@ -301,12 +301,12 @@ impl OAuthTestJwt {
         );
         let token = format!("sso-cookie-{}", claims.jti);
         self.sessions.lock().unwrap().insert(
-            claims.jti.to_string(),
-            (user.id, "sso".to_owned(), claims.family_id.to_string()),
+            claims.jti.clone(),
+            (user.id, "sso".to_owned(), claims.family_id.clone()),
         );
         self.families.lock().unwrap().insert(
-            claims.family_id.to_string(),
-            (claims.jti.to_string(), user.id, "sso".to_owned()),
+            claims.family_id.clone(),
+            (claims.jti.clone(), user.id, "sso".to_owned()),
         );
         self.refresh_tokens
             .lock()

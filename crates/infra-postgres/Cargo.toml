@@ -16,3 +16,6 @@ sha2 = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 rs-repository-utils = { workspace = true, features = ["postgres", "health"] }
+
+[lints]
+workspace = true

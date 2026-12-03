@@ -332,7 +332,7 @@ impl InMemoryJwt {
     fn issue_sso_cookie(&self, user: &User) -> String {
         let claims = RefreshTokenClaims::new(
             user.id,
-            user.username.to_string(),
+            user.username.clone(),
             None,
             "https://auth.example.com",
             "https://auth.example.com",
@@ -340,16 +340,16 @@ impl InMemoryJwt {
         );
         let token = format!("sso-rt:{}", claims.jti);
         self.sessions.lock().unwrap().insert(
-            claims.jti.to_string(),
+            claims.jti.clone(),
             StoredSession {
                 user_id: user.id,
                 scope_binding: "sso".to_owned(),
-                family_id: claims.family_id.to_string(),
+                family_id: claims.family_id.clone(),
             },
         );
         self.families.lock().unwrap().insert(
-            claims.family_id.to_string(),
-            (claims.jti.to_string(), user.id, "sso".to_owned()),
+            claims.family_id.clone(),
+            (claims.jti.clone(), user.id, "sso".to_owned()),
         );
         self.refresh_tokens
             .lock()
@@ -888,7 +888,7 @@ async fn auth_code_replay_revokes_minted_family_and_confidential_secret_is_enfor
         jwt.revoked_families
             .lock()
             .unwrap()
-            .contains(&(user.id, minted_family.to_string())),
+            .contains(&(user.id, minted_family.clone())),
         "replaying a consumed code must revoke the minted Family"
     );
 
@@ -985,7 +985,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         jwt.revoked_families
             .lock()
             .unwrap()
-            .contains(&(user.id, fam.to_string()))
+            .contains(&(user.id, fam.clone()))
     );
 
     // Mint a second session for app-a, then revoke user_app_access -> refresh returns Forbidden.
@@ -1153,7 +1153,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
         jwt.revoked_families
             .lock()
             .unwrap()
-            .contains(&(user.id, sso_family.to_string())),
+            .contains(&(user.id, sso_family.clone())),
         "valid logout must revoke the central SSO family"
     );
     let post_logout_auth = svc

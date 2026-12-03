@@ -58,7 +58,7 @@ impl JwtCrypto {
         let previous: Vec<&[u8]> = config
             .previous_secret_keys()
             .iter()
-            .map(|s| s.as_bytes())
+            .map(String::as_bytes)
             .collect();
         Self::from_secrets(
             config.secret_key(),

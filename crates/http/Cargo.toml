@@ -31,3 +31,6 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 [dev-dependencies]
 tokio = { workspace = true }
 webauthn-rs = { workspace = true }
+
+[lints]
+workspace = true

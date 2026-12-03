@@ -233,7 +233,7 @@ impl AuthRepository for MockAuthRepository {
         &self,
         _user_id: UserId,
         _codes: &[crate::recovery::RecoveryCodeRecord],
-        _last_rotated_at: chrono::DateTime<chrono::Utc>,
+        _last_rotated_at: DateTime<Utc>,
     ) -> Result<(), DomainError> {
         unimplemented!("not exercised by management-flow tests")
     }

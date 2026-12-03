@@ -271,7 +271,7 @@ fn access_token_mismatched_alg_with_valid_kid_rejected() {
 
     let mut header = Header::new(Algorithm::HS256);
     header.typ = Some("JWT".to_string());
-    header.kid = Some(kid.to_string());
+    header.kid = Some(kid.clone());
     let hmac_key = EncodingKey::from_secret(&pub_bytes).unwrap();
     let forged = encode(&header, &claims, &hmac_key).unwrap();
 

@@ -267,7 +267,7 @@ impl AuthRepository for UiTestRepo {
         self.credentials
             .lock()
             .unwrap()
-            .push((user_id, passkey.cred_id().to_vec()));
+            .push((user_id, passkey.cred_id().clone()));
         Ok(())
     }
     async fn replace_recovery_batch(

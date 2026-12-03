@@ -10,6 +10,12 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
+When touching `sdk/ts/` or `crates/http/assets/`, also run:
+
+```sh
+cd sdk/ts && npm run check
+```
+
 When running Docker builds or live container checks locally, use OrbStack (`orb start` if the Docker daemon is stopped).
 
 ## Coding standards

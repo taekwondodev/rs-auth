@@ -431,7 +431,7 @@ impl JwtService for FakeJwt {
         &self,
         _token: &str,
         _client: &ClientContext,
-    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+    ) -> Result<RefreshTokenClaims, DomainError> {
         self.refresh_claims
             .lock()
             .unwrap()
@@ -443,13 +443,13 @@ impl JwtService for FakeJwt {
         _token: &str,
         _client_id: &str,
         _client: &ClientContext,
-    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+    ) -> Result<RefreshTokenClaims, DomainError> {
         unimplemented!()
     }
     fn decode_refresh_for_revocation(
         &self,
         _token: &str,
-    ) -> Result<crate::claims::RefreshTokenClaims, DomainError> {
+    ) -> Result<RefreshTokenClaims, DomainError> {
         unimplemented!()
     }
     fn decode_id_token_hint(

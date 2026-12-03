@@ -670,4 +670,36 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
 
     // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.
     assert!(jwt.validate_access(access_token).await.is_err());
+
+    // 5. Verify the real rs-server-minted OAuth access token through the standalone
+    //    `rs-auth-verifier` crate against the live `/.well-known/jwks.json` payload.
+    struct RouterJwksFetcher(serde_json::Value);
+    impl rs_auth_verifier::JwksFetcher for RouterJwksFetcher {
+        async fn fetch_jwks(
+            &self,
+        ) -> Result<rs_auth_verifier::Jwks, rs_auth_verifier::VerifierError> {
+            let bytes = serde_json::to_vec(&self.0).unwrap();
+            rs_auth_verifier::Jwks::from_json_slice(&bytes)
+        }
+    }
+
+    let jwks_raw = get_json(&mut router, "/.well-known/jwks.json").await;
+    let verifier = rs_auth_verifier::JwksVerifier::with_fetcher(
+        rs_auth_verifier::VerifierConfig::new(PUBLIC_URL, "mobile-app").unwrap(),
+        RouterJwksFetcher(jwks_raw),
+    );
+    let verified = verifier
+        .verify(access_token)
+        .await
+        .expect("rs-auth-verifier must validate rs-server OAuth EdDSA access tokens");
+    assert_eq!(verified.sub.into_inner(), user_id.into_inner());
+    assert_eq!(verified.username(), "alice");
+    assert_eq!(verified.audience(), "mobile-app");
+    assert_eq!(verified.issuer(), PUBLIC_URL);
+
+    // ID token (typ: "JWT") must be rejected by default by rs-auth-verifier.
+    assert!(matches!(
+        verifier.verify(id_token).await,
+        Err(rs_auth_verifier::VerifierError::InvalidTokenType)
+    ));
 }
