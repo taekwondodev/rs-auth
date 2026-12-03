@@ -1,5 +1,5 @@
-/// Domain-level error. Ports (`AuthRepository`, `JwtService`) and `AuthService`
-/// return this type — it carries no HTTP/axum concepts at all.
+/// Domain-level error. Ports (`AuthRepository`, `TokenSigner`, `SessionStore`)
+/// and `AuthService` return this type — it carries no HTTP/axum concepts at all.
 ///
 /// Note: in addition to the literal set named in the refactor spec (NotFound,
 /// Conflict, Unauthorized, BadRequest, Internal) this also keeps a

@@ -119,6 +119,7 @@ http = { workspace = true }
 
 [dev-dependencies]
 chrono = { workspace = true }
+domain-auth = { workspace = true, features = ["test-utils"] }
 jsonwebtoken = { workspace = true }
 rs-auth-verifier = { workspace = true, features = ["axum"] }
 serde_json = { workspace = true }

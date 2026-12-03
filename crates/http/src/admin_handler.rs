@@ -2,8 +2,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Json;
 use domain_auth::{
-    AuthRepository, ClientContext, CreateOAuthClientCommand, JwtService, UpdateOAuthClientCommand,
-    UserId,
+    AuthRepository, ClientContext, CreateOAuthClientCommand, SessionStore, TokenSigner,
+    UpdateOAuthClientCommand, UserId,
 };
 use uuid::Uuid;
 
@@ -24,15 +24,16 @@ fn parse_user_id(raw: &str) -> Result<UserId, HttpError> {
         .map_err(|_| HttpError::bad_request("Invalid user_id format"))
 }
 
-pub async fn create_client<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn create_client<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsWrite(admin_key): AdminClientsWrite,
     client: ClientContext,
     request: CreateOAuthClientRequest,
 ) -> Result<(StatusCode, Json<CreatedOAuthClientResponse>), HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let mut cmd: CreateOAuthClientCommand = request.into();
     cmd.client = client;
@@ -44,34 +45,36 @@ where
     Ok((StatusCode::CREATED, Json(result.into())))
 }
 
-pub async fn list_clients<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn list_clients<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsRead(_admin_key): AdminClientsRead,
 ) -> Result<Json<Vec<OAuthClientResponse>>, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let clients = state.auth_service.list_oauth_clients().await?;
     Ok(Json(clients.into_iter().map(Into::into).collect()))
 }
 
-pub async fn get_client<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn get_client<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsRead(_admin_key): AdminClientsRead,
     Path(client_id): Path<String>,
 ) -> Result<OAuthClientResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     validate_client_id(&client_id)?;
     let client = state.auth_service.get_oauth_client(&client_id).await?;
     Ok(client.into())
 }
 
-pub async fn update_client<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn update_client<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsWrite(admin_key): AdminClientsWrite,
     client: ClientContext,
     Path(client_id): Path<String>,
@@ -79,7 +82,8 @@ pub async fn update_client<R, J>(
 ) -> Result<OAuthClientResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     validate_client_id(&client_id)?;
     let cmd = UpdateOAuthClientCommand {
@@ -99,15 +103,16 @@ where
     Ok(updated.into())
 }
 
-pub async fn delete_client<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn delete_client<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsWrite(admin_key): AdminClientsWrite,
     client: ClientContext,
     Path(client_id): Path<String>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     validate_client_id(&client_id)?;
     let result = state
@@ -117,15 +122,16 @@ where
     Ok(result.into())
 }
 
-pub async fn grant_user_app_access<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn grant_user_app_access<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsWrite(admin_key): AdminClientsWrite,
     client: ClientContext,
     Path((client_id, user_id)): Path<(String, String)>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     validate_client_id(&client_id)?;
     let user_id = parse_user_id(&user_id)?;
@@ -136,15 +142,16 @@ where
     Ok(result.into())
 }
 
-pub async fn revoke_user_app_access<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn revoke_user_app_access<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminClientsWrite(admin_key): AdminClientsWrite,
     client: ClientContext,
     Path((client_id, user_id)): Path<(String, String)>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     validate_client_id(&client_id)?;
     let user_id = parse_user_id(&user_id)?;
@@ -155,15 +162,16 @@ where
     Ok(result.into())
 }
 
-pub async fn disable_user<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn disable_user<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminUsersWrite(admin_key): AdminUsersWrite,
     client: ClientContext,
     Path(user_id): Path<String>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let user_id = parse_user_id(&user_id)?;
     let result = state
@@ -173,15 +181,16 @@ where
     Ok(result.into())
 }
 
-pub async fn enable_user<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn enable_user<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminUsersWrite(admin_key): AdminUsersWrite,
     client: ClientContext,
     Path(user_id): Path<String>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let user_id = parse_user_id(&user_id)?;
     let result = state
@@ -191,15 +200,16 @@ where
     Ok(result.into())
 }
 
-pub async fn revoke_user_sessions<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn revoke_user_sessions<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     AdminUsersWrite(admin_key): AdminUsersWrite,
     client: ClientContext,
     Path(user_id): Path<String>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let user_id = parse_user_id(&user_id)?;
     let result = state

@@ -3,9 +3,12 @@ name = "domain-auth"
 version = "1.0.0"
 edition = "2024"
 
+[features]
+default = []
+test-utils = []
+
 [dependencies]
 domain-shared = { workspace = true }
-tokio = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
@@ -18,6 +21,9 @@ getrandom = { workspace = true }
 subtle = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true

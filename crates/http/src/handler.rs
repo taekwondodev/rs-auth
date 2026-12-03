@@ -3,14 +3,17 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json};
 use axum_extra::extract::CookieJar;
 use domain_auth::{
-    AccessTokenClaims, AuthRepository, ClientContext, DomainError, JwtService, RegistrationKind,
+    AccessTokenClaims, AuthRepository, ClientContext, DomainError, RegistrationKind, SessionStore,
+    TokenSigner,
 };
 
+#[cfg(feature = "openapi")]
+use crate::dto::{JwksResponse, OidcConfigurationResponse};
 use crate::{
     dto::{
         BeginRequest, BeginResponse, CredentialResponse, FinishCredentialRequest, FinishRequest,
-        HealthResponse, JwkResponse, JwksResponse, MessageResponse, OidcConfigurationResponse,
-        RecoveryCodesResponse, RecoveryVerifyRequest, TokenResponse,
+        HealthResponse, MessageResponse, RecoveryCodesResponse, RecoveryVerifyRequest,
+        TokenResponse,
     },
     error::HttpError,
     middleware::metrics,
@@ -35,13 +38,14 @@ use crate::{
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_register<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn begin_register<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     request: BeginRequest,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     match state.auth_service.begin_register(request.into()).await {
         Ok((result, kind)) => {
@@ -78,15 +82,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_register<R, J>(
+pub async fn finish_register<R, T, S>(
     jar: CookieJar,
-    State(state): State<AppState<R, J>>,
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<(CookieJar, MessageResponse), HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -120,13 +125,14 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_login<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn begin_login<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     request: BeginRequest,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let response = state.auth_service.begin_login(request.into()).await;
     metrics::track_login_attempt(response.is_ok());
@@ -151,15 +157,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_login<R, J>(
+pub async fn finish_login<R, T, S>(
     jar: CookieJar,
-    State(state): State<AppState<R, J>>,
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<(CookieJar, TokenResponse), HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -193,13 +200,14 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_add_credential<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn begin_add_credential<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     claims: AccessTokenClaims,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let cmd = domain_auth::AddCredentialCommand {
         user_id: claims.sub,
@@ -228,15 +236,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_add_credential<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn finish_add_credential<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     claims: AccessTokenClaims,
     request: FinishCredentialRequest,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let cmd = domain_auth::FinishAddCredentialCommand {
         user_id: claims.sub,
@@ -266,13 +275,14 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn list_credentials<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn list_credentials<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     claims: AccessTokenClaims,
 ) -> Result<Json<Vec<CredentialResponse>>, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let response = state.auth_service.list_credentials(claims.sub).await;
     metrics::track_credential_operation("list", response.is_ok());
@@ -306,15 +316,16 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn remove_credential<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn remove_credential<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     claims: AccessTokenClaims,
     Path(encoded_id): Path<String>,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let cred_id = decode_credential_id(&encoded_id)?;
     let cmd = domain_auth::RemoveCredentialCommand {
@@ -344,13 +355,14 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn generate_recovery_codes<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn generate_recovery_codes<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     claims: AccessTokenClaims,
 ) -> Result<RecoveryCodesResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let cmd = domain_auth::ManageRecoveryCodesCommand {
         user_id: claims.sub,
@@ -377,13 +389,14 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn rotate_recovery_codes<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn rotate_recovery_codes<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     claims: AccessTokenClaims,
 ) -> Result<RecoveryCodesResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let cmd = domain_auth::ManageRecoveryCodesCommand {
         user_id: claims.sub,
@@ -413,14 +426,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn begin_recovery<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn begin_recovery<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     request: RecoveryVerifyRequest,
 ) -> Result<BeginResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let mut cmd: domain_auth::VerifyRecoveryCodeCommand = request.into();
     cmd.client = client;
@@ -448,14 +462,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn finish_recovery<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn finish_recovery<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
     request: FinishRequest,
 ) -> Result<MessageResponse, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let mut cmd: domain_auth::FinishCommand = request.into();
     cmd.client = client;
@@ -478,14 +493,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn refresh<R, J>(
+pub async fn refresh<R, T, S>(
     jar: CookieJar,
-    State(state): State<AppState<R, J>>,
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
 ) -> Result<(CookieJar, TokenResponse), HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let refresh_token = state.cookie_service.get_refresh_token_from_jar(&jar)?;
     let result = state.auth_service.refresh(&refresh_token, &client).await;
@@ -513,14 +529,15 @@ where
         (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
     )
 ))]
-pub async fn logout<R, J>(
+pub async fn logout<R, T, S>(
     jar: CookieJar,
-    State(state): State<AppState<R, J>>,
+    State(state): State<AppState<R, T, S>>,
     client: ClientContext,
 ) -> Result<(CookieJar, MessageResponse), HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let refresh_token = state
         .cookie_service
@@ -548,10 +565,11 @@ where
         (status = 503, description = "One or more services are unhealthy", body = HealthResponse),
     )
 ))]
-pub async fn healthz<R, J>(State(state): State<AppState<R, J>>) -> impl IntoResponse
+pub async fn healthz<R, T, S>(State(state): State<AppState<R, T, S>>) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let report = rs_repository_utils::check_all(&state.health_indicators).await;
     let healthy = report.is_healthy();
@@ -577,23 +595,24 @@ where
         (status = 200, description = "Active and retained public signing keys", body = JwksResponse),
     )
 ))]
-pub async fn jwks<R, J>(State(state): State<AppState<R, J>>) -> impl IntoResponse
+pub async fn jwks<R, T, S>(State(state): State<AppState<R, T, S>>) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
-    let keys = state
-        .jwt_service
-        .public_jwks()
-        .iter()
-        .map(JwkResponse::from)
-        .collect();
     (
-        [(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=300, stale-while-revalidate=60"),
-        )],
-        Json(JwksResponse { keys }),
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=300, stale-while-revalidate=60"),
+            ),
+        ],
+        state.jwks_json.clone(),
     )
 }
 
@@ -609,20 +628,25 @@ where
         (status = 200, description = "OIDC provider discovery metadata", body = OidcConfigurationResponse),
     )
 ))]
-pub async fn openid_configuration<R, J>(State(state): State<AppState<R, J>>) -> impl IntoResponse
+pub async fn openid_configuration<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
+) -> impl IntoResponse
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
-    let metadata = OidcConfigurationResponse::from_host_and_algs(
-        &state.auth_host,
-        state.jwt_service.supported_signing_algs(),
-    );
     (
-        [(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=3600"),
-        )],
-        Json(metadata),
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        state.openid_config_json.clone(),
     )
 }

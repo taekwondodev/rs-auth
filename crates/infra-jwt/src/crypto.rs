@@ -5,7 +5,7 @@ use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use domain_auth::{
     AccessTokenClaims, DomainError, IdTokenClaims, OAuthTokenParams, OAuthTokenSet, PublicJwk,
-    RefreshTokenClaims, SigningAlg,
+    RefreshTokenClaims, SigningAlg, TokenPair, TokenSigner, UserId,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
@@ -41,16 +41,16 @@ struct ActiveRefreshKey {
 /// `domain_auth::AccessTokenClaims`/`RefreshTokenClaims`'s public fields — the
 /// claim structs themselves carry none of this (ADR-0005).
 pub struct JwtCrypto {
-    pub(crate) issuer: String,
-    pub(crate) audience: String,
+    issuer: String,
+    audience: String,
     active_access_keys: HashMap<SigningAlg, ActiveAccessKey>,
     access_verification_keys: HashMap<SigningAlg, HashMap<String, DecodingKey>>,
     supported_signing_algs: Vec<SigningAlg>,
     public_jwks: Vec<PublicJwk>,
     active_refresh_key: ActiveRefreshKey,
     refresh_verification_keys: HashMap<String, DecodingKey>,
-    pub(crate) access_token_duration: Duration,
-    pub(crate) refresh_token_duration: Duration,
+    access_token_duration: Duration,
+    refresh_token_duration: Duration,
 }
 
 impl JwtCrypto {
@@ -208,8 +208,8 @@ impl JwtCrypto {
             .map_err(|e| DomainError::Internal(anyhow::anyhow!("failed to encode JWT: {e}")))
     }
 
-    /// Pure-crypto OAuth 2.1 / OIDC token minting shared by `Jwt` and
-    /// integration tests so both exercise the exact same signing path.
+    /// Pure-crypto OAuth 2.1 / OIDC token minting exposed through
+    /// `TokenSigner::mint_oauth_tokens` and integration tests.
     pub fn build_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
@@ -339,10 +339,10 @@ impl JwtCrypto {
             .expect("Expected Refresh token claims")
     }
 
-    /// Decodes and verifies signature/issuer/audience/expiry only — no
-    /// session/family lookup. `Jwt::validate_refresh` (in `service.rs`) layers
-    /// the redis session check + reuse-detection revocation on top, since
-    /// that needs the full `Jwt` (crypto + redis), not just `JwtCrypto`.
+    /// Decodes and verifies signature/issuer/audience/expiry only — no Redis
+    /// session/family lookup (`AuthService` pairs `TokenSigner::decode_refresh`
+    /// with `SessionStore::verify_session_binding` or `rotate_session`).
+    #[cfg(test)]
     pub fn decode_refresh_unchecked(&self, token: &str) -> Result<RefreshTokenClaims, DomainError> {
         let claims = self.decode_refresh_unchecked_any_aud(token, true)?;
         if claims.aud != self.audience {
@@ -385,6 +385,38 @@ impl JwtCrypto {
         Ok(token_data.claims)
     }
 
+    pub fn build_sso_token_pair(
+        &self,
+        user_id: UserId,
+        username: &str,
+        family_id: Option<&str>,
+    ) -> TokenPair {
+        let access_claims = AccessTokenClaims::new(
+            user_id,
+            username.to_owned(),
+            &self.issuer,
+            &self.audience,
+            self.access_token_duration,
+        );
+        let refresh_claims = RefreshTokenClaims::new(
+            user_id,
+            username.to_owned(),
+            family_id.map(str::to_owned),
+            &self.issuer,
+            &self.audience,
+            self.refresh_token_duration,
+        );
+        let access_token = self.encode_access(&access_claims);
+        let refresh_token = self.encode_refresh(&refresh_claims);
+        TokenPair {
+            access_token,
+            refresh_token,
+            refresh_jti: refresh_claims.jti,
+            refresh_family_id: refresh_claims.family_id,
+            refresh_exp: refresh_claims.exp,
+        }
+    }
+
     pub fn public_jwks(&self) -> &[PublicJwk] {
         &self.public_jwks
     }
@@ -407,6 +439,47 @@ impl JwtCrypto {
 
     pub fn refresh_token_duration(&self) -> Duration {
         self.refresh_token_duration
+    }
+}
+
+impl TokenSigner for JwtCrypto {
+    fn mint_sso_pair(&self, user_id: UserId, username: &str, family_id: Option<&str>) -> TokenPair {
+        self.build_sso_token_pair(user_id, username, family_id)
+    }
+
+    fn mint_oauth_tokens(
+        &self,
+        params: &OAuthTokenParams<'_>,
+    ) -> Result<OAuthTokenSet, DomainError> {
+        self.build_oauth_tokens(params)
+    }
+
+    fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
+        self.decode_access(token)
+    }
+
+    fn decode_refresh(
+        &self,
+        token: &str,
+        validate_exp: bool,
+    ) -> Result<RefreshTokenClaims, DomainError> {
+        self.decode_refresh_unchecked_any_aud(token, validate_exp)
+    }
+
+    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
+        self.decode_id_token_hint(token)
+    }
+
+    fn sso_audience(&self) -> &str {
+        self.audience()
+    }
+
+    fn public_jwks(&self) -> &[PublicJwk] {
+        self.public_jwks()
+    }
+
+    fn supported_signing_algs(&self) -> &[SigningAlg] {
+        self.supported_signing_algs()
     }
 }
 

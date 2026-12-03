@@ -3,19 +3,15 @@
 //! cleanly against public keys fetched from `GET /.well-known/jwks.json` and
 //! metadata served by `GET /.well-known/openid-configuration`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
+use domain_auth::test_support::{InMemoryRepo, InMemorySessionStore};
 use domain_auth::{
-    AccessMode, AccessTokenClaims, AdminApiKey, AuthCodeConsumeOutcome, AuthRepository,
-    AuthService, AuthorizationCodeRecord, ClientContext, ClientType, Credential, DomainError,
-    IdTokenClaims, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthTokenParams,
-    OAuthTokenSet, PublicJwk, RecoveryCodeRecord, RecoveryLockout, RecoveryState,
-    RefreshTokenClaims, RegistrationOutcome, RotateSessionParams, SessionAudience, SigningAlg,
-    TokenPair, User, UserId, WebAuthnSession,
+    AccessMode, AccessTokenClaims, AuthService, ClientType, IdTokenClaims, OAuthClient,
+    SessionAudience, SigningAlg, TokenSigner, User, UserId,
 };
 use http::{AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_router};
 use infra_jwt::{JwtConfig, JwtCrypto};
@@ -23,7 +19,6 @@ use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use tower::Service;
 use uuid::Uuid;
-use webauthn_rs::prelude::Passkey;
 
 const ACTIVE_SECRET: &str = "active-integration-secret-at-least-32-bytes!";
 const PREVIOUS_SECRET: &str = "previous-integration-secret-at-least-32-bytes";
@@ -31,417 +26,53 @@ const PUBLIC_URL: &str = "https://auth.example.com";
 const RP_ID: &str = "auth.example.com";
 const AUDIENCE: &str = "https://api.example.com";
 
-#[derive(Default)]
-struct NoopAuthRepository {
-    users: Mutex<HashMap<UserId, User>>,
-    clients: Mutex<HashMap<String, OAuthClient>>,
-}
-
-impl AuthRepository for NoopAuthRepository {
-    async fn create_user(&self, _username: &str) -> Result<RegistrationOutcome, DomainError> {
-        unimplemented!()
-    }
-    async fn get_user_and_session(
-        &self,
-        _session_id: Uuid,
-        _username: &str,
-        _purpose: &str,
-    ) -> Result<(User, WebAuthnSession), DomainError> {
-        unimplemented!()
-    }
-    async fn get_user_and_session_by_id(
-        &self,
-        _session_id: Uuid,
-        _user_id: UserId,
-        _purpose: &str,
-    ) -> Result<(User, WebAuthnSession), DomainError> {
-        unimplemented!()
-    }
-    async fn get_active_user_with_credential(
-        &self,
-        _username: &str,
-    ) -> Result<(User, Vec<Passkey>), DomainError> {
-        unimplemented!()
-    }
-    async fn get_active_user_by_username(
-        &self,
-        _username: &str,
-    ) -> Result<Option<User>, DomainError> {
-        unimplemented!()
-    }
-    async fn list_credentials(&self, _user_id: UserId) -> Result<Vec<Credential>, DomainError> {
-        unimplemented!()
-    }
-    async fn store_credential(
-        &self,
-        _user_id: UserId,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn remove_credential(
-        &self,
-        _user_id: UserId,
-        _cred_id: &[u8],
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn create_webauthn_session(
-        &self,
-        _user_id: UserId,
-        _data: serde_json::Value,
-        _purpose: &str,
-    ) -> Result<Uuid, DomainError> {
-        unimplemented!()
-    }
-    async fn delete_webauthn_session(&self, _id: Uuid) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn update_credential(
-        &self,
-        _cred_id: &[u8],
-        _new_counter: u32,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn complete_registration(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn replace_recovery_batch(
-        &self,
-        _user_id: UserId,
-        _codes: &[RecoveryCodeRecord],
-        _last_rotated_at: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn get_recovery_state(
-        &self,
-        _user_id: UserId,
-    ) -> Result<Option<RecoveryState>, DomainError> {
-        unimplemented!()
-    }
-    async fn complete_recovery(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn set_recovery_lockout(
-        &self,
-        _user_id: UserId,
-        _lockout: &RecoveryLockout,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn create_oauth_client(
-        &self,
-        _client: &NewOAuthClient,
-    ) -> Result<OAuthClient, DomainError> {
-        unimplemented!()
-    }
-    async fn upsert_seed_oauth_client(
-        &self,
-        _client: &NewOAuthClient,
-    ) -> Result<OAuthClient, DomainError> {
-        unimplemented!()
-    }
-    async fn get_oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
-        Ok(self.clients.lock().unwrap().get(client_id).cloned())
-    }
-    async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
-        unimplemented!()
-    }
-    async fn update_oauth_client(
-        &self,
-        _client_id: &str,
-        _patch: &OAuthClientPatch,
-    ) -> Result<Option<OAuthClient>, DomainError> {
-        unimplemented!()
-    }
-    async fn delete_oauth_client(&self, _client_id: &str) -> Result<bool, DomainError> {
-        unimplemented!()
-    }
-    async fn grant_user_app_access(
-        &self,
-        _user_id: UserId,
-        _client_id: &str,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn revoke_user_app_access(
-        &self,
-        _user_id: UserId,
-        _client_id: &str,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn has_user_app_access(
-        &self,
-        _user_id: UserId,
-        _client_id: &str,
-    ) -> Result<bool, DomainError> {
-        unimplemented!()
-    }
-    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
-        Ok(self.users.lock().unwrap().get(&user_id).cloned())
-    }
-    async fn set_user_active(
-        &self,
-        _user_id: UserId,
-        _is_active: bool,
-    ) -> Result<Option<User>, DomainError> {
-        unimplemented!()
-    }
-    async fn get_admin_api_key_by_hash(
-        &self,
-        _key_hash: &[u8],
-    ) -> Result<Option<AdminApiKey>, DomainError> {
-        unimplemented!()
-    }
-    async fn upsert_bootstrap_admin_key(
-        &self,
-        _name: &str,
-        _key_hash: &[u8],
-        _scopes: &[String],
-    ) -> Result<AdminApiKey, DomainError> {
-        unimplemented!()
-    }
-}
-
-/// Real `infra_jwt::JwtCrypto` wrapped as a `JwtService` so integration tests
-/// exercise production signing, key-ring lookup, and JWKS serialization
-/// through the HTTP router without requiring a live Redis daemon.
-struct CryptoJwtService {
-    crypto: JwtCrypto,
-    codes: Mutex<HashMap<String, AuthorizationCodeRecord>>,
-}
-
-impl CryptoJwtService {
-    fn from_secrets(active: &str, previous: &[&str], auth_host: &AuthHostConfig) -> Self {
-        let cfg = JwtConfig::new(
-            active,
-            previous.iter().map(|&s| s.into()).collect(),
-            auth_host.issuer(),
-            AUDIENCE,
-        )
-        .expect("valid JwtConfig");
-        Self {
-            crypto: JwtCrypto::from_config(&cfg).expect("valid JwtCrypto"),
-            codes: Mutex::new(HashMap::new()),
-        }
-    }
-}
-
-impl JwtService for CryptoJwtService {
-    fn generate_token_pair(&self, user_id: UserId, username: &str) -> TokenPair {
-        let access_claims = AccessTokenClaims::new(
-            user_id,
-            username.to_string(),
-            self.crypto.issuer(),
-            self.crypto.audience(),
-            self.crypto.access_token_duration(),
-        );
-        let refresh_claims = RefreshTokenClaims::new(
-            user_id,
-            username.to_string(),
-            None,
-            self.crypto.issuer(),
-            self.crypto.audience(),
-            self.crypto.refresh_token_duration(),
-        );
-        TokenPair {
-            access_token: self.crypto.encode_access(&access_claims),
-            refresh_token: self.crypto.encode_refresh(&refresh_claims),
-            refresh_jti: refresh_claims.jti,
-            refresh_family_id: refresh_claims.family_id,
-            refresh_exp: refresh_claims.exp,
-        }
-    }
-
-    fn generate_token_pair_with_family(
-        &self,
-        user_id: UserId,
-        username: &str,
-        _family_id: &str,
-    ) -> TokenPair {
-        self.generate_token_pair(user_id, username)
-    }
-
-    fn generate_oauth_tokens(
-        &self,
-        params: &OAuthTokenParams<'_>,
-    ) -> Result<OAuthTokenSet, DomainError> {
-        self.crypto.build_oauth_tokens(params)
-    }
-
-    async fn validate_refresh(
-        &self,
-        token: &str,
-        _client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        self.crypto.decode_refresh_unchecked(token)
-    }
-
-    async fn validate_oauth_refresh(
-        &self,
-        token: &str,
-        client_id: &str,
-        _client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        let claims = self.crypto.decode_refresh_unchecked_any_aud(token, true)?;
-        if claims.aud != client_id {
-            return Err(DomainError::Unauthorized(
-                "Session not found or token reused",
-            ));
-        }
-        Ok(claims)
-    }
-
-    fn decode_refresh_for_revocation(
-        &self,
-        token: &str,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        self.crypto.decode_refresh_unchecked_any_aud(token, false)
-    }
-
-    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
-        self.crypto.decode_id_token_hint(token)
-    }
-
-    async fn validate_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
-        self.crypto.decode_access(token)
-    }
-
-    async fn store_session(
-        &self,
-        _user_id: UserId,
-        _jti: &str,
-        _family_id: &str,
-        _audience: SessionAudience<'_>,
-        _exp: i64,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn rotate_session(
-        &self,
-        _params: &RotateSessionParams<'_>,
-        _client: &ClientContext,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn validate_session(&self, _jti: &str) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn revoke_session(
-        &self,
-        _user_id: UserId,
-        _jti: &str,
-        _family_id: &str,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn revoke_family(&self, _user_id: UserId, _family_id: &str) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn revoke_oauth_family(
-        &self,
-        _user_id: UserId,
-        _family_id: &str,
-        _client_id: &str,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn revoke_user_sessions(&self, _user_id: UserId) -> Result<(), DomainError> {
-        Ok(())
-    }
-
-    async fn store_authorization_code(
-        &self,
-        code_hash: &str,
-        record: &AuthorizationCodeRecord,
-        _ttl_secs: u64,
-    ) -> Result<(), DomainError> {
-        self.codes
-            .lock()
-            .unwrap()
-            .insert(code_hash.to_owned(), record.clone());
-        Ok(())
-    }
-
-    async fn consume_authorization_code(
-        &self,
-        code_hash: &str,
-        _family_id: &str,
-    ) -> Result<AuthCodeConsumeOutcome, DomainError> {
-        Ok(match self.codes.lock().unwrap().remove(code_hash) {
-            Some(rec) => AuthCodeConsumeOutcome::Consumed(rec),
-            None => AuthCodeConsumeOutcome::NotFound,
-        })
-    }
-
-    fn sso_audience(&self) -> &str {
-        self.crypto.audience()
-    }
-
-    fn public_jwks(&self) -> &[PublicJwk] {
-        self.crypto.public_jwks()
-    }
-
-    fn supported_signing_algs(&self) -> &[SigningAlg] {
-        self.crypto.supported_signing_algs()
-    }
-}
-
 fn build_app_with_repo(
     active: &str,
     previous: &[&str],
-) -> (axum::Router, Arc<NoopAuthRepository>, Arc<CryptoJwtService>) {
+) -> (
+    axum::Router,
+    Arc<InMemoryRepo>,
+    Arc<JwtCrypto>,
+    Arc<InMemorySessionStore>,
+) {
     let auth_host = Arc::new(AuthHostConfig::new(PUBLIC_URL, RP_ID).unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
         .unwrap()
         .rp_name("rs-server")
         .build()
         .unwrap();
-    let repo = Arc::new(NoopAuthRepository::default());
-    let jwt = Arc::new(CryptoJwtService::from_secrets(active, previous, &auth_host));
+    let repo = Arc::new(InMemoryRepo::default());
+    let cfg = JwtConfig::new(
+        active,
+        previous.iter().map(|&s| s.into()).collect(),
+        auth_host.issuer(),
+        AUDIENCE,
+    )
+    .expect("valid JwtConfig");
+    let signer = Arc::new(JwtCrypto::from_config(&cfg).expect("valid JwtCrypto"));
+    let sessions = Arc::new(InMemorySessionStore::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
-        Arc::clone(&jwt),
+        Arc::clone(&signer),
+        Arc::clone(&sessions),
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
-    let router = create_router(AppState {
+    let router = create_router(AppState::new(
         auth_service,
-        jwt_service: Arc::clone(&jwt),
+        Arc::clone(&signer),
         cookie_service,
         auth_host,
-        ui_branding: Arc::new(UiBrandingConfig::default()),
-        health_indicators: Vec::new(),
-    });
-    (router, repo, jwt)
+        Arc::new(UiBrandingConfig::default()),
+        Vec::new(),
+    ));
+    (router, repo, signer, sessions)
 }
 
-fn build_app(active: &str, previous: &[&str]) -> (axum::Router, Arc<CryptoJwtService>) {
-    let (router, _, jwt) = build_app_with_repo(active, previous);
-    (router, jwt)
+fn build_app(active: &str, previous: &[&str]) -> (axum::Router, Arc<JwtCrypto>) {
+    let (router, _, signer, _) = build_app_with_repo(active, previous);
+    (router, signer)
 }
 
 async fn get_json(router: &mut axum::Router, uri: &str) -> serde_json::Value {
@@ -504,7 +135,7 @@ async fn minted_access_token_verifies_against_jwks_and_openid_configuration() {
     assert_eq!(jwks.keys.len(), 1);
 
     // 3. Mint an access token and verify it statelessly using the published JWK.
-    let pair = jwt.generate_token_pair(user_id, "alice");
+    let pair = jwt.mint_sso_pair(user_id, "alice", None);
     let claims = verify_token_against_jwks(&pair.access_token, &jwks, issuer);
     assert_eq!(claims.sub, user_id);
     assert_eq!(claims.username, "alice");
@@ -519,7 +150,7 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
     // Mint a token before rotation with PREVIOUS_SECRET.
     let (_, pre_rotation_jwt) = build_app(PREVIOUS_SECRET, &[]);
     let old_token = pre_rotation_jwt
-        .generate_token_pair(user_id, "alice")
+        .mint_sso_pair(user_id, "alice", None)
         .access_token;
     let old_kid = decode_header(&*old_token).unwrap().kid.unwrap();
 
@@ -531,7 +162,7 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
     assert_eq!(rotated_jwks.keys.len(), 2);
 
     let new_token = rotated_jwt
-        .generate_token_pair(user_id, "alice")
+        .mint_sso_pair(user_id, "alice", None)
         .access_token;
     verify_token_against_jwks(&old_token, &rotated_jwks, PUBLIC_URL);
     verify_token_against_jwks(&new_token, &rotated_jwks, PUBLIC_URL);
@@ -543,13 +174,13 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
             .unwrap();
     assert_eq!(retired_jwks.keys.len(), 1);
     assert!(retired_jwks.find(&old_kid).is_none());
-    assert!(retired_jwt.validate_access(&old_token).await.is_err());
+    assert!(retired_jwt.verify_access(&old_token).is_err());
     verify_token_against_jwks(&new_token, &retired_jwks, PUBLIC_URL);
 }
 
 #[tokio::test]
 async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
-    let (mut router, repo, jwt) = build_app_with_repo(ACTIVE_SECRET, &[]);
+    let (mut router, repo, signer, sessions) = build_app_with_repo(ACTIVE_SECRET, &[]);
     let user_id = UserId::from(Uuid::new_v4());
     let now = Utc::now();
 
@@ -581,7 +212,13 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     );
 
     // 1. Mint a real central SSO refresh cookie and obtain an auth code via GET /oauth/authorize.
-    let sso_pair = jwt.generate_token_pair(user_id, "alice");
+    let sso_pair = signer.mint_sso_pair(user_id, "alice", None);
+    sessions.store_session_sync(
+        user_id,
+        &sso_pair.refresh_jti,
+        &sso_pair.refresh_family_id,
+        SessionAudience::CentralSso,
+    );
     let pkce_verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     let pkce_challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
     let auth_req = Request::builder()
@@ -669,7 +306,7 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     assert_eq!(id_claims.nonce.as_deref(), Some("nonce-xyz"));
 
     // 4. OAuth access token (`at+jwt`) must NEVER validate as a central SSO access token.
-    assert!(jwt.validate_access(access_token).await.is_err());
+    assert!(signer.verify_access(access_token).is_err());
 
     // 5. Verify the real rs-server-minted OAuth access token through the standalone
     //    `rs-auth-verifier` crate against the live `/.well-known/jwks.json` payload.

@@ -27,3 +27,11 @@ pub mod auth_code {
         format!("auth_code:{code_hash}")
     }
 }
+
+pub mod webauthn_challenge {
+    use uuid::Uuid;
+
+    pub fn key(session_id: Uuid) -> String {
+        format!("webauthn:{session_id}")
+    }
+}

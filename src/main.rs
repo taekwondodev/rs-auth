@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use infra_jwt::{Jwt, JwtConfig, RedisConfig};
+use infra_jwt::{JwtConfig, JwtCrypto, RedisConfig, RedisSessionStore};
 use infra_postgres::{DbConfig, Repository};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
 
@@ -80,23 +80,28 @@ async fn serve() {
     let db_circuit_breaker = Arc::new(CircuitBreaker::new("database", circuit_breaker_config));
     let redis_circuit_breaker = Arc::new(CircuitBreaker::new("redis", circuit_breaker_config));
 
-    // --- composition root: pick concrete R=Repository, J=Jwt and monomorphize ---
+    // --- composition root: pick concrete R=Repository, T=JwtCrypto, S=RedisSessionStore ---
     let observer = metrics::prometheus_observer();
     let auth_repo = Arc::new(Repository::new(
         db,
         Arc::clone(&db_circuit_breaker),
         observer.clone(),
     ));
-    let jwt_service = Arc::new(Jwt::new(
-        &jwt_config,
+    let token_signer = Arc::new(
+        JwtCrypto::from_config(&jwt_config)
+            .expect("Failed to initialize JWT key ring from JwtConfig"),
+    );
+    let session_store = Arc::new(RedisSessionStore::new(
         redis_manager,
+        token_signer.refresh_token_duration(),
         Arc::clone(&redis_circuit_breaker),
         observer,
     ));
     let auth_service = Arc::new(domain_auth::AuthService::new(
         webauthn,
         Arc::clone(&auth_repo),
-        Arc::clone(&jwt_service),
+        Arc::clone(&token_signer),
+        Arc::clone(&session_store),
     ));
 
     // --- optional declarative startup seed (bootstrap admin key + OAuth clients) ---
@@ -108,7 +113,7 @@ async fn serve() {
 
     let cookie_service = Arc::new(http::CookieService::new(&auth_host));
 
-    // Same underlying Repository/Jwt instances double as health indicators —
+    // Same underlying Repository/RedisSessionStore instances double as health indicators —
     // wrapped at the composition root to refresh Prometheus gauges on /healthz.
     let db_indicator = Arc::new(metrics::ObservedHealthIndicator::new(
         Arc::clone(&auth_repo),
@@ -122,7 +127,7 @@ async fn serve() {
         },
     ));
     let redis_indicator = Arc::new(metrics::ObservedHealthIndicator::new(
-        Arc::clone(&jwt_service),
+        Arc::clone(&session_store),
         move || {
             metrics::update_circuit_breaker_state("redis", redis_circuit_breaker.state());
         },
@@ -130,14 +135,14 @@ async fn serve() {
     let health_indicators: Vec<Arc<dyn rs_repository_utils::HealthIndicator>> =
         vec![db_indicator, redis_indicator];
 
-    let state = http::AppState {
+    let state = http::AppState::new(
         auth_service,
-        jwt_service,
+        token_signer,
         cookie_service,
         auth_host,
         ui_branding,
         health_indicators,
-    };
+    );
 
     let internal_app = http::create_internal_router(state.clone());
     let public_app = http::create_router(state).layer(cors_layer);

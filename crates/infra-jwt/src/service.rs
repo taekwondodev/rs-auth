@@ -2,12 +2,13 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use chrono::Utc;
 use domain_auth::{
-    AccessTokenClaims, AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientContext, DomainError,
-    IdTokenClaims, JwtService, OAuthTokenParams, OAuthTokenSet, PublicJwk, RefreshTokenClaims,
-    RotateSessionParams, SecurityEvent, SessionAudience, SigningAlg, TokenPair, UserId,
+    AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientContext, DomainError,
+    RotateSessionParams, SecurityEvent, SessionAudience, SessionStore, UserId, VerifySessionParams,
+    WebAuthnChallenge,
 };
 use redis::aio::ConnectionManager;
 use rs_repository_utils::{
@@ -16,8 +17,6 @@ use rs_repository_utils::{
 };
 use uuid::Uuid;
 
-use crate::config::JwtConfig;
-use crate::crypto::JwtCrypto;
 use crate::queries;
 
 static STORE_SESSION_SCRIPT: LazyLock<redis::Script> =
@@ -40,8 +39,7 @@ static CONSUME_AUTH_CODE_SCRIPT: LazyLock<redis::Script> =
     LazyLock::new(|| redis::Script::new(include_str!("lua/consume_auth_code.lua")));
 
 /// Single boundary conversion point per public trait method — mirrors
-/// `infra_postgres::classify_repo_error`. See `domain_auth::DomainError` docs for
-/// why `ServiceUnavailable` exists alongside the literal spec'd variant list.
+/// `infra_postgres::classify_repo_error`.
 fn classify_repo_error(e: anyhow::Error) -> DomainError {
     match e.downcast::<RepositoryError>() {
         Ok(RepositoryError::CircuitBreakerOpen(msg)) => {
@@ -62,146 +60,29 @@ fn scope_binding(audience: SessionAudience<'_>) -> Cow<'static, str> {
     }
 }
 
-pub struct Jwt {
-    pub(crate) crypto: JwtCrypto,
+/// Redis-backed ephemeral state store: owns refresh sessions/families,
+/// single-use OAuth authorization codes, and single-use WebAuthn challenges.
+/// Pure JWT cryptography lives separately in [`crate::JwtCrypto`].
+pub struct RedisSessionStore {
     base: BaseRedisRepository,
+    refresh_token_ttl: Duration,
 }
 
-impl Jwt {
+impl RedisSessionStore {
     pub fn new(
-        jwt_config: &JwtConfig,
         conn_manager: ConnectionManager,
+        refresh_token_ttl: Duration,
         circuit_breaker: Arc<CircuitBreaker>,
         observer: Option<Arc<dyn RepositoryObserver>>,
     ) -> Self {
         Self {
-            crypto: JwtCrypto::from_config(jwt_config)
-                .expect("Failed to initialize JWT key ring from JwtConfig"),
             base: BaseRedisRepository::new(conn_manager, circuit_breaker, observer),
-        }
-    }
-
-    fn build_token_pair(
-        &self,
-        user_id: UserId,
-        username: &str,
-        family_id: Option<String>,
-    ) -> TokenPair {
-        let access_claims = AccessTokenClaims::new(
-            user_id,
-            username.to_string(),
-            &self.crypto.issuer,
-            &self.crypto.audience,
-            self.crypto.access_token_duration,
-        );
-
-        let refresh_claims = RefreshTokenClaims::new(
-            user_id,
-            username.to_string(),
-            family_id,
-            &self.crypto.issuer,
-            &self.crypto.audience,
-            self.crypto.refresh_token_duration,
-        );
-
-        let access_token = self.crypto.encode_access(&access_claims);
-        let refresh_token = self.crypto.encode_refresh(&refresh_claims);
-        let refresh_jti = refresh_claims.jti;
-        let refresh_family_id = refresh_claims.family_id;
-        let refresh_exp = refresh_claims.exp;
-
-        TokenPair {
-            access_token,
-            refresh_token,
-            refresh_jti,
-            refresh_family_id,
-            refresh_exp,
-        }
-    }
-
-    fn expected_jwt_audience<'a>(&'a self, audience: SessionAudience<'a>) -> &'a str {
-        match audience {
-            SessionAudience::CentralSso => &self.crypto.audience,
-            SessionAudience::OAuthClient(client_id) => client_id,
-        }
-    }
-
-    async fn validate_refresh_for_audience(
-        &self,
-        token: &str,
-        audience: SessionAudience<'_>,
-        client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        let claims = self
-            .crypto
-            .decode_refresh_unchecked_any_aud(token, true)
-            .inspect_err(|_| {
-                SecurityEvent::TokenRejected {
-                    reason: "invalid or expired refresh token",
-                    client,
-                }
-                .emit();
-            })?;
-
-        let user_id = *claims.sub();
-        let expected_aud = self.expected_jwt_audience(audience);
-        if claims.aud != expected_aud {
-            SecurityEvent::TokenReused {
-                user_id,
-                family_id: claims.family_id(),
-                client,
-            }
-            .emit();
-            let _ = self.revoke_family(user_id, claims.family_id()).await;
-            return Err(DomainError::Unauthorized(
-                "Session not found or token reused",
-            ));
-        }
-
-        let session_key = queries::session::key(claims.jti());
-        let family_key = queries::session::family_key(claims.family_id());
-        let revoked_before_key = queries::session::user_revoked_before_key(user_id);
-        let expected_user = user_id.to_string();
-        let expected_binding = scope_binding(audience);
-        let expected_family = claims.family_id();
-        let expected_jti = claims.jti();
-
-        let status: i32 = self
-            .base
-            .execute_with_circuit_breaker("eval", |mut conn| async move {
-                let res: i32 = VALIDATE_SESSION_BINDING_SCRIPT
-                    .key(&session_key)
-                    .key(&family_key)
-                    .key(&revoked_before_key)
-                    .arg(&expected_user)
-                    .arg(expected_binding.as_ref())
-                    .arg(expected_family)
-                    .arg(expected_jti)
-                    .invoke_async(&mut conn)
-                    .await?;
-                Ok::<_, anyhow::Error>(res)
-            })
-            .await
-            .map_err(classify_repo_error)?;
-
-        if status == 1 {
-            Ok(claims)
-        } else {
-            SecurityEvent::TokenReused {
-                user_id,
-                family_id: claims.family_id(),
-                client,
-            }
-            .emit();
-            let _ = self.revoke_family(user_id, claims.family_id()).await;
-            Err(DomainError::Unauthorized(
-                "Session not found or token reused",
-            ))
+            refresh_token_ttl,
         }
     }
 }
 
-impl HealthIndicator for Jwt {
+impl HealthIndicator for RedisSessionStore {
     fn name(&self) -> &'static str {
         "redis"
     }
@@ -211,61 +92,7 @@ impl HealthIndicator for Jwt {
     }
 }
 
-impl JwtService for Jwt {
-    fn generate_token_pair(&self, user_id: UserId, username: &str) -> TokenPair {
-        self.build_token_pair(user_id, username, None)
-    }
-
-    fn generate_token_pair_with_family(
-        &self,
-        user_id: UserId,
-        username: &str,
-        family_id: &str,
-    ) -> TokenPair {
-        self.build_token_pair(user_id, username, Some(family_id.to_owned()))
-    }
-
-    fn generate_oauth_tokens(
-        &self,
-        params: &OAuthTokenParams<'_>,
-    ) -> Result<OAuthTokenSet, DomainError> {
-        self.crypto.build_oauth_tokens(params)
-    }
-
-    async fn validate_refresh(
-        &self,
-        token: &str,
-        client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        self.validate_refresh_for_audience(token, SessionAudience::CentralSso, client)
-            .await
-    }
-
-    async fn validate_oauth_refresh(
-        &self,
-        token: &str,
-        client_id: &str,
-        client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        self.validate_refresh_for_audience(token, SessionAudience::OAuthClient(client_id), client)
-            .await
-    }
-
-    fn decode_refresh_for_revocation(
-        &self,
-        token: &str,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        self.crypto.decode_refresh_unchecked_any_aud(token, false)
-    }
-
-    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
-        self.crypto.decode_id_token_hint(token)
-    }
-
-    async fn validate_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
-        self.crypto.decode_access(token)
-    }
-
+impl SessionStore for RedisSessionStore {
     async fn store_session(
         &self,
         user_id: UserId,
@@ -315,6 +142,51 @@ impl JwtService for Jwt {
         }
     }
 
+    async fn verify_session_binding(
+        &self,
+        params: &VerifySessionParams<'_>,
+        client: &ClientContext,
+    ) -> Result<(), DomainError> {
+        let session_key = queries::session::key(params.jti);
+        let family_key = queries::session::family_key(params.family_id);
+        let revoked_before_key = queries::session::user_revoked_before_key(params.user_id);
+        let expected_user = params.user_id.to_string();
+        let expected_binding = scope_binding(params.audience);
+
+        let status: i32 = self
+            .base
+            .execute_with_circuit_breaker("eval", |mut conn| async move {
+                let res: i32 = VALIDATE_SESSION_BINDING_SCRIPT
+                    .key(&session_key)
+                    .key(&family_key)
+                    .key(&revoked_before_key)
+                    .arg(&expected_user)
+                    .arg(expected_binding.as_ref())
+                    .arg(params.family_id)
+                    .arg(params.jti)
+                    .invoke_async(&mut conn)
+                    .await?;
+                Ok::<_, anyhow::Error>(res)
+            })
+            .await
+            .map_err(classify_repo_error)?;
+
+        if status == 1 {
+            Ok(())
+        } else {
+            SecurityEvent::TokenReused {
+                user_id: params.user_id,
+                family_id: params.family_id,
+                client,
+            }
+            .emit();
+            let _ = self.revoke_family(params.user_id, params.family_id).await;
+            Err(DomainError::Unauthorized(
+                "Session not found or token reused",
+            ))
+        }
+    }
+
     async fn rotate_session(
         &self,
         params: &RotateSessionParams<'_>,
@@ -328,7 +200,7 @@ impl JwtService for Jwt {
         let revoked_before_key = queries::session::user_revoked_before_key(params.user_id);
 
         let new_ttl = (params.new_exp - Utc::now().timestamp()).max(1) as u64;
-        let revoke_ttl = self.crypto.refresh_token_duration().as_secs().max(1);
+        let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
         let new_issued_at_ms = Utc::now().timestamp_millis();
 
         let user_id_str = params.user_id.to_string();
@@ -374,26 +246,6 @@ impl JwtService for Jwt {
         }
     }
 
-    async fn validate_session(&self, jti: &str) -> Result<(), DomainError> {
-        let session_key = queries::session::key(jti);
-
-        let exists = self
-            .base
-            .execute_with_circuit_breaker("exists", |mut conn| async move {
-                use redis::AsyncCommands;
-                let exists: bool = conn.exists(&session_key).await?;
-                Ok::<_, anyhow::Error>(exists)
-            })
-            .await
-            .map_err(classify_repo_error)?;
-
-        if exists {
-            Ok(())
-        } else {
-            Err(DomainError::Unauthorized("Session not found or expired"))
-        }
-    }
-
     async fn revoke_session(
         &self,
         user_id: UserId,
@@ -423,7 +275,7 @@ impl JwtService for Jwt {
         let family_key = queries::session::family_key(family_id);
         let user_families_key = queries::session::user_families_key(user_id);
         let family_revoked_key = queries::session::family_revoked_key(family_id);
-        let revoke_ttl = self.crypto.refresh_token_duration().as_secs().max(1);
+        let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
 
         self.base
             .execute_with_circuit_breaker("delete", |mut conn| async move {
@@ -450,7 +302,7 @@ impl JwtService for Jwt {
         let family_key = queries::session::family_key(family_id);
         let user_families_key = queries::session::user_families_key(user_id);
         let family_revoked_key = queries::session::family_revoked_key(family_id);
-        let revoke_ttl = self.crypto.refresh_token_duration().as_secs().max(1);
+        let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
         let expected_user = user_id.to_string();
         let expected_binding = scope_binding(SessionAudience::OAuthClient(client_id));
 
@@ -475,7 +327,7 @@ impl JwtService for Jwt {
     async fn revoke_user_sessions(&self, user_id: UserId) -> Result<(), DomainError> {
         let user_families_key = queries::session::user_families_key(user_id);
         let revoked_before_key = queries::session::user_revoked_before_key(user_id);
-        let revoke_ttl = self.crypto.refresh_token_duration().as_secs().max(1);
+        let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
         let now_ms = Utc::now().timestamp_millis();
 
         self.base
@@ -537,7 +389,7 @@ impl JwtService for Jwt {
         family_id: &str,
     ) -> Result<AuthCodeConsumeOutcome, DomainError> {
         let code_key = queries::auth_code::key(code_hash);
-        let tombstone_ttl = self.crypto.refresh_token_duration().as_secs().max(60);
+        let tombstone_ttl = self.refresh_token_ttl.as_secs().max(60);
 
         let parts: Vec<String> = self
             .base
@@ -613,15 +465,54 @@ impl JwtService for Jwt {
         }
     }
 
-    fn sso_audience(&self) -> &str {
-        self.crypto.audience()
+    async fn store_webauthn_challenge(
+        &self,
+        session_id: Uuid,
+        challenge: &WebAuthnChallenge,
+        ttl_secs: u64,
+    ) -> Result<(), DomainError> {
+        let key = queries::webauthn_challenge::key(session_id);
+        let payload = serde_json::to_string(challenge).map_err(|e| {
+            DomainError::Internal(anyhow::anyhow!(
+                "failed to serialize webauthn challenge: {e}"
+            ))
+        })?;
+        let ttl = ttl_secs.max(1);
+
+        self.base
+            .execute_with_circuit_breaker("set", |mut conn| async move {
+                use redis::AsyncCommands;
+                let _: () = conn.set_ex(&key, &payload, ttl).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(classify_repo_error)
     }
 
-    fn public_jwks(&self) -> &[PublicJwk] {
-        self.crypto.public_jwks()
-    }
+    async fn consume_webauthn_challenge(
+        &self,
+        session_id: Uuid,
+    ) -> Result<Option<WebAuthnChallenge>, DomainError> {
+        let key = queries::webauthn_challenge::key(session_id);
 
-    fn supported_signing_algs(&self) -> &[SigningAlg] {
-        self.crypto.supported_signing_algs()
+        let raw: Option<String> = self
+            .base
+            .execute_with_circuit_breaker("getdel", |mut conn| async move {
+                let value: Option<String> = redis::cmd("GETDEL")
+                    .arg(&key)
+                    .query_async(&mut conn)
+                    .await?;
+                Ok::<_, anyhow::Error>(value)
+            })
+            .await
+            .map_err(classify_repo_error)?;
+
+        let Some(payload) = raw else {
+            return Ok(None);
+        };
+        let challenge = serde_json::from_str(&payload).map_err(|e| {
+            DomainError::Internal(anyhow::anyhow!("corrupt webauthn challenge in Redis: {e}"))
+        })?;
+        Ok(Some(challenge))
     }
 }

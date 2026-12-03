@@ -1,59 +1,105 @@
 use std::sync::Arc;
 
-use domain_auth::{AuthRepository, AuthService, JwtService};
+use axum::body::Bytes;
+use domain_auth::{AuthRepository, AuthService, SessionStore, TokenSigner};
 use rs_repository_utils::HealthIndicator;
 
 use crate::{
     config::{AuthHostConfig, UiBrandingConfig},
     cookie::CookieService,
+    dto::{JwkResponse, JwksResponse, OidcConfigurationResponse},
 };
 
 /// Generic over the port implementations — `http` never names
-/// `infra_postgres::Repository` or `infra_jwt::Jwt` concretely. Only
-/// `rs-server`'s `main.rs` picks the concrete `R`/`J` and monomorphizes.
+/// `infra_postgres::Repository` or `infra_jwt::{JwtCrypto, RedisSessionStore}`
+/// concretely. Only `rs-server`'s `main.rs` picks the concrete types and
+/// monomorphizes.
 ///
-/// Used as axum's `State<AppState<R, J>>` directly (not `Arc`-wrapped) rather
-/// than the pre-split `Arc<AppState>`: `AccessTokenClaims`/`SecurityEvent`
-/// etc. now live in `domain`, so the `FromRequestParts` impls in
-/// `middleware::auth` implements a foreign trait for a foreign `Self` type. That's only coherent (orphan rules) when a local type
-/// appears *directly* as the trait's state parameter — `Arc<AppState<..>>`
-/// doesn't count since `Arc` isn't a fundamental type, but `AppState<..>`
-/// itself does. `AppState` derives `Clone` (all fields are already `Arc`s
-/// internally) so this costs nothing extra per request.
-pub struct AppState<R, J>
+/// Immutable discovery payloads (`/.well-known/jwks.json` and
+/// `/.well-known/openid-configuration`) are serialized once in [`AppState::new`]
+/// into ref-counted [`Bytes`] so serving them performs zero JSON serialization
+/// or heap allocation per request.
+pub struct AppState<R, T, S>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
-    pub auth_service: Arc<AuthService<R, J>>,
-    pub jwt_service: Arc<J>,
+    pub auth_service: Arc<AuthService<R, T, S>>,
+    pub token_signer: Arc<T>,
     pub cookie_service: Arc<CookieService>,
     pub auth_host: Arc<AuthHostConfig>,
     pub ui_branding: Arc<UiBrandingConfig>,
     /// Open-ended set of checkable dependencies for `/healthz` — not tied to
-    /// `R`/`J` on purpose, so adding an indicator never touches this struct's
-    /// generic shape. See `health::HealthIndicator` docs for why this is the
-    /// one legitimate `dyn Trait` in the workspace.
+    /// `R`/`T`/`S` on purpose (ADR-0001).
     pub health_indicators: Vec<Arc<dyn HealthIndicator>>,
+    pub(crate) jwks_json: Bytes,
+    pub(crate) openid_config_json: Bytes,
 }
 
-// Manual `Clone` impl: `#[derive(Clone)]` would add `R: Clone, J: Clone`
-// bounds on the struct itself, which aren't needed — every field is already
-// an `Arc`, so cloning is always just a refcount bump regardless of whether
-// `R`/`J` implement `Clone`.
-impl<R, J> Clone for AppState<R, J>
+impl<R, T, S> AppState<R, T, S>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+{
+    pub fn new(
+        auth_service: Arc<AuthService<R, T, S>>,
+        token_signer: Arc<T>,
+        cookie_service: Arc<CookieService>,
+        auth_host: Arc<AuthHostConfig>,
+        ui_branding: Arc<UiBrandingConfig>,
+        health_indicators: Vec<Arc<dyn HealthIndicator>>,
+    ) -> Self {
+        let jwks_payload = JwksResponse {
+            keys: token_signer
+                .public_jwks()
+                .iter()
+                .map(JwkResponse::from)
+                .collect(),
+        };
+        let jwks_json = Bytes::from(
+            serde_json::to_vec(&jwks_payload).expect("JWKS response serialization is infallible"),
+        );
+
+        let oidc_payload = OidcConfigurationResponse::from_host_and_algs(
+            &auth_host,
+            token_signer.supported_signing_algs(),
+        );
+        let openid_config_json = Bytes::from(
+            serde_json::to_vec(&oidc_payload)
+                .expect("OIDC discovery metadata serialization is infallible"),
+        );
+
+        Self {
+            auth_service,
+            token_signer,
+            cookie_service,
+            auth_host,
+            ui_branding,
+            health_indicators,
+            jwks_json,
+            openid_config_json,
+        }
+    }
+}
+
+impl<R, T, S> Clone for AppState<R, T, S>
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     fn clone(&self) -> Self {
         Self {
             auth_service: Arc::clone(&self.auth_service),
-            jwt_service: Arc::clone(&self.jwt_service),
+            token_signer: Arc::clone(&self.token_signer),
             cookie_service: Arc::clone(&self.cookie_service),
             auth_host: Arc::clone(&self.auth_host),
             ui_branding: Arc::clone(&self.ui_branding),
             health_indicators: self.health_indicators.clone(),
+            jwks_json: self.jwks_json.clone(),
+            openid_config_json: self.openid_config_json.clone(),
         }
     }
 }

@@ -2,9 +2,6 @@ pub mod users {
     pub const UPSERT: &str = include_str!("sql/users_upsert.sql");
     pub const UPDATE_STATUS_ACTIVE: &str = include_str!("sql/users_update_status_active.sql");
     pub const ACTIVATE_PENDING: &str = include_str!("sql/users_activate_pending.sql");
-    pub const SELECT_WITH_SESSION: &str = include_str!("sql/users_select_with_session.sql");
-    pub const SELECT_WITH_SESSION_BY_ID: &str =
-        include_str!("sql/users_select_with_session_by_id.sql");
     pub const SELECT_ACTIVE_WITH_CREDENTIALS: &str =
         include_str!("sql/users_select_active_with_credentials.sql");
     pub const SELECT_ACTIVE_BY_USERNAME: &str =
@@ -22,14 +19,6 @@ pub mod credentials {
     pub const EXISTS_COUNT_BY_USER: &str = include_str!("sql/credentials_exists_count_by_user.sql");
     pub const DELETE_BY_ID_AND_USER: &str =
         include_str!("sql/credentials_delete_by_id_and_user.sql");
-}
-
-pub mod webauthn_sessions {
-    pub const INSERT: &str = include_str!("sql/webauthn_sessions_insert.sql");
-    pub const DELETE_BY_ID: &str = include_str!("sql/webauthn_sessions_delete_by_id.sql");
-    pub const DELETE_BY_USER_AND_PURPOSE: &str =
-        include_str!("sql/webauthn_sessions_delete_by_user_and_purpose.sql");
-    pub const DELETE_EXPIRED: &str = include_str!("sql/webauthn_sessions_delete_expired.sql");
 }
 
 pub mod recovery_codes {
@@ -50,6 +39,8 @@ pub mod oauth_clients {
     pub const UPSERT_SEED: &str = include_str!("sql/oauth_clients_upsert_seed.sql");
     pub const SELECT_BY_ID: &str = include_str!("sql/oauth_clients_select_by_id.sql");
     pub const SELECT_ALL: &str = include_str!("sql/oauth_clients_select_all.sql");
+    pub const SELECT_REFRESH_CONTEXT: &str =
+        include_str!("sql/oauth_clients_select_refresh_context.sql");
     pub const UPDATE: &str = include_str!("sql/oauth_clients_update.sql");
     pub const DELETE: &str = include_str!("sql/oauth_clients_delete.sql");
 }

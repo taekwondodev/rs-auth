@@ -1,6 +1,7 @@
+use std::future::Future;
+
 use chrono::{DateTime, Utc};
 use domain_shared::UserId;
-use std::future::Future;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
@@ -9,30 +10,25 @@ use crate::{
     error::DomainError,
     model::{
         AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, Credential, NewOAuthClient,
-        OAuthClient, OAuthClientPatch, PublicJwk, RegistrationOutcome, SessionAudience, SigningAlg,
-        User, WebAuthnSession,
+        OAuthClient, OAuthClientPatch, OAuthRefreshContext, PublicJwk, RegistrationOutcome,
+        SessionAudience, SigningAlg, User, WebAuthnChallenge,
     },
     recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState},
     security_audit::ClientContext,
 };
 
-pub trait AuthRepository: Send + Sync {
+/// Durable user, passkey credential, and recovery-code persistence (PostgreSQL).
+pub trait UserStore: Send + Sync {
     fn create_user(
         &self,
         username: &str,
     ) -> impl Future<Output = Result<RegistrationOutcome, DomainError>> + Send;
-    fn get_user_and_session(
+
+    fn get_user_by_id(
         &self,
-        session_id: Uuid,
-        username: &str,
-        purpose: &str,
-    ) -> impl Future<Output = Result<(User, WebAuthnSession), DomainError>> + Send;
-    fn get_user_and_session_by_id(
-        &self,
-        session_id: Uuid,
         user_id: UserId,
-        purpose: &str,
-    ) -> impl Future<Output = Result<(User, WebAuthnSession), DomainError>> + Send;
+    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+
     fn get_active_user_with_credential(
         &self,
         username: &str,
@@ -46,36 +42,37 @@ pub trait AuthRepository: Send + Sync {
         &self,
         username: &str,
     ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+
+    fn set_user_active(
+        &self,
+        user_id: UserId,
+        is_active: bool,
+    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+
     fn list_credentials(
         &self,
         user_id: UserId,
     ) -> impl Future<Output = Result<Vec<Credential>, DomainError>> + Send;
+
     fn store_credential(
         &self,
         user_id: UserId,
         passkey: &Passkey,
         name: Option<&str>,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     fn remove_credential(
         &self,
         user_id: UserId,
         cred_id: &[u8],
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
-    fn create_webauthn_session(
-        &self,
-        user_id: UserId,
-        data: serde_json::Value,
-        purpose: &str,
-    ) -> impl Future<Output = Result<Uuid, DomainError>> + Send;
-    fn delete_webauthn_session(
-        &self,
-        id: Uuid,
-    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     fn update_credential(
         &self,
         cred_id: &[u8],
         new_counter: u32,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     fn complete_registration(
         &self,
         user_id: UserId,
@@ -84,14 +81,8 @@ pub trait AuthRepository: Send + Sync {
         name: Option<&str>,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
-    // ---------------------------------------------------------------------
-    // Recovery codes (ADR: account recovery via recovery codes)
-    // ---------------------------------------------------------------------
-
     /// Replaces the user's recovery-code batch: deletes any existing batch and
-    /// inserts `codes` as the new one. Used by both first generation and
-    /// rotation — rotation in the service layer first checks the cooldown, so
-    /// calling this unconditionally here is safe (the old batch is dropped).
+    /// inserts `codes` as the new one.
     fn replace_recovery_batch(
         &self,
         user_id: UserId,
@@ -100,18 +91,13 @@ pub trait AuthRepository: Send + Sync {
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Fetches the user's recovery-code records and lockout state together.
-    /// Returns `None` if the user has no batch stored (or the user does not
-    /// exist) — the service maps that to `NotFound`/`Unauthorized` as context
-    /// requires.
     fn get_recovery_state(
         &self,
         user_id: UserId,
     ) -> impl Future<Output = Result<Option<RecoveryState>, DomainError>> + Send;
 
     /// Completes a recovery atomically: enrolls the fresh passkey, invalidates
-    /// the user's entire recovery-code batch (every remaining code is consumed),
-    /// and resets the recovery state to a clean slate (no lockout, no rotation
-    /// cooldown). All in one transaction so a code can never be "half used".
+    /// the user's entire recovery-code batch, and resets the recovery state.
     fn complete_recovery(
         &self,
         user_id: UserId,
@@ -120,19 +106,16 @@ pub trait AuthRepository: Send + Sync {
         name: Option<&str>,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
-    /// Persists the user's recovery lockout state (attempt counter + cooldown
-    /// deadline). Lives in Postgres so a server restart cannot silently reset
-    /// the anti-brute-force protection.
+    /// Persists the user's recovery lockout state (attempt counter + cooldown deadline).
     fn set_recovery_lockout(
         &self,
         user_id: UserId,
         lockout: &RecoveryLockout,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
+}
 
-    // ---------------------------------------------------------------------
-    // OAuth client registry, per-app access, user status, and Admin API keys
-    // ---------------------------------------------------------------------
-
+/// Registered OAuth 2.1 clients and per-application user access grants (PostgreSQL).
+pub trait OAuthClientStore: Send + Sync {
     fn create_oauth_client(
         &self,
         client: &NewOAuthClient,
@@ -181,17 +164,17 @@ pub trait AuthRepository: Send + Sync {
         client_id: &str,
     ) -> impl Future<Output = Result<bool, DomainError>> + Send;
 
-    fn get_user_by_id(
+    /// Single-query hot-path snapshot loading `oauth_clients`, `users`, and
+    /// `user_app_access` in one indexed PostgreSQL round-trip for OAuth refresh.
+    fn get_oauth_refresh_context(
         &self,
+        client_id: &str,
         user_id: UserId,
-    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
+    ) -> impl Future<Output = Result<Option<OAuthRefreshContext>, DomainError>> + Send;
+}
 
-    fn set_user_active(
-        &self,
-        user_id: UserId,
-        is_active: bool,
-    ) -> impl Future<Output = Result<Option<User>, DomainError>> + Send;
-
+/// Private Admin API key persistence (PostgreSQL).
+pub trait AdminKeyStore: Send + Sync {
     fn get_admin_api_key_by_hash(
         &self,
         key_hash: &[u8],
@@ -205,56 +188,60 @@ pub trait AuthRepository: Send + Sync {
     ) -> impl Future<Output = Result<AdminApiKey, DomainError>> + Send;
 }
 
-pub trait JwtService: Send + Sync {
-    fn generate_token_pair(&self, user_id: UserId, username: &str) -> TokenPair;
+/// Composite supertrait for the durable auth repository (`UserStore` +
+/// `OAuthClientStore` + `AdminKeyStore`).
+pub trait AuthRepository: UserStore + OAuthClientStore + AdminKeyStore {}
 
-    fn generate_token_pair_with_family(
-        &self,
-        user_id: UserId,
-        username: &str,
-        family_id: &str,
-    ) -> TokenPair;
+impl<T> AuthRepository for T where T: UserStore + OAuthClientStore + AdminKeyStore {}
+
+/// Pure, synchronous, stateless JWT signing and verification key ring.
+/// Zero I/O — implemented directly by `infra_jwt::JwtCrypto`.
+pub trait TokenSigner: Send + Sync {
+    /// Mints a central SSO access + refresh token pair. When `family_id` is
+    /// `None`, a new session family is generated.
+    fn mint_sso_pair(&self, user_id: UserId, username: &str, family_id: Option<&str>) -> TokenPair;
 
     /// Mints client-bound OAuth 2.1 / OIDC `access_token` (`aud = client_id`,
-    /// signed per `params.signing_alg`), OIDC `id_token`, and client-bound
-    /// `refresh_token` belonging to `params.family_id`.
-    fn generate_oauth_tokens(
+    /// `typ: "at+jwt"`), OIDC `id_token`, and client-bound `refresh_token`.
+    fn mint_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
     ) -> Result<OAuthTokenSet, DomainError>;
 
-    fn validate_refresh(
+    /// Verifies a central SSO access token (`EdDSA`, `typ: "JWT"`, `iss`,
+    /// `aud`, `exp`) using pure CPU cryptography (zero I/O).
+    fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError>;
+
+    /// Decodes a refresh token verifying `(kid, HS256)` signature, `iss`, and
+    /// optionally `exp` without pinning `aud`, so callers enforce audience
+    /// binding and trigger family reuse detection on cross-audience misuse.
+    fn decode_refresh(
         &self,
         token: &str,
-        client: &ClientContext,
-    ) -> impl Future<Output = Result<RefreshTokenClaims, DomainError>> + Send;
+        validate_exp: bool,
+    ) -> Result<RefreshTokenClaims, DomainError>;
 
-    /// Validates an OAuth client's refresh token, enforcing `(UserId, client_id)`
-    /// binding and `Reuse detection` (`revoke_family` on missing session or
-    /// mismatched `client_id`/`UserId`).
-    fn validate_oauth_refresh(
-        &self,
-        token: &str,
-        client_id: &str,
-        client: &ClientContext,
-    ) -> impl Future<Output = Result<RefreshTokenClaims, DomainError>> + Send;
-
-    /// Decodes a refresh token verifying signature and issuer (ignoring expiry
-    /// and Redis session state) so `POST /oauth/revoke` can inspect `aud` and
-    /// `family_id` without triggering reuse detection.
-    fn decode_refresh_for_revocation(&self, token: &str)
-    -> Result<RefreshTokenClaims, DomainError>;
-
-    /// Decodes an OIDC `id_token_hint` verifying signature and issuer (ignoring
-    /// expiry per OIDC RP-Initiated Logout 1.0) so `GET /oauth/logout` can
-    /// resolve the client when `client_id` is omitted.
+    /// Decodes an OIDC `id_token_hint` verifying `(kid, alg)` signature and
+    /// `iss` (ignoring expiry per OIDC RP-Initiated Logout 1.0 §2).
     fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError>;
 
-    fn validate_access(
-        &self,
-        token: &str,
-    ) -> impl Future<Output = Result<AccessTokenClaims, DomainError>> + Send;
+    /// Reserved central SSO audience (`JWT_AUDIENCE`). Registered OAuth
+    /// `client_id` values must not collide with this value.
+    fn sso_audience(&self) -> &str;
 
+    /// Public verification keys (active signing keys plus retained previous
+    /// keys) published at `GET /.well-known/jwks.json`.
+    fn public_jwks(&self) -> &[PublicJwk];
+
+    /// Asymmetric signing algorithms currently active for minting new tokens,
+    /// advertised in `GET /.well-known/openid-configuration`.
+    fn supported_signing_algs(&self) -> &[SigningAlg];
+}
+
+/// Async ephemeral TTL state store (Redis). Single owner of all short-lived
+/// state: refresh sessions/families, OAuth authorization codes, and WebAuthn
+/// ceremony challenges.
+pub trait SessionStore: Send + Sync {
     fn store_session(
         &self,
         user_id: UserId,
@@ -264,19 +251,28 @@ pub trait JwtService: Send + Sync {
         exp: i64,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
+    /// Verifies that `params.jti` is the active head of `params.family_id`
+    /// bound to `(params.user_id, params.audience)` and not superseded by
+    /// `user_revoked_before`, without rotating it (used by `GET /oauth/authorize`,
+    /// `POST /v1/auth/logout`, and `GET /oauth/logout`). On mismatch or missing
+    /// session, triggers `Reuse detection` (`revoke_family`) and returns
+    /// `Unauthorized`.
+    fn verify_session_binding(
+        &self,
+        params: &VerifySessionParams<'_>,
+        client: &ClientContext,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     /// Atomically verifies that `params.old_jti` is the current head of
     /// `params.family_id` bound to `(params.user_id, params.audience)` (and not
     /// superseded by `user_revoked_before` or `family_revoked`) and rotates it
-    /// to `params.new_jti` without removing `family_id` from
-    /// `user_families:{user_id}`. On any mismatch or concurrent replay,
-    /// atomically revokes the entire `Family` and returns `Unauthorized`.
+    /// to `params.new_jti`. On any mismatch or concurrent replay, atomically
+    /// revokes the entire `Family` and returns `Unauthorized`.
     fn rotate_session(
         &self,
         params: &RotateSessionParams<'_>,
         client: &ClientContext,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
-
-    fn validate_session(&self, jti: &str) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     fn revoke_session(
         &self,
@@ -319,30 +315,31 @@ pub trait JwtService: Send + Sync {
 
     /// Atomically consumes a pending authorization code, recording `family_id`
     /// on its replay tombstone so any subsequent presentation returns
-    /// `AuthCodeConsumeOutcome::Replayed`. Rejects codes issued at or before
-    /// `user_revoked_before:{user_id}`.
+    /// `AuthCodeConsumeOutcome::Replayed`.
     fn consume_authorization_code(
         &self,
         code_hash: &str,
         family_id: &str,
     ) -> impl Future<Output = Result<AuthCodeConsumeOutcome, DomainError>> + Send;
 
-    /// Reserved central SSO audience (`JWT_AUDIENCE`). Registered OAuth
-    /// `client_id` values must not collide with this value.
-    fn sso_audience(&self) -> &str;
+    /// Persists an ephemeral single-use WebAuthn ceremony challenge with
+    /// `ttl_secs` expiration (60s).
+    fn store_webauthn_challenge(
+        &self,
+        session_id: Uuid,
+        challenge: &WebAuthnChallenge,
+        ttl_secs: u64,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
-    /// Public verification keys (active signing keys plus any retained previous
-    /// keys) published at `GET /.well-known/jwks.json`.
-    fn public_jwks(&self) -> &[PublicJwk];
-
-    /// Asymmetric signing algorithms currently active for minting new tokens,
-    /// advertised in `GET /.well-known/openid-configuration`.
-    fn supported_signing_algs(&self) -> &[SigningAlg];
+    /// Atomically retrieves and removes a single-use WebAuthn ceremony
+    /// challenge (`GETDEL`), returning `None` if missing or expired.
+    fn consume_webauthn_challenge(
+        &self,
+        session_id: Uuid,
+    ) -> impl Future<Output = Result<Option<WebAuthnChallenge>, DomainError>> + Send;
 }
 
-/// Pure data — the pair of tokens produced by a login/refresh. Owned by
-/// `domain` because `AuthService` constructs `TokenResult` directly from it;
-/// the actual JWT encoding happens inside `infra_jwt::Jwt::generate_token_pair*`.
+/// Pure data — the pair of tokens produced by a login/refresh.
 #[derive(Debug)]
 pub struct TokenPair {
     pub access_token: String,
@@ -350,6 +347,15 @@ pub struct TokenPair {
     pub refresh_jti: String,
     pub refresh_family_id: String,
     pub refresh_exp: i64,
+}
+
+/// Parameters for non-rotating refresh session binding verification in Redis.
+#[derive(Debug, Clone, Copy)]
+pub struct VerifySessionParams<'a> {
+    pub user_id: UserId,
+    pub jti: &'a str,
+    pub family_id: &'a str,
+    pub audience: SessionAudience<'a>,
 }
 
 /// Parameters for atomic compare-and-rotate session rotation in Redis.
@@ -375,7 +381,7 @@ pub struct OAuthTokenParams<'a> {
 }
 
 /// Pure data — access token, OIDC ID token, and client-bound refresh token
-/// minted by `JwtService::generate_oauth_tokens`.
+/// minted by `TokenSigner::mint_oauth_tokens`.
 #[derive(Debug)]
 pub struct OAuthTokenSet {
     pub access_token: String,

@@ -29,6 +29,7 @@ utoipa = { workspace = true, optional = true }
 utoipa-swagger-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
+domain-auth = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true }
 webauthn-rs = { workspace = true }
 

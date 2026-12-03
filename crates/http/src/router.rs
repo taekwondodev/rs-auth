@@ -2,7 +2,7 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
 };
-use domain_auth::{AuthRepository, JwtService};
+use domain_auth::{AuthRepository, SessionStore, TokenSigner};
 use tower::ServiceBuilder;
 #[cfg(feature = "openapi")]
 use utoipa::OpenApi;
@@ -78,10 +78,11 @@ use crate::{
 )]
 struct ApiDoc;
 
-pub fn create_router<R, J>(state: AppState<R, J>) -> axum::Router
+pub fn create_router<R, T, S>(state: AppState<R, T, S>) -> axum::Router
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let ui_csp = ui_security::build_ui_csp(&state.ui_branding);
     let ui_router = axum::Router::new()
@@ -157,10 +158,11 @@ where
 /// No `PrometheusMetricLayer` here: that would make `/metrics` scrape requests
 /// show up in `/metrics`'s own output. `/v1/admin/*` gets an explicit body limit
 /// while `/healthz` and `/metrics` remain bodyless and unauthenticated.
-pub fn create_internal_router<R, J>(state: AppState<R, J>) -> axum::Router
+pub fn create_internal_router<R, T, S>(state: AppState<R, T, S>) -> axum::Router
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let admin_router = axum::Router::new()
         .route(

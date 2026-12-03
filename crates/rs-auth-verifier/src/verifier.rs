@@ -147,7 +147,7 @@ impl VerifierConfig {
 
 #[derive(Default)]
 struct CacheState {
-    keys: HashMap<String, DecodingKey>,
+    keys: HashMap<String, Arc<DecodingKey>>,
     fetched_at: Option<u64>,
     last_refresh_attempt: Option<u64>,
     last_fetch_failure: Option<(u64, String)>,
@@ -198,6 +198,7 @@ struct RawAccessClaims {
 /// unknown-`kid` reloading.
 pub struct JwksVerifier<F, C = SystemClock> {
     config: VerifierConfig,
+    validation: Validation,
     fetcher: F,
     clock: C,
     cache: RwLock<CacheState>,
@@ -226,8 +227,20 @@ where
     C: Clock,
 {
     pub fn with_fetcher_and_clock(config: VerifierConfig, fetcher: F, clock: C) -> Self {
+        // Pin algorithm to EdDSA strictly; `iss`, `aud`, `exp`, and `nbf` are
+        // validated explicitly in `decode_and_validate` so `exp` uses our
+        // injected `Clock` deterministically and each rejection maps to an
+        // exact `VerifierError` variant. Pre-built once to avoid per-request
+        // `HashSet` allocations in `Validation::new`.
+        let mut validation = Validation::new(Algorithm::EdDSA);
+        validation.validate_exp = false;
+        validation.validate_nbf = false;
+        validation.validate_aud = false;
+        validation.required_spec_claims.clear();
+
         Self {
             config,
+            validation,
             fetcher,
             clock,
             cache: RwLock::new(CacheState::default()),
@@ -284,7 +297,7 @@ where
             .any(|expected| normalized.eq_ignore_ascii_case(expected))
     }
 
-    async fn resolve_key(&self, kid: &str) -> Result<DecodingKey, VerifierError> {
+    async fn resolve_key(&self, kid: &str) -> Result<Arc<DecodingKey>, VerifierError> {
         let now = self.clock.now_unix_secs();
 
         // Fast path: cache is fresh and contains the key, or a cold/stale fetch
@@ -297,7 +310,7 @@ where
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let fresh = state.is_fresh(now, self.config.cache_ttl);
             if fresh && let Some(key) = state.keys.get(kid) {
-                return Ok(key.clone());
+                return Ok(Arc::clone(key));
             }
             if !fresh
                 && let Some(reason) =
@@ -325,7 +338,7 @@ where
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let fresh = state.is_fresh(now, self.config.cache_ttl);
                 if fresh && let Some(key) = state.keys.get(kid) {
-                    return Ok(key.clone());
+                    return Ok(Arc::clone(key));
                 }
                 if !fresh
                     && let Some(reason) =
@@ -348,7 +361,7 @@ where
         state
             .keys
             .get(kid)
-            .cloned()
+            .map(Arc::clone)
             .ok_or(VerifierError::UnknownKeyId)
     }
 
@@ -401,26 +414,17 @@ where
         token: &str,
         decoding_key: &DecodingKey,
     ) -> Result<VerifiedClaims, VerifierError> {
-        // Pin algorithm to EdDSA strictly; validate `iss`, `aud`, and `exp`
-        // explicitly below so `exp` uses our injected `Clock` deterministically
-        // and each rejection maps to an exact `VerifierError` variant.
-        let mut validation = Validation::new(Algorithm::EdDSA);
-        validation.validate_exp = false;
-        validation.validate_nbf = false;
-        validation.validate_aud = false;
-        validation.required_spec_claims.clear();
-
         let token_data =
-            decode::<RawAccessClaims>(token, decoding_key, &validation).map_err(|err| match err
-                .kind()
-            {
-                ErrorKind::InvalidSignature => VerifierError::InvalidSignature,
-                ErrorKind::InvalidToken
-                | ErrorKind::Base64(_)
-                | ErrorKind::Utf8(_)
-                | ErrorKind::Json(_) => VerifierError::MalformedToken,
-                ErrorKind::InvalidAlgorithm => VerifierError::UnsupportedAlgorithm,
-                _ => VerifierError::InvalidClaims,
+            decode::<RawAccessClaims>(token, decoding_key, &self.validation).map_err(|err| {
+                match err.kind() {
+                    ErrorKind::InvalidSignature => VerifierError::InvalidSignature,
+                    ErrorKind::InvalidToken
+                    | ErrorKind::Base64(_)
+                    | ErrorKind::Utf8(_)
+                    | ErrorKind::Json(_) => VerifierError::MalformedToken,
+                    ErrorKind::InvalidAlgorithm => VerifierError::UnsupportedAlgorithm,
+                    _ => VerifierError::InvalidClaims,
+                }
             })?;
 
         let raw = token_data.claims;

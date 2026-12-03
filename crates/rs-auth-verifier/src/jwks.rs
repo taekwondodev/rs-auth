@@ -73,7 +73,7 @@ impl<F: JwksFetcher> JwksFetcher for Arc<F> {
 /// trusted.
 pub(crate) fn index_ed25519_keys(
     jwks: &Jwks,
-) -> Result<HashMap<String, DecodingKey>, VerifierError> {
+) -> Result<HashMap<String, Arc<DecodingKey>>, VerifierError> {
     let mut keys = HashMap::with_capacity(jwks.keys.len());
 
     for jwk in &jwks.keys {
@@ -115,7 +115,7 @@ pub(crate) fn index_ed25519_keys(
 
         let decoding_key = DecodingKey::from_ed_components(x)
             .map_err(|e| VerifierError::InvalidJwks(format!("invalid Ed25519 JWK '{kid}': {e}")))?;
-        keys.insert(kid.to_owned(), decoding_key);
+        keys.insert(kid.to_owned(), Arc::new(decoding_key));
     }
 
     Ok(keys)

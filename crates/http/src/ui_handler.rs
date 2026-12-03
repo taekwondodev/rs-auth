@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use domain_auth::{AuthRepository, JwtService};
+use domain_auth::{AuthRepository, SessionStore, TokenSigner};
 use serde::Deserialize;
 
 use crate::{config::UiBrandingConfig, state::AppState};
@@ -148,13 +148,14 @@ fn render_shell(
     )
 }
 
-pub async fn login_page<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn login_page<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     query: Result<Query<UiPageQuery>, QueryRejection>,
 ) -> Response
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
@@ -202,13 +203,14 @@ where
     ))
 }
 
-pub async fn register_page<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn register_page<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     query: Result<Query<UiPageQuery>, QueryRejection>,
 ) -> Response
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
@@ -244,13 +246,14 @@ where
     ))
 }
 
-pub async fn recovery_page<R, J>(
-    State(state): State<AppState<R, J>>,
+pub async fn recovery_page<R, T, S>(
+    State(state): State<AppState<R, T, S>>,
     query: Result<Query<UiPageQuery>, QueryRejection>,
 ) -> Response
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let params = query.map_or_else(|_| UiPageQuery::default(), |Query(q)| q);
     let return_to = sanitize_return_to(params.return_to.as_deref());
@@ -290,10 +293,11 @@ where
     ))
 }
 
-pub async fn credentials_page<R, J>(State(state): State<AppState<R, J>>) -> Response
+pub async fn credentials_page<R, T, S>(State(state): State<AppState<R, T, S>>) -> Response
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let body = r#"<div class="section-header">
       <h2 class="page-title">Passkeys &amp; Recovery</h2>
@@ -357,10 +361,11 @@ pub async fn ui_css() -> Response {
         .into_response()
 }
 
-pub async fn theme_css<R, J>(State(state): State<AppState<R, J>>) -> Response
+pub async fn theme_css<R, T, S>(State(state): State<AppState<R, T, S>>) -> Response
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let css = format!(
         ":root{{--ui-primary:{};}}\n",

@@ -1,21 +1,17 @@
 //! HTTP integration and OWASP security tests for the private `/v1/admin/*` API
 //! mounted exclusively on `create_internal_router` (`INTERNAL_PORT`).
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use domain_auth::{
-    AccessTokenClaims, AdminApiKey, AuthRepository, AuthService, ClientContext, Credential,
-    DomainError, JwtService, NewOAuthClient, OAuthClient, OAuthClientPatch, RecoveryCodeRecord,
-    RecoveryLockout, RecoveryState, RefreshTokenClaims, RegistrationOutcome, TokenPair, User,
-    UserId, WebAuthnSession, admin_crypto::hash_api_key, admin_scopes,
+    AuthService, OAuthClientStore, User, UserId, UserStore, admin_scopes,
+    test_support::{FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
 use tower::Service;
 use uuid::Uuid;
-use webauthn_rs::prelude::Passkey;
 
 use crate::{
     AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_internal_router,
@@ -26,430 +22,13 @@ const VALID_ADMIN_KEY: &str = "admin-test-key-with-at-least-32-bytes-of-entropy-
 const REVOKED_ADMIN_KEY: &str = "revoked-admin-test-key-with-at-least-32-bytes-02";
 const READ_ONLY_ADMIN_KEY: &str = "readonly-admin-test-key-with-at-least-32-bytes-03";
 
-#[derive(Default)]
-struct InMemoryRepo {
-    clients: Mutex<HashMap<String, OAuthClient>>,
-    app_access: Mutex<HashSet<(UserId, String)>>,
-    users: Mutex<HashMap<UserId, User>>,
-    admin_keys: Mutex<HashMap<Vec<u8>, AdminApiKey>>,
-}
-
-impl InMemoryRepo {
-    fn seeded(user_id: UserId) -> Self {
-        let repo = Self::default();
-        let now = Utc::now();
-        repo.users.lock().unwrap().insert(
-            user_id,
-            User {
-                id: user_id,
-                username: "alice".into(),
-                status: "active".into(),
-                created_at: now,
-                updated_at: now,
-                is_active: true,
-            },
-        );
-        repo.insert_key(VALID_ADMIN_KEY, &[admin_scopes::ALL], None);
-        repo.insert_key(REVOKED_ADMIN_KEY, &[admin_scopes::ALL], Some(now));
-        repo.insert_key(READ_ONLY_ADMIN_KEY, &[admin_scopes::CLIENTS_READ], None);
-        repo
-    }
-
-    fn insert_key(&self, raw: &str, scopes: &[&str], revoked_at: Option<DateTime<Utc>>) {
-        let hash = hash_api_key(raw);
-        self.admin_keys.lock().unwrap().insert(
-            hash.clone(),
-            AdminApiKey {
-                id: Uuid::new_v4(),
-                name: "test".into(),
-                key_hash: hash,
-                scopes: scopes.iter().map(|s| (*s).into()).collect(),
-                revoked_at,
-                created_at: Utc::now(),
-            },
-        );
-    }
-}
-
-impl AuthRepository for InMemoryRepo {
-    async fn create_user(&self, _username: &str) -> Result<RegistrationOutcome, DomainError> {
-        unimplemented!()
-    }
-    async fn get_user_and_session(
-        &self,
-        _session_id: Uuid,
-        _username: &str,
-        _purpose: &str,
-    ) -> Result<(User, WebAuthnSession), DomainError> {
-        unimplemented!()
-    }
-    async fn get_user_and_session_by_id(
-        &self,
-        _session_id: Uuid,
-        _user_id: UserId,
-        _purpose: &str,
-    ) -> Result<(User, WebAuthnSession), DomainError> {
-        unimplemented!()
-    }
-    async fn get_active_user_with_credential(
-        &self,
-        _username: &str,
-    ) -> Result<(User, Vec<Passkey>), DomainError> {
-        unimplemented!()
-    }
-    async fn get_active_user_by_username(
-        &self,
-        _username: &str,
-    ) -> Result<Option<User>, DomainError> {
-        unimplemented!()
-    }
-    async fn list_credentials(&self, _user_id: UserId) -> Result<Vec<Credential>, DomainError> {
-        unimplemented!()
-    }
-    async fn store_credential(
-        &self,
-        _user_id: UserId,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn remove_credential(
-        &self,
-        _user_id: UserId,
-        _cred_id: &[u8],
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn create_webauthn_session(
-        &self,
-        _user_id: UserId,
-        _data: serde_json::Value,
-        _purpose: &str,
-    ) -> Result<Uuid, DomainError> {
-        unimplemented!()
-    }
-    async fn delete_webauthn_session(&self, _id: Uuid) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn update_credential(
-        &self,
-        _cred_id: &[u8],
-        _new_counter: u32,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn complete_registration(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn replace_recovery_batch(
-        &self,
-        _user_id: UserId,
-        _codes: &[RecoveryCodeRecord],
-        _last_rotated_at: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn get_recovery_state(
-        &self,
-        _user_id: UserId,
-    ) -> Result<Option<RecoveryState>, DomainError> {
-        unimplemented!()
-    }
-    async fn complete_recovery(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _passkey: &Passkey,
-        _name: Option<&str>,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-    async fn set_recovery_lockout(
-        &self,
-        _user_id: UserId,
-        _lockout: &RecoveryLockout,
-    ) -> Result<(), DomainError> {
-        unimplemented!()
-    }
-
-    async fn create_oauth_client(
-        &self,
-        new_client: &NewOAuthClient,
-    ) -> Result<OAuthClient, DomainError> {
-        let mut guard = self.clients.lock().unwrap();
-        if guard.contains_key(&new_client.client_id) {
-            return Err(DomainError::Conflict("OAuth client already exists"));
-        }
-        let now = Utc::now();
-        let client = OAuthClient {
-            client_id: new_client.client_id.clone(),
-            name: new_client.name.clone(),
-            redirect_uris: new_client.redirect_uris.clone(),
-            post_logout_redirect_uris: new_client.post_logout_redirect_uris.clone(),
-            access_mode: new_client.access_mode,
-            client_type: new_client.client_type,
-            signing_alg: new_client.signing_alg,
-            client_secret_hash: new_client.client_secret_hash.clone(),
-            created_at: now,
-            updated_at: now,
-        };
-        guard.insert(client.client_id.clone(), client.clone());
-        Ok(client)
-    }
-
-    async fn upsert_seed_oauth_client(
-        &self,
-        new_client: &NewOAuthClient,
-    ) -> Result<OAuthClient, DomainError> {
-        self.create_oauth_client(new_client).await
-    }
-
-    async fn get_oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>, DomainError> {
-        Ok(self.clients.lock().unwrap().get(client_id).cloned())
-    }
-
-    async fn list_oauth_clients(&self) -> Result<Vec<OAuthClient>, DomainError> {
-        Ok(self.clients.lock().unwrap().values().cloned().collect())
-    }
-
-    async fn update_oauth_client(
-        &self,
-        client_id: &str,
-        patch: &OAuthClientPatch,
-    ) -> Result<Option<OAuthClient>, DomainError> {
-        let mut guard = self.clients.lock().unwrap();
-        let Some(entry) = guard.get_mut(client_id) else {
-            return Ok(None);
-        };
-        if let Some(name) = &patch.name {
-            entry.name = name.clone();
-        }
-        if let Some(uris) = &patch.redirect_uris {
-            entry.redirect_uris = uris.clone();
-        }
-        if let Some(uris) = &patch.post_logout_redirect_uris {
-            entry.post_logout_redirect_uris = uris.clone();
-        }
-        if let Some(mode) = patch.access_mode {
-            entry.access_mode = mode;
-        }
-        if let Some(alg) = patch.signing_alg {
-            entry.signing_alg = alg;
-        }
-        entry.updated_at = Utc::now();
-        Ok(Some(entry.clone()))
-    }
-
-    async fn delete_oauth_client(&self, client_id: &str) -> Result<bool, DomainError> {
-        Ok(self.clients.lock().unwrap().remove(client_id).is_some())
-    }
-
-    async fn grant_user_app_access(
-        &self,
-        user_id: UserId,
-        client_id: &str,
-    ) -> Result<(), DomainError> {
-        self.app_access
-            .lock()
-            .unwrap()
-            .insert((user_id, client_id.to_owned()));
-        Ok(())
-    }
-
-    async fn revoke_user_app_access(
-        &self,
-        user_id: UserId,
-        client_id: &str,
-    ) -> Result<(), DomainError> {
-        self.app_access
-            .lock()
-            .unwrap()
-            .remove(&(user_id, client_id.to_owned()));
-        Ok(())
-    }
-
-    async fn has_user_app_access(
-        &self,
-        user_id: UserId,
-        client_id: &str,
-    ) -> Result<bool, DomainError> {
-        Ok(self
-            .app_access
-            .lock()
-            .unwrap()
-            .contains(&(user_id, client_id.to_owned())))
-    }
-
-    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
-        Ok(self.users.lock().unwrap().get(&user_id).cloned())
-    }
-
-    async fn set_user_active(
-        &self,
-        user_id: UserId,
-        is_active: bool,
-    ) -> Result<Option<User>, DomainError> {
-        let mut guard = self.users.lock().unwrap();
-        let Some(user) = guard.get_mut(&user_id) else {
-            return Ok(None);
-        };
-        user.is_active = is_active;
-        Ok(Some(user.clone()))
-    }
-
-    async fn get_admin_api_key_by_hash(
-        &self,
-        key_hash: &[u8],
-    ) -> Result<Option<AdminApiKey>, DomainError> {
-        Ok(self.admin_keys.lock().unwrap().get(key_hash).cloned())
-    }
-
-    async fn upsert_bootstrap_admin_key(
-        &self,
-        _name: &str,
-        _key_hash: &[u8],
-        _scopes: &[String],
-    ) -> Result<AdminApiKey, DomainError> {
-        unimplemented!()
-    }
-}
-
-#[derive(Default)]
-struct RecordingJwt {
-    revoked_users: Mutex<Vec<UserId>>,
-}
-
-impl JwtService for RecordingJwt {
-    fn generate_token_pair(&self, _user_id: UserId, _username: &str) -> TokenPair {
-        unimplemented!()
-    }
-    fn generate_token_pair_with_family(
-        &self,
-        _user_id: UserId,
-        _username: &str,
-        _family_id: &str,
-    ) -> TokenPair {
-        unimplemented!()
-    }
-    fn generate_oauth_tokens(
-        &self,
-        _params: &domain_auth::OAuthTokenParams<'_>,
-    ) -> Result<domain_auth::OAuthTokenSet, DomainError> {
-        unimplemented!()
-    }
-    async fn validate_refresh(
-        &self,
-        _token: &str,
-        _client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        Err(DomainError::Unauthorized("Invalid token"))
-    }
-    async fn validate_oauth_refresh(
-        &self,
-        _token: &str,
-        _client_id: &str,
-        _client: &ClientContext,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        Err(DomainError::Unauthorized("Invalid token"))
-    }
-    fn decode_refresh_for_revocation(
-        &self,
-        _token: &str,
-    ) -> Result<RefreshTokenClaims, DomainError> {
-        Err(DomainError::Unauthorized("Invalid token"))
-    }
-    fn decode_id_token_hint(
-        &self,
-        _token: &str,
-    ) -> Result<domain_auth::IdTokenClaims, DomainError> {
-        Err(DomainError::Unauthorized("Invalid token"))
-    }
-    async fn validate_access(&self, _token: &str) -> Result<AccessTokenClaims, DomainError> {
-        Err(DomainError::Unauthorized("Invalid token"))
-    }
-    async fn store_session(
-        &self,
-        _user_id: UserId,
-        _jti: &str,
-        _family_id: &str,
-        _audience: domain_auth::SessionAudience<'_>,
-        _exp: i64,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn rotate_session(
-        &self,
-        _params: &domain_auth::RotateSessionParams<'_>,
-        _client: &ClientContext,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn validate_session(&self, _jti: &str) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn revoke_session(
-        &self,
-        _user_id: UserId,
-        _jti: &str,
-        _family_id: &str,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn revoke_family(&self, _user_id: UserId, _family_id: &str) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn revoke_oauth_family(
-        &self,
-        _user_id: UserId,
-        _family_id: &str,
-        _client_id: &str,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn revoke_user_sessions(&self, user_id: UserId) -> Result<(), DomainError> {
-        self.revoked_users.lock().unwrap().push(user_id);
-        Ok(())
-    }
-    async fn store_authorization_code(
-        &self,
-        _code_hash: &str,
-        _record: &domain_auth::AuthorizationCodeRecord,
-        _ttl_secs: u64,
-    ) -> Result<(), DomainError> {
-        Ok(())
-    }
-    async fn consume_authorization_code(
-        &self,
-        _code_hash: &str,
-        _family_id: &str,
-    ) -> Result<domain_auth::AuthCodeConsumeOutcome, DomainError> {
-        Ok(domain_auth::AuthCodeConsumeOutcome::NotFound)
-    }
-    fn sso_audience(&self) -> &str {
-        "https://api.example.com"
-    }
-    fn public_jwks(&self) -> &[domain_auth::PublicJwk] {
-        &[]
-    }
-    fn supported_signing_algs(&self) -> &[domain_auth::SigningAlg] {
-        &[]
-    }
-}
-
 fn build_routers(
     user_id: UserId,
 ) -> (
     axum::Router,
     axum::Router,
     Arc<InMemoryRepo>,
-    Arc<RecordingJwt>,
+    Arc<InMemorySessionStore>,
 ) {
     let auth_host =
         Arc::new(AuthHostConfig::new("https://auth.example.com", "auth.example.com").unwrap());
@@ -458,27 +37,42 @@ fn build_routers(
         .rp_name("rs-server")
         .build()
         .unwrap();
-    let repo = Arc::new(InMemoryRepo::seeded(user_id));
-    let jwt = Arc::new(RecordingJwt::default());
+    let repo = Arc::new(InMemoryRepo::default());
+    let now = Utc::now();
+    repo.insert_user(User {
+        id: user_id,
+        username: "alice".into(),
+        status: "active".into(),
+        created_at: now,
+        updated_at: now,
+        is_active: true,
+    });
+    repo.insert_admin_key(VALID_ADMIN_KEY, &[admin_scopes::ALL], false);
+    repo.insert_admin_key(REVOKED_ADMIN_KEY, &[admin_scopes::ALL], true);
+    repo.insert_admin_key(READ_ONLY_ADMIN_KEY, &[admin_scopes::CLIENTS_READ], false);
+
+    let signer = Arc::new(FakeTokenSigner::default());
+    let sessions = Arc::new(InMemorySessionStore::default());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
-        Arc::clone(&jwt),
+        Arc::clone(&signer),
+        Arc::clone(&sessions),
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
 
-    let state = AppState {
+    let state = AppState::new(
         auth_service,
-        jwt_service: Arc::clone(&jwt),
+        signer,
         cookie_service,
         auth_host,
-        ui_branding: Arc::new(UiBrandingConfig::default()),
-        health_indicators: Vec::new(),
-    };
+        Arc::new(UiBrandingConfig::default()),
+        Vec::new(),
+    );
 
     let public_router = create_router(state.clone());
     let internal_router = create_internal_router(state);
-    (public_router, internal_router, repo, jwt)
+    (public_router, internal_router, repo, sessions)
 }
 
 async fn send(router: &mut axum::Router, req: Request<Body>) -> axum::response::Response {

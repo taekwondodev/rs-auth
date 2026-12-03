@@ -1,21 +1,24 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
-use domain_auth::{AccessTokenClaims, AuthRepository, ClientContext, JwtService, SecurityEvent};
+use domain_auth::{
+    AccessTokenClaims, AuthRepository, ClientContext, SecurityEvent, SessionStore, TokenSigner,
+};
 
 use crate::{error::HttpError, state::AppState};
 
 const UNAUTHORIZED_MESSAGE: &str = "You are unauthorized";
 const BEARER_PREFIX: &str = "Bearer ";
 
-impl<R, J> FromRequestParts<AppState<R, J>> for AccessTokenClaims
+impl<R, T, S> FromRequestParts<AppState<R, T, S>> for AccessTokenClaims
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     type Rejection = HttpError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<R, J>,
+        state: &AppState<R, T, S>,
     ) -> Result<Self, Self::Rejection> {
         let client = ClientContext::from_request_parts(parts, state)
             .await
@@ -24,17 +27,14 @@ where
         let token = extract_bearer_token(parts).inspect_err(|_| {
             SecurityEvent::Unauthorized { client: &client }.emit();
         })?;
-        let claims = state
-            .jwt_service
-            .validate_access(token)
-            .await
-            .inspect_err(|_| {
-                SecurityEvent::TokenRejected {
-                    reason: "invalid or expired access token",
-                    client: &client,
-                }
-                .emit();
-            })?;
+        // Pure synchronous EdDSA verification — zero I/O.
+        let claims = state.token_signer.verify_access(token).inspect_err(|_| {
+            SecurityEvent::TokenRejected {
+                reason: "invalid or expired access token",
+                client: &client,
+            }
+            .emit();
+        })?;
 
         Ok(claims)
     }

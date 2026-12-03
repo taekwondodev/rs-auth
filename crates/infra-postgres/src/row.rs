@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use domain_auth::{
-    AccessMode, AdminApiKey, ClientType, Credential, OAuthClient, RecoveryCodeRecord,
-    RecoveryLockout, RecoveryState, SigningAlg, User, WebAuthnSession,
+    AccessMode, AdminApiKey, ClientType, Credential, OAuthClient, OAuthRefreshContext,
+    RecoveryCodeRecord, RecoveryLockout, RecoveryState, SigningAlg, User,
 };
 use tokio_postgres::Row;
 use uuid::Uuid;
@@ -15,17 +15,6 @@ pub fn user_from_row(row: &Row) -> anyhow::Result<User> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         is_active: row.try_get("is_active")?,
-    })
-}
-
-pub fn webauthn_session_from_row(row: &Row) -> anyhow::Result<WebAuthnSession> {
-    Ok(WebAuthnSession {
-        id: row.try_get("id")?,
-        user_id: row.try_get::<_, Uuid>("user_id")?.into(),
-        data: row.try_get("data")?,
-        purpose: row.try_get("purpose")?,
-        created_at: row.try_get("created_at")?,
-        expires_at: row.try_get("expires_at")?,
     })
 }
 
@@ -83,6 +72,28 @@ pub fn oauth_client_from_row(row: &Row) -> anyhow::Result<OAuthClient> {
         client_secret_hash: row.try_get("client_secret_hash")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
+    })
+}
+
+pub fn oauth_refresh_context_from_row(row: &Row) -> anyhow::Result<OAuthRefreshContext> {
+    let client = oauth_client_from_row(row)?;
+    let user_id: Option<Uuid> = row.try_get("user_id")?;
+    let user = match user_id {
+        Some(id) => Some(User {
+            id: id.into(),
+            username: row.try_get("user_username")?,
+            status: row.try_get("user_status")?,
+            created_at: row.try_get("user_created_at")?,
+            updated_at: row.try_get("user_updated_at")?,
+            is_active: row.try_get("user_is_active")?,
+        }),
+        None => None,
+    };
+    let has_app_access: bool = row.try_get("has_app_access")?;
+    Ok(OAuthRefreshContext {
+        client,
+        user,
+        has_app_access,
     })
 }
 

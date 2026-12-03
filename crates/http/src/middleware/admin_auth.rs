@@ -1,6 +1,7 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
 use domain_auth::{
-    AdminApiKey, AuthRepository, ClientContext, JwtService, SecurityEvent, admin_scopes,
+    AdminApiKey, AuthRepository, ClientContext, SecurityEvent, SessionStore, TokenSigner,
+    admin_scopes,
 };
 
 use crate::{error::HttpError, state::AppState};
@@ -16,62 +17,66 @@ pub struct AdminClientsWrite(pub AdminApiKey);
 /// Authenticated private Admin API caller holding `users:write` (or `*`).
 pub struct AdminUsersWrite(pub AdminApiKey);
 
-impl<R, J> FromRequestParts<AppState<R, J>> for AdminClientsRead
+impl<R, T, S> FromRequestParts<AppState<R, T, S>> for AdminClientsRead
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     type Rejection = HttpError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<R, J>,
+        state: &AppState<R, T, S>,
     ) -> Result<Self, Self::Rejection> {
         let key = authenticate_admin_request(parts, state, admin_scopes::CLIENTS_READ).await?;
         Ok(Self(key))
     }
 }
 
-impl<R, J> FromRequestParts<AppState<R, J>> for AdminClientsWrite
+impl<R, T, S> FromRequestParts<AppState<R, T, S>> for AdminClientsWrite
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     type Rejection = HttpError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<R, J>,
+        state: &AppState<R, T, S>,
     ) -> Result<Self, Self::Rejection> {
         let key = authenticate_admin_request(parts, state, admin_scopes::CLIENTS_WRITE).await?;
         Ok(Self(key))
     }
 }
 
-impl<R, J> FromRequestParts<AppState<R, J>> for AdminUsersWrite
+impl<R, T, S> FromRequestParts<AppState<R, T, S>> for AdminUsersWrite
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     type Rejection = HttpError;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState<R, J>,
+        state: &AppState<R, T, S>,
     ) -> Result<Self, Self::Rejection> {
         let key = authenticate_admin_request(parts, state, admin_scopes::USERS_WRITE).await?;
         Ok(Self(key))
     }
 }
 
-async fn authenticate_admin_request<R, J>(
+async fn authenticate_admin_request<R, T, S>(
     parts: &mut Parts,
-    state: &AppState<R, J>,
+    state: &AppState<R, T, S>,
     required_scope: &str,
 ) -> Result<AdminApiKey, HttpError>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     let client = ClientContext::from_request_parts(parts, state)
         .await

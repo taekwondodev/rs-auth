@@ -1591,6 +1591,7 @@ dependencies = [
  "jsonwebtoken",
  "redis",
  "rs-repository-utils",
+ "serde_json",
  "sha2",
  "tokio",
  "tracing",

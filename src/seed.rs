@@ -4,8 +4,8 @@ use std::fs;
 
 use anyhow::{Context, bail};
 use domain_auth::{
-    AccessMode, AuthRepository, AuthService, ClientType, JwtService, SeedOAuthClientCommand,
-    SigningAlg,
+    AccessMode, AuthRepository, AuthService, ClientType, SeedOAuthClientCommand, SessionStore,
+    SigningAlg, TokenSigner,
 };
 use serde::Deserialize;
 
@@ -150,13 +150,14 @@ pub fn parse_seed_clients(json: &str) -> anyhow::Result<Vec<SeedOAuthClientComma
     Ok(commands)
 }
 
-pub async fn apply_startup_seed<R, J>(
-    auth_service: &AuthService<R, J>,
+pub async fn apply_startup_seed<R, T, S>(
+    auth_service: &AuthService<R, T, S>,
     seed: StartupSeedConfig,
 ) -> anyhow::Result<()>
 where
     R: AuthRepository + 'static,
-    J: JwtService + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
 {
     if seed.is_empty() {
         return Ok(());

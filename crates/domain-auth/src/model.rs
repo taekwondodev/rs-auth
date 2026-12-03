@@ -65,7 +65,7 @@ pub enum PublicJwk {
 }
 
 /// Plain domain entity with no persistence-layer concerns.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,
     pub username: String,
@@ -90,15 +90,12 @@ pub struct Credential {
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
-/// Plain domain entity with no persistence-layer concerns.
+/// Ephemeral single-use WebAuthn ceremony challenge persisted in Redis (60s TTL).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WebAuthnSession {
-    pub id: Uuid,
+pub struct WebAuthnChallenge {
     pub user_id: UserId,
-    pub data: serde_json::Value,
     pub purpose: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub data: serde_json::Value,
 }
 
 /// Controls whether any active user may authenticate to an OAuth client or only
@@ -200,6 +197,15 @@ pub struct NewOAuthClient {
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
     pub client_secret_hash: Option<Vec<u8>>,
+}
+
+/// Combined authorization snapshot for `POST /oauth/token` (`grant_type=refresh_token`),
+/// loaded in a single indexed PostgreSQL query instead of 3 sequential round-trips.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthRefreshContext {
+    pub client: OAuthClient,
+    pub user: Option<User>,
+    pub has_app_access: bool,
 }
 
 /// Partial update payload for `PATCH /v1/admin/clients/{client_id}`.

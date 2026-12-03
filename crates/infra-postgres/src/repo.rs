@@ -6,15 +6,14 @@ use std::pin::Pin;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use domain_auth::{
-    AdminApiKey, AuthRepository, Credential, DomainError, NewOAuthClient, OAuthClient,
-    OAuthClientPatch, RecoveryCodeRecord, RecoveryLockout, RecoveryState, RegistrationOutcome,
-    User, UserId,
+    AdminApiKey, AdminKeyStore, Credential, DomainError, NewOAuthClient, OAuthClient,
+    OAuthClientPatch, OAuthClientStore, OAuthRefreshContext, RecoveryCodeRecord, RecoveryLockout,
+    RecoveryState, RegistrationOutcome, User, UserId, UserStore,
 };
 use rs_repository_utils::{
     BaseRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
     ServiceHealth,
 };
-use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
 use crate::queries::recovery_codes as rc_queries;
@@ -161,7 +160,7 @@ impl HealthIndicator for Repository {
     }
 }
 
-impl AuthRepository for Repository {
+impl UserStore for Repository {
     async fn create_user(&self, username: &str) -> Result<RegistrationOutcome, DomainError> {
         let (conflicted, user): (bool, User) = self
             .base
@@ -187,65 +186,19 @@ impl AuthRepository for Repository {
         Ok(RegistrationOutcome::Created(user))
     }
 
-    async fn get_user_and_session(
-        &self,
-        session_id: Uuid,
-        username: &str,
-        purpose: &str,
-    ) -> Result<(User, domain_auth::WebAuthnSession), DomainError> {
-        let found = self
-            .base
+    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
+        let user_id = user_id.into_inner();
+        self.base
             .execute_with_circuit_breaker("select", "users", |db| async move {
-                let client = db.get().await?;
-
-                let row = client
-                    .query_opt(
-                        queries::users::SELECT_WITH_SESSION,
-                        &[&username, &session_id, &purpose],
-                    )
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::users::SELECT_BY_ID, &[&user_id])
                     .await?;
-
-                let mapped = match row {
-                    Some(r) => Some((row::user_from_row(&r)?, row::webauthn_session_from_row(&r)?)),
-                    None => None,
-                };
+                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
-            .map_err(classify_repo_error)?;
-
-        found.ok_or(DomainError::NotFound("User or session not found"))
-    }
-
-    async fn get_user_and_session_by_id(
-        &self,
-        session_id: Uuid,
-        user_id: UserId,
-        purpose: &str,
-    ) -> Result<(User, domain_auth::WebAuthnSession), DomainError> {
-        let found = self
-            .base
-            .execute_with_circuit_breaker("select", "users", |db| async move {
-                let client = db.get().await?;
-                let user_id = user_id.into_inner();
-
-                let row = client
-                    .query_opt(
-                        queries::users::SELECT_WITH_SESSION_BY_ID,
-                        &[&user_id, &session_id, &purpose],
-                    )
-                    .await?;
-
-                let mapped = match row {
-                    Some(r) => Some((row::user_from_row(&r)?, row::webauthn_session_from_row(&r)?)),
-                    None => None,
-                };
-                Ok::<_, anyhow::Error>(mapped)
-            })
-            .await
-            .map_err(classify_repo_error)?;
-
-        found.ok_or(DomainError::NotFound("User or session not found"))
+            .map_err(classify_repo_error)
     }
 
     async fn get_active_user_with_credential(
@@ -293,6 +246,25 @@ impl AuthRepository for Repository {
                 let client = db.get().await?;
                 let row = client
                     .query_opt(queries::users::SELECT_ACTIVE_BY_USERNAME, &[&username])
+                    .await?;
+                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
+                Ok::<_, anyhow::Error>(mapped)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn set_user_active(
+        &self,
+        user_id: UserId,
+        is_active: bool,
+    ) -> Result<Option<User>, DomainError> {
+        let user_id = user_id.into_inner();
+        self.base
+            .execute_with_circuit_breaker("update", "users", |db| async move {
+                let db_client = db.get().await?;
+                let row = db_client
+                    .query_opt(queries::users::SET_ACTIVE, &[&user_id, &is_active])
                     .await?;
                 let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
@@ -416,54 +388,6 @@ impl AuthRepository for Repository {
         }
     }
 
-    async fn create_webauthn_session(
-        &self,
-        user_id: UserId,
-        data: serde_json::Value,
-        purpose: &str,
-    ) -> Result<Uuid, DomainError> {
-        let user_id = user_id.into_inner();
-        self.base
-            .execute_with_circuit_breaker("insert", "webauthn_sessions", |db| async move {
-                let client = db.get().await?;
-                let expire_at = Utc::now() + chrono::Duration::seconds(60);
-
-                client
-                    .execute(queries::webauthn_sessions::DELETE_EXPIRED, &[])
-                    .await?;
-
-                let row = client
-                    .query_one(
-                        queries::webauthn_sessions::INSERT,
-                        &[&user_id, &data, &purpose, &expire_at],
-                    )
-                    .await?;
-
-                Ok::<_, anyhow::Error>(row.get("id"))
-            })
-            .await
-            .map_err(classify_repo_error)
-    }
-
-    async fn delete_webauthn_session(&self, id: Uuid) -> Result<(), DomainError> {
-        let affected = self
-            .base
-            .execute_with_circuit_breaker("delete", "webauthn_sessions", |db| async move {
-                let client = db.get().await?;
-                let result = client
-                    .execute(queries::webauthn_sessions::DELETE_BY_ID, &[&id])
-                    .await?;
-                Ok::<_, anyhow::Error>(result)
-            })
-            .await
-            .map_err(classify_repo_error)?;
-
-        if affected == 0 {
-            return Err(DomainError::NotFound("Session not found"));
-        }
-        Ok(())
-    }
-
     async fn update_credential(&self, cred_id: &[u8], new_counter: u32) -> Result<(), DomainError> {
         let affected = self
             .base
@@ -509,11 +433,6 @@ impl AuthRepository for Repository {
                     return Ok(false);
                 }
                 Repository::create_credential(&tx, user_id, passkey, name).await?;
-                tx.execute(
-                    queries::webauthn_sessions::DELETE_BY_USER_AND_PURPOSE,
-                    &[&uid, &"registration"],
-                )
-                .await?;
                 tx.commit().await?;
                 Ok::<bool, anyhow::Error>(true)
             })
@@ -676,7 +595,9 @@ impl AuthRepository for Repository {
             .await
             .map_err(classify_repo_error)
     }
+}
 
+impl OAuthClientStore for Repository {
     async fn create_oauth_client(
         &self,
         new_client: &NewOAuthClient,
@@ -875,40 +796,33 @@ impl AuthRepository for Repository {
             .map_err(classify_repo_error)
     }
 
-    async fn get_user_by_id(&self, user_id: UserId) -> Result<Option<User>, DomainError> {
-        let user_id = user_id.into_inner();
-        self.base
-            .execute_with_circuit_breaker("select", "users", |db| async move {
-                let db_client = db.get().await?;
-                let row = db_client
-                    .query_opt(queries::users::SELECT_BY_ID, &[&user_id])
-                    .await?;
-                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
-                Ok::<_, anyhow::Error>(mapped)
-            })
-            .await
-            .map_err(classify_repo_error)
-    }
-
-    async fn set_user_active(
+    async fn get_oauth_refresh_context(
         &self,
+        client_id: &str,
         user_id: UserId,
-        is_active: bool,
-    ) -> Result<Option<User>, DomainError> {
+    ) -> Result<Option<OAuthRefreshContext>, DomainError> {
         let user_id = user_id.into_inner();
         self.base
-            .execute_with_circuit_breaker("update", "users", |db| async move {
+            .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
                 let row = db_client
-                    .query_opt(queries::users::SET_ACTIVE, &[&user_id, &is_active])
+                    .query_opt(
+                        queries::oauth_clients::SELECT_REFRESH_CONTEXT,
+                        &[&client_id, &user_id],
+                    )
                     .await?;
-                let mapped = row.as_ref().map(row::user_from_row).transpose()?;
+                let mapped = row
+                    .as_ref()
+                    .map(row::oauth_refresh_context_from_row)
+                    .transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
             .await
             .map_err(classify_repo_error)
     }
+}
 
+impl AdminKeyStore for Repository {
     async fn get_admin_api_key_by_hash(
         &self,
         key_hash: &[u8],

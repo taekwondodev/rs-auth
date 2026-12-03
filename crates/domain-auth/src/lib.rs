@@ -10,6 +10,9 @@ pub mod security_audit;
 pub mod service;
 pub mod traits;
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_support;
+
 pub use domain_shared::UserId;
 
 pub use claims::{AccessTokenClaims, IdTokenClaims, RefreshTokenClaims};
@@ -26,14 +29,15 @@ pub use dto::{
 pub use error::DomainError;
 pub use model::{
     AccessMode, AdminApiKey, AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientType,
-    Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, PublicJwk, RegistrationOutcome,
-    SessionAudience, SigningAlg, User, WebAuthnSession, admin_scopes,
+    Credential, NewOAuthClient, OAuthClient, OAuthClientPatch, OAuthRefreshContext, PublicJwk,
+    RegistrationOutcome, SessionAudience, SigningAlg, User, WebAuthnChallenge, admin_scopes,
 };
 pub use recovery::{RecoveryCodeRecord, RecoveryLockout, RecoveryState};
 pub use security_audit::{ClientContext, SecurityEvent};
 pub use service::AuthService;
 pub use traits::{
-    AuthRepository, JwtService, OAuthTokenParams, OAuthTokenSet, RotateSessionParams, TokenPair,
+    AdminKeyStore, AuthRepository, OAuthClientStore, OAuthTokenParams, OAuthTokenSet,
+    RotateSessionParams, SessionStore, TokenPair, TokenSigner, UserStore, VerifySessionParams,
 };
 
 #[cfg(test)]
