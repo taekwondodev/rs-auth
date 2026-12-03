@@ -2,6 +2,9 @@
 resolver = "2"
 members = ["crates/domain-shared", "crates/domain-auth", "crates/infra-postgres", "crates/infra-jwt", "crates/infra-backup", "crates/http", "crates/rs-auth-verifier"]
 
+[workspace.package]
+license = "MIT"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_qualifications = "warn"
@@ -98,6 +101,7 @@ rs-auth-verifier = { path = "crates/rs-auth-verifier" }
 name = "rs-auth"
 version = "2.0.0"
 edition = "2024"
+license.workspace = true
 
 [features]
 default = []
