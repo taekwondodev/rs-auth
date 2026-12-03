@@ -1,8 +1,6 @@
 services:
   migrate:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/taekwondodev/rs-auth:${RS_AUTH_TAG:-latest}
     container_name: server_migrate
     command: ["/bin/server", "migrate"]
     env_file:
@@ -13,9 +11,7 @@ services:
     restart: "no"
 
   server:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/taekwondodev/rs-auth:${RS_AUTH_TAG:-latest}
     container_name: server
     ports:
       - "${SERVER_PORT}:${SERVER_PORT}"
@@ -35,9 +31,7 @@ services:
         condition: service_healthy
 
   backup:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/taekwondodev/rs-auth:${RS_AUTH_TAG:-latest}
     container_name: server_backup
     command: ["/bin/server", "backup", "--daemon"]
     env_file:

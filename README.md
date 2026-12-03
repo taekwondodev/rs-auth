@@ -69,12 +69,14 @@ cp .env.example .env
 perl -pi -e "s|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=$(openssl rand -base64 32)|" .env
 perl -pi -e "s|^BACKUP_ENCRYPTION_KEY=.*|BACKUP_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
 echo 'OAUTH_SEED_CLIENTS=[{"client_id":"demo","name":"Demo app","redirect_uris":["http://localhost:3000/callback"]}]' >> .env
-docker compose up -d --build
+docker compose up -d
 
 curl http://localhost:8080/.well-known/openid-configuration
 ```
 
 The last command returns the discovery document once the service is up. Stop it with `docker compose down`.
+
+`compose.yaml` pulls the pre-built image from `ghcr.io/taekwondodev/rs-auth` (set `RS_AUTH_TAG` to pin a specific tag instead of `latest`).
 
 ## Sign in to the demo app
 
