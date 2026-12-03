@@ -1,207 +1,97 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
-  <title id="title">rs-auth: a hand wiping a pair of fogged glasses clean</title>
+  <title id="title">rs-auth: through the fogged lens the person is a blur; through the lens rs-auth wiped clean, you see clearly who is in front of you</title>
+  <!--
+    Story, read left to right: fog (you can't tell who you're dealing with)
+    -> the cloth (rs-auth) wipes the lens -> a sharp identity.
+    Built to read at small sizes (README renders it at 160px, favicons at 32px):
+    few shapes, strong value contrast (light fog vs. dark clear glass, white figure),
+    no detail thinner than ~1/40 of the tile.
+  -->
   <defs>
-    <!-- Icon tile -->
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3a4b8a"/>
-      <stop offset="1" stop-color="#1c2448"/>
+      <stop offset="0" stop-color="#34468a"/>
+      <stop offset="1" stop-color="#161d40"/>
     </linearGradient>
     <filter id="tile-shadow" x="-10%" y="-10%" width="120%" height="125%">
       <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.22"/>
     </filter>
-    <clipPath id="tile-clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
-    <filter id="object-shadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#0b1030" flood-opacity="0.45"/>
+    <filter id="object-shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feDropShadow dx="0" dy="16" stdDeviation="14" flood-color="#080c26" flood-opacity="0.5"/>
     </filter>
 
-    <!-- Frame -->
     <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f08a4b"/>
-      <stop offset="1" stop-color="#c24a1b"/>
+      <stop offset="0" stop-color="#ff9a56"/>
+      <stop offset="1" stop-color="#d9531f"/>
     </linearGradient>
 
-    <!-- Clean glass -->
-    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#dff0ff"/>
-      <stop offset="1" stop-color="#9ccaf0"/>
+    <!-- Clear glass: saturated and dark, so it separates hard from the fog -->
+    <linearGradient id="glass" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#4f9be8"/>
+      <stop offset="1" stop-color="#1e3f8f"/>
     </linearGradient>
-    <clipPath id="lens-left"><rect x="170" y="372" width="320" height="260" rx="110"/></clipPath>
-    <clipPath id="lens-right"><rect x="534" y="372" width="320" height="260" rx="110"/></clipPath>
 
-    <!-- Fog: a cool grey, clearly darker than the white tile -->
+    <!-- Fog: opaque, near-white -->
     <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#c2cad3"/>
-      <stop offset="1" stop-color="#9aa5b1"/>
+      <stop offset="0" stop-color="#f1f4f8"/>
+      <stop offset="1" stop-color="#c3cdda"/>
     </linearGradient>
-    <filter id="fog-texture" x="0" y="0" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="7" result="noise"/>
-      <feColorMatrix in="noise" type="matrix"
-        values="0 0 0 0 0.47  0 0 0 0 0.52  0 0 0 0 0.58  0 0 0 2 -0.8" result="blots"/>
-      <feComposite in="blots" in2="SourceGraphic" operator="in" result="clipped"/>
-      <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="clipped"/></feMerge>
+    <filter id="fog-blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16"/>
     </filter>
-    <filter id="soft-edge"><feGaussianBlur stdDeviation="9"/></filter>
-    <!-- Wiped swath on the right lens: black removes fog -->
-    <mask id="wiped" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-      <rect width="1024" height="1024" fill="#fff"/>
-      <path filter="url(#soft-edge)" fill="#000"
-        d="M520 360 L700 360 C 668 410, 716 450, 676 520 L 650 650 L520 650 Z"/>
-    </mask>
-    <radialGradient id="droplet" cx="0.35" cy="0.35" r="0.65">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#7d8996"/>
-    </radialGradient>
 
-    <!-- Cloth -->
+    <!-- Cloth: the service doing the cleaning -->
     <linearGradient id="cloth" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5fd0c1"/>
-      <stop offset="1" stop-color="#1e8c83"/>
+      <stop offset="0" stop-color="#5fd6c6"/>
+      <stop offset="1" stop-color="#1b8a80"/>
     </linearGradient>
+    <clipPath id="tile-clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
 
-    <!-- Hand -->
-    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f8d2b1"/>
-      <stop offset="1" stop-color="#e8a983"/>
-    </linearGradient>
-    <linearGradient id="sleeve" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#eef2f7"/>
-      <stop offset="1" stop-color="#bcc6d4"/>
-    </linearGradient>
+    <clipPath id="lens-left"><rect x="150" y="392" width="330" height="300" rx="124"/></clipPath>
+    <clipPath id="lens-right"><rect x="544" y="392" width="330" height="300" rx="124"/></clipPath>
   </defs>
 
   <!-- Tile -->
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" filter="url(#tile-shadow)"/>
   <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="2"/>
 
-  <g filter="url(#object-shadow)">
-    <!-- Lenses: clean glass -->
-    <rect x="170" y="372" width="320" height="260" rx="110" fill="url(#glass)"/>
-    <rect x="534" y="372" width="320" height="260" rx="110" fill="url(#glass)"/>
-
-    <!-- Left lens: still fogged -->
-    <g clip-path="url(#lens-left)">
-      <rect x="170" y="372" width="320" height="260" fill="url(#fog)" filter="url(#fog-texture)"/>
-      <g fill="url(#droplet)">
-        <circle cx="206" cy="404" r="8"/>
-        <circle cx="244" cy="392" r="5"/>
-        <circle cx="290" cy="410" r="10"/>
-        <circle cx="338" cy="396" r="6"/>
-        <circle cx="392" cy="404" r="8"/>
-        <circle cx="440" cy="420" r="5"/>
-        <circle cx="470" cy="456" r="7"/>
-        <circle cx="212" cy="452" r="5"/>
-        <circle cx="258" cy="466" r="9"/>
-        <circle cx="316" cy="450" r="6"/>
-        <circle cx="362" cy="470" r="10"/>
-        <circle cx="420" cy="462" r="6"/>
-        <circle cx="452" cy="500" r="8"/>
-        <circle cx="196" cy="512" r="7"/>
-        <circle cx="236" cy="540" r="5"/>
-        <circle cx="282" cy="520" r="8"/>
-        <circle cx="330" cy="548" r="6"/>
-        <circle cx="380" cy="526" r="5"/>
-        <circle cx="428" cy="552" r="9"/>
-        <circle cx="466" cy="580" r="4"/>
-        <circle cx="224" cy="592" r="6"/>
-        <circle cx="270" cy="604" r="4"/>
-        <circle cx="318" cy="596" r="8"/>
-        <circle cx="372" cy="612" r="5"/>
-        <circle cx="414" cy="600" r="6"/>
-        <circle cx="228" cy="420" r="3"/>
-        <circle cx="310" cy="384" r="3"/>
-        <circle cx="372" cy="438" r="4"/>
-        <circle cx="300" cy="486" r="3"/>
-        <circle cx="400" cy="500" r="3"/>
-        <circle cx="250" cy="570" r="3"/>
-        <circle cx="350" cy="580" r="3"/>
-        <circle cx="446" cy="618" r="3"/>
+  <g transform="translate(0 -6)">
+    <g filter="url(#object-shadow)">
+      <!-- Left lens: fogged, the person behind it is just a smudge -->
+      <g clip-path="url(#lens-left)">
+        <rect x="150" y="392" width="330" height="300" fill="url(#fog)"/>
+        <g fill="#8391a8" filter="url(#fog-blur)">
+          <circle cx="315" cy="500" r="54"/>
+          <path d="M203 700 C 203 620, 251 578, 315 578 C 379 578, 427 620, 427 700 Z"/>
+        </g>
+        <rect x="150" y="392" width="330" height="300" fill="#eef2f7" opacity="0.35"/>
       </g>
-      <polygon points="250,372 300,372 200,632 150,632" fill="#fff" opacity="0.3"/>
-    </g>
 
-    <!-- Right lens: fog with a freshly wiped swath -->
-    <g clip-path="url(#lens-right)">
-      <polygon points="580,372 640,372 560,632 500,632" fill="#fff" opacity="0.75"/>
-      <g mask="url(#wiped)">
-        <rect x="534" y="372" width="320" height="260" fill="url(#fog)" filter="url(#fog-texture)"/>
-        <g fill="url(#droplet)">
-          <circle cx="716" cy="400" r="8"/>  <circle cx="752" cy="390" r="5"/>
-          <circle cx="792" cy="404" r="10"/> <circle cx="834" cy="430" r="6"/>
-          <circle cx="724" cy="448" r="6"/>  <circle cx="770" cy="452" r="9"/>
-          <circle cx="818" cy="470" r="7"/>  <circle cx="846" cy="502" r="5"/>
-          <circle cx="742" cy="500" r="5"/>  <circle cx="796" cy="520" r="8"/>
-          <circle cx="836" cy="552" r="6"/>  <circle cx="812" cy="598" r="7"/>
-          <circle cx="782" cy="384" r="3"/>  <circle cx="704" cy="470" r="4"/>
-          <circle cx="812" cy="436" r="4"/>  <circle cx="824" cy="514" r="3"/>
-          <circle cx="760" cy="420" r="3"/>  <circle cx="850" cy="590" r="4"/>
+      <!-- Right lens: wiped clean, the person is sharp -->
+      <g clip-path="url(#lens-right)">
+        <rect x="544" y="392" width="330" height="300" fill="url(#glass)"/>
+        <polygon points="600,380 650,380 590,540 540,540" fill="#fff" opacity="0.35"/>
+        <g fill="#fff">
+          <circle cx="709" cy="500" r="54"/>
+          <path d="M597 700 C 597 620, 645 578, 709 578 C 773 578, 821 620, 821 700 Z"/>
         </g>
       </g>
-      <!-- Streaks left by the cloth -->
-      <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity="0.7">
-        <path d="M556 416 C 596 432, 640 436, 676 428"/>
-        <path d="M552 470 C 590 486, 630 490, 666 482"/>
-      </g>
-    </g>
 
-    <!-- Frame -->
-    <g fill="none" stroke="url(#frame)" stroke-width="34" stroke-linejoin="round" stroke-linecap="round">
-      <rect x="170" y="372" width="320" height="260" rx="110"/>
-      <rect x="534" y="372" width="320" height="260" rx="110"/>
-      <path d="M490 444 C 498 404, 526 404, 534 444"/>
-      <path d="M170 420 L 136 404"/>
-      <path d="M854 420 L 888 404"/>
+      <!-- Frame -->
+      <g fill="none" stroke="url(#frame)" stroke-width="44" stroke-linejoin="round">
+        <rect x="150" y="392" width="330" height="300" rx="124"/>
+        <rect x="544" y="392" width="330" height="300" rx="124"/>
+        <path d="M466 482 C 488 432, 536 432, 558 482"/>
+      </g>
     </g>
   </g>
 
-  <!-- Hand holding the cloth against the right lens, entering from the bottom-right corner -->
+  <!-- Cloth sweeping up across the clean lens, entering from the bottom-right corner -->
   <g clip-path="url(#tile-clip)">
-    <g filter="url(#object-shadow)">
-      <!-- Cloth tail hanging below the hand -->
+    <g filter="url(#object-shadow)" transform="translate(0 -30)">
       <path fill="url(#cloth)"
-        d="M640 600 C 620 660, 610 720, 600 790 C 596 820, 620 836, 646 826 C 668 818, 680 836, 704 830 C 728 824, 740 800, 736 770 C 720 720, 700 660, 690 620 Z"/>
-      <path fill="none" stroke="#14635c" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"
-        d="M650 650 C 642 700, 640 760, 646 820 M686 660 C 694 710, 700 760, 706 822"/>
-
-      <g transform="translate(786 690) rotate(-38) scale(0.8)">
-        <!-- Cloth bunched under the fingertips -->
-        <path fill="url(#cloth)"
-          d="M-112 -200 C -70 -246, -20 -262, 30 -258 C 80 -254, 112 -232, 122 -196 C 136 -130, 128 -60, 112 20 L -104 20 C -126 -60, -132 -140, -112 -200 Z"/>
-        <path fill="none" stroke="#14635c" stroke-opacity="0.3" stroke-width="7" stroke-linecap="round"
-          d="M-80 -226 C -60 -236, -30 -244, 0 -246 M40 -244 C 70 -238, 94 -224, 104 -206"/>
-
-        <!-- Sleeve -->
-        <rect x="-86" y="96" width="172" height="320" rx="34" fill="url(#sleeve)"/>
-        <rect x="-92" y="90" width="184" height="46" rx="20" fill="#ffffff"/>
-
-        <g fill="url(#skin)" stroke="#c98463" stroke-width="4" stroke-linejoin="round">
-          <!-- Wrist -->
-          <rect x="-62" y="30" width="124" height="80" rx="20" stroke="none"/>
-          <!-- Thumb -->
-          <rect x="-23" y="-104" width="46" height="116" rx="23" transform="translate(-66 26) rotate(-58)"/>
-          <!-- Palm (back of the hand) -->
-          <rect x="-80" y="-78" width="160" height="150" rx="58"/>
-          <!-- Fingers, pinky to index -->
-          <rect x="37" y="-160" width="38" height="120" rx="19"/>
-          <rect x="1" y="-188" width="38" height="146" rx="19"/>
-          <rect x="-37" y="-198" width="38" height="156" rx="19"/>
-          <rect x="-75" y="-184" width="38" height="142" rx="19"/>
-        </g>
-        <!-- Nails -->
-        <g fill="#fbe4d2">
-          <rect x="44" y="-154" width="24" height="26" rx="11"/>
-          <rect x="8" y="-182" width="24" height="26" rx="11"/>
-          <rect x="-30" y="-192" width="24" height="26" rx="11"/>
-          <rect x="-68" y="-178" width="24" height="26" rx="11"/>
-        </g>
-        <!-- Knuckle creases -->
-        <g fill="none" stroke="#c98463" stroke-opacity="0.6" stroke-width="3.5" stroke-linecap="round">
-          <path d="M48 -96 q8 5 16 0"/>
-          <path d="M12 -116 q8 5 16 0"/>
-          <path d="M-26 -122 q8 5 16 0"/>
-          <path d="M-64 -112 q8 5 16 0"/>
-          <path d="M-58 -46 q12 -6 22 0 M-18 -50 q12 -6 22 0 M22 -48 q12 -6 22 0"/>
-        </g>
-      </g>
+        d="M812 610 C 850 600, 900 640, 924 700 L 924 980 L 690 980 C 712 900, 740 800, 760 720 C 770 670, 784 622, 812 610 Z"/>
+      <path fill="none" stroke="#0f5f57" stroke-opacity="0.45" stroke-width="12" stroke-linecap="round"
+        d="M800 650 C 790 720, 776 800, 760 880 M850 660 C 846 730, 842 800, 836 880"/>
     </g>
   </g>
 </svg>

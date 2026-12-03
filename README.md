@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="160" alt="A pair of fogged glasses being wiped clean">
+  <img src="docs/assets/logo.svg" width="160" alt="A pair of glasses: through the fogged lens a person is a blur, through the clean lens they are sharp">
 </p>
 
 <h1 align="center">rs-auth</h1>
