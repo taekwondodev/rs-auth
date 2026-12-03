@@ -5,8 +5,8 @@
 <h1 align="center">rs-auth</h1>
 
 <p align="center">
-  Self-hosted passkey SSO provider in Rust.<br>
-  OAuth 2.1 + PKCE, OpenID Connect discovery, and JWKS-verifiable access tokens signed with EdDSA or post-quantum ML-DSA.
+  One passkey account for every app you build.<br>
+  Passwordless sign-in across web, mobile, and CLI, with tokens your backends verify on their own.
 </p>
 
 <p align="center">
