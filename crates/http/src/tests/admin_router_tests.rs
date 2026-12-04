@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use chrono::Utc;
 use domain_auth::{
     AuthService, OAuthClientStore, User, UserId, UserStore, admin_scopes,
     test_support::{FakeErasureLedger, FakeTokenSigner, InMemoryRepo, InMemorySessionStore},
 };
+use jiff::Timestamp;
 use tower::Service;
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ fn build_routers(
         .build()
         .unwrap();
     let repo = Arc::new(InMemoryRepo::default());
-    let now = Utc::now();
+    let now = Timestamp::now();
     repo.insert_user(User {
         id: user_id,
         username: "alice".into(),

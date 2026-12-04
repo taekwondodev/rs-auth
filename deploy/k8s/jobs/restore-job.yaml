@@ -1,0 +1,73 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rs-auth-restore
+  namespace: rs-auth
+  labels:
+    app.kubernetes.io/name: rs-auth-backup
+    app.kubernetes.io/part-of: rs-auth
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rs-auth-backup
+        app.kubernetes.io/part-of: rs-auth
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: restore
+          image: ghcr.io/taekwondodev/rs-auth:2.0.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/server
+            - restore
+            - /var/backups/rs-auth/<BACKUP_FILE>
+          envFrom:
+            - configMapRef:
+                name: rs-auth-config
+          env:
+            - name: POSTGRES_SUPERUSER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: POSTGRES_SUPERUSER_PASSWORD
+            - name: BACKUP_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: BACKUP_ENCRYPTION_KEY
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: backup-data
+              mountPath: /var/backups/rs-auth
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: backup-data
+          persistentVolumeClaim:
+            claimName: backup-data
+        - name: tmp
+          emptyDir: {}

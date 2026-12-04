@@ -8,13 +8,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use domain_auth::{
     AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientContext, OAuthTokenParams,
     RotateSessionParams, SessionAudience, SessionStore, SigningAlg, TokenSigner, UserId,
     VerifySessionParams, WebAuthnChallenge,
 };
 use infra_jwt::{JwtConfig, JwtCrypto, RedisSessionStore};
+use jiff::Timestamp;
 use redis::{AsyncCommands, Client, aio::ConnectionManager};
 use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
 use uuid::Uuid;
@@ -54,7 +54,7 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
         code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
         scope: Some("openid".into()),
         nonce: Some("nonce-1".into()),
-        issued_at_ms: Utc::now().timestamp_millis(),
+        issued_at_ms: Timestamp::now().as_millisecond(),
     };
 
     store
@@ -98,7 +98,7 @@ async fn auth_code_single_use_replay_and_pre_revocation_rejection() {
         code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
         scope: None,
         nonce: None,
-        issued_at_ms: Utc::now().timestamp_millis() - 50,
+        issued_at_ms: Timestamp::now().as_millisecond() - 50,
     };
     store
         .store_authorization_code(&pre_code, &pre_record, 60)

@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use domain_shared::UserId;
+use jiff::Timestamp;
 use uuid::Uuid;
 use webauthn_rs::prelude::Url;
 
@@ -37,7 +37,7 @@ fn test_webauthn() -> webauthn_rs::Webauthn {
 }
 
 fn active_user(id: UserId) -> User {
-    let now = Utc::now();
+    let now = Timestamp::now();
     User {
         id,
         username: "alice".into(),

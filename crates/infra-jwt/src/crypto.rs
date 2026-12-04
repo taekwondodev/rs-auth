@@ -8,12 +8,12 @@ use aws_lc_rs::signature::{
 };
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use chrono::Utc;
 use domain_auth::{
     AccessTokenClaims, DomainError, IdTokenClaims, OAuthTokenParams, OAuthTokenSet, PublicJwk,
     RefreshTokenClaims, SigningAlg, TokenPair, TokenSigner, UserId,
 };
 use hkdf::Hkdf;
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -602,7 +602,7 @@ impl TokenSigner for JwtCrypto {
 }
 
 fn is_expired(exp: i64) -> bool {
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     now >= exp.saturating_add(EXP_LEEWAY_SECS)
 }
 

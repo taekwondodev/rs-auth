@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     commands::{FinishCommand, ManageRecoveryCodesCommand, VerifyRecoveryCodeCommand},
@@ -36,7 +36,7 @@ where
 
         let (codes, records) = Self::make_batch();
         self.auth_repo
-            .replace_recovery_batch(cmd.user_id, &records, Utc::now())
+            .replace_recovery_batch(cmd.user_id, &records, Timestamp::now())
             .await?;
 
         SecurityEvent::RecoveryCodeGenerated {
@@ -58,7 +58,7 @@ where
         let state = self.auth_repo.get_recovery_state(cmd.user_id).await?;
         if let Some(state) = state
             && let Some(last) = state.last_rotated_at
-            && Utc::now() < last + chrono::Duration::hours(24)
+            && Timestamp::now() < last + SignedDuration::from_hours(24)
         {
             return Err(DomainError::Conflict(
                 "Recovery codes cannot be rotated yet",
@@ -67,7 +67,7 @@ where
 
         let (codes, records) = Self::make_batch();
         self.auth_repo
-            .replace_recovery_batch(cmd.user_id, &records, Utc::now())
+            .replace_recovery_batch(cmd.user_id, &records, Timestamp::now())
             .await?;
 
         SecurityEvent::RecoveryCodeGenerated {
@@ -102,7 +102,7 @@ where
         let locked_out = state
             .lockout
             .locked_until
-            .is_some_and(|locked_until| Utc::now() < locked_until);
+            .is_some_and(|locked_until| Timestamp::now() < locked_until);
         if locked_out {
             SecurityEvent::RecoveryFailed {
                 user_id: user.id,
@@ -130,7 +130,7 @@ where
                 let lockout = if attempts >= LOCKOUT_THRESHOLD {
                     RecoveryLockout {
                         attempts,
-                        locked_until: Some(Utc::now() + Self::lockout_duration(attempts)),
+                        locked_until: Some(Timestamp::now() + Self::lockout_duration(attempts)),
                     }
                 } else {
                     RecoveryLockout {
@@ -172,13 +172,13 @@ where
         (codes, records)
     }
 
-    fn lockout_duration(attempts: u32) -> chrono::Duration {
+    fn lockout_duration(attempts: u32) -> SignedDuration {
         let beyond_threshold = attempts.saturating_sub(LOCKOUT_THRESHOLD);
         let secs = 30u32
             .checked_shl(beyond_threshold)
             .unwrap_or(u32::MAX)
             .min(3600);
-        chrono::Duration::seconds(secs as i64)
+        SignedDuration::from_secs(secs as i64)
     }
 
     /// Starts the recovery ceremony: verifies the presented recovery code,

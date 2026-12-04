@@ -15,9 +15,6 @@ pub const BACKUP_ENCRYPTION_KEY_ENV: &str = "BACKUP_ENCRYPTION_KEY";
 pub const BACKUP_RETENTION_DAYS_ENV: &str = "BACKUP_RETENTION_DAYS";
 pub const DEFAULT_BACKUP_RETENTION_DAYS: u64 = 30;
 pub const MAX_BACKUP_RETENTION_DAYS: u64 = 3650;
-pub const BACKUP_INTERVAL_HOURS_ENV: &str = "BACKUP_INTERVAL_HOURS";
-pub const DEFAULT_BACKUP_INTERVAL_HOURS: u64 = 24;
-pub const MAX_BACKUP_INTERVAL_HOURS: u64 = 8760;
 
 const PG_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -142,7 +139,6 @@ pub struct BackupConfig {
     pub ledger_path: PathBuf,
     pub encryption_key: BackupEncryptionKey,
     pub retention_days: u64,
-    pub interval: Duration,
     pub pg: PgTarget,
 }
 
@@ -180,12 +176,6 @@ impl BackupConfig {
             DEFAULT_BACKUP_RETENTION_DAYS,
             MAX_BACKUP_RETENTION_DAYS,
         )?;
-        let interval_hours = parse_bounded_u64(
-            get(BACKUP_INTERVAL_HOURS_ENV),
-            BACKUP_INTERVAL_HOURS_ENV,
-            DEFAULT_BACKUP_INTERVAL_HOURS,
-            MAX_BACKUP_INTERVAL_HOURS,
-        )?;
 
         let pg = PgTarget::from_lookup(&get)?;
 
@@ -194,7 +184,6 @@ impl BackupConfig {
             ledger_path,
             encryption_key,
             retention_days,
-            interval: Duration::from_secs(interval_hours.saturating_mul(3600)),
             pg,
         })
     }
@@ -245,18 +234,15 @@ mod tests {
         let cfg = BackupConfig::from_lookup(|k| vars.get(k).map(|v| (*v).to_owned())).unwrap();
         assert_eq!(cfg.backup_dir, PathBuf::from(DEFAULT_BACKUP_DIR));
         assert_eq!(cfg.retention_days, 30);
-        assert_eq!(cfg.interval, Duration::from_secs(24 * 3600));
 
         let mut custom = base_env();
         custom.insert("BACKUP_DIR", "/tmp/backups");
         custom.insert("ERASURE_LEDGER_PATH", "/tmp/backups/ledger.ndjson");
         custom.insert("BACKUP_RETENTION_DAYS", "14");
-        custom.insert("BACKUP_INTERVAL_HOURS", "6");
         let cfg = BackupConfig::from_lookup(|k| custom.get(k).map(|v| (*v).to_owned())).unwrap();
         assert_eq!(cfg.backup_dir, PathBuf::from("/tmp/backups"));
         assert_eq!(cfg.ledger_path, PathBuf::from("/tmp/backups/ledger.ndjson"));
         assert_eq!(cfg.retention_days, 14);
-        assert_eq!(cfg.interval, Duration::from_secs(6 * 3600));
     }
 
     #[test]

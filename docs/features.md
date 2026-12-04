@@ -55,9 +55,10 @@ Cargo workspace with hexagonal (ports and adapters) boundaries and one crate per
 ```
 crates/domain-shared    shared-kernel identifiers only (e.g. UserId), no business logic
 crates/domain-auth      auth bounded context: entities, ports (UserStore, OAuthClientStore, AdminKeyStore, TokenSigner, SessionStore), AuthService, DomainError
-crates/infra-postgres   durable AuthRepository implementation (Postgres)
-crates/infra-jwt        sync TokenSigner (JwtCrypto) and async Redis SessionStore (RedisSessionStore)
-crates/http             axum adapter: generic AppState<R, T, S>, handlers, wire DTOs, Hosted UI, Admin API
+crates/infra-postgres   durable AuthRepository implementation (PostgreSQL 18)
+crates/infra-jwt        sync TokenSigner (JwtCrypto) and async Redis 8 SessionStore (RedisSessionStore)
+crates/infra-backup     AES-256-GCM encrypted backup/restore and zero-PII GDPR erasure ledger
+crates/http             axum adapter: generic AppState<R, T, S, E>, handlers, wire DTOs, Hosted UI, Admin API
 crates/rs-auth-verifier standalone stateless JWKS verifier for downstream backends
 rs-auth (bin)           composition root, the only crate that picks concrete types
 ```

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use domain_shared::UserId;
+use jiff::Timestamp;
 use uuid::Uuid;
 use webauthn_rs::prelude::Url;
 
@@ -37,7 +37,7 @@ fn credential(id: Vec<u8>, name: Option<&str>) -> Credential {
     Credential {
         id,
         name: name.map(str::to_owned),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         last_used_at: None,
     }
 }
@@ -115,7 +115,7 @@ async fn begin_add_credential_without_credentials_has_empty_exclude_list() {
 #[tokio::test]
 async fn begin_register_resumed_excludes_existing_credentials() {
     let (repo, svc) = setup();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let pending = User {
         id: UserId::new(Uuid::new_v4()),
         username: "alice".into(),

@@ -452,10 +452,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -876,9 +874,9 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "chrono",
  "domain-shared",
  "getrandom 0.4.3",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "sha2",
@@ -1297,8 +1295,8 @@ dependencies = [
  "axum-extra",
  "axum-prometheus",
  "base64 0.23.1",
- "chrono",
  "domain-auth",
+ "jiff 0.2.46",
  "prometheus",
  "rs-repository-utils",
  "serde",
@@ -1584,11 +1582,11 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
- "chrono",
  "domain-auth",
  "domain-shared",
  "getrandom 0.4.3",
  "hkdf",
+ "jiff 0.2.46",
  "rs-repository-utils",
  "serde",
  "serde_json",
@@ -1606,10 +1604,10 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "base64 0.23.1",
- "chrono",
  "domain-auth",
  "ed25519-dalek",
  "hkdf",
+ "jiff 0.2.46",
  "jsonwebtoken",
  "redis",
  "rs-repository-utils",
@@ -1626,9 +1624,9 @@ name = "infra-postgres"
 version = "2.0.0"
 dependencies = [
  "anyhow",
- "chrono",
  "deadpool-postgres",
  "domain-auth",
+ "jiff 0.2.46",
  "rs-repository-utils",
  "serde_json",
  "sha2",
@@ -2427,8 +2425,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "851ca9db4932932d69f3ea811b1abe63087a0f740a47692619dd40d4899b68be"
 dependencies = [
  "bytes",
- "chrono",
  "fallible-iterator",
+ "jiff 0.2.46",
  "postgres-protocol",
  "serde_core",
  "serde_json",
@@ -2909,12 +2907,12 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
- "chrono",
  "domain-auth",
  "http 2.0.0",
  "infra-backup",
  "infra-jwt",
  "infra-postgres",
+ "jiff 0.2.46",
  "jsonwebtoken",
  "prometheus",
  "ra-ap-rustc_lexer",

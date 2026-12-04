@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use domain_shared::UserId;
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use webauthn_rs::prelude::{Passkey, Url};
@@ -176,7 +176,7 @@ async fn export_account_returns_profile_credentials_recovery_summary_and_connect
 
     let salt = generate_salt();
     let hash = hash_code("ABCDEFGH12345678", &salt);
-    let rotated_at = Utc::now();
+    let rotated_at = Timestamp::now();
     repo.recovery.lock().unwrap().insert(
         user_id,
         RecoveryState {

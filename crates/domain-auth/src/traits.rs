@@ -1,7 +1,7 @@
 use std::future::Future;
 
-use chrono::{DateTime, Utc};
 use domain_shared::UserId;
+use jiff::Timestamp;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
@@ -87,7 +87,7 @@ pub trait UserStore: Send + Sync {
         &self,
         user_id: UserId,
         codes: &[RecoveryCodeRecord],
-        last_rotated_at: DateTime<Utc>,
+        last_rotated_at: Timestamp,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Fetches the user's recovery-code records and lockout state together.
@@ -135,7 +135,7 @@ pub trait ErasureLedger: Send + Sync {
     fn record_erasure(
         &self,
         user_id: UserId,
-        deleted_at: DateTime<Utc>,
+        deleted_at: Timestamp,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 

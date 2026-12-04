@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - Dockerfile
-      - compose.yaml
+      - deploy/k8s/**
       - Cargo.toml
       - Cargo.lock
       - crates/**
@@ -16,7 +16,7 @@ on:
   pull_request:
     paths:
       - Dockerfile
-      - compose.yaml
+      - deploy/k8s/**
       - Cargo.toml
       - Cargo.lock
       - crates/**

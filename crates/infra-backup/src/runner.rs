@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, bail};
-use chrono::Utc;
+use jiff::Timestamp;
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
@@ -234,7 +234,7 @@ fn run_pg_restore_decrypted_sync(
 /// Executes a single encrypted PostgreSQL backup followed by retention pruning
 /// of expired archives and eligible erasure-ledger entries.
 pub async fn run_backup_once(config: &BackupConfig) -> anyhow::Result<BackupReport> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let filename = format_backup_filename(now);
     let pg = config.pg.clone();
     let backup_dir = config.backup_dir.clone();
@@ -257,50 +257,6 @@ pub async fn run_backup_once(config: &BackupConfig) -> anyhow::Result<BackupRepo
         surviving_backups: prune.surviving_backups,
         pruned_ledger_entries: prune.pruned_ledger_entries,
     })
-}
-
-/// Runs scheduled encrypted backups on `config.interval` (executing one
-/// immediately on startup) until `SIGTERM` or `SIGINT` is received.
-pub async fn run_backup_daemon(config: &BackupConfig) -> anyhow::Result<()> {
-    tracing::info!(
-        backup_dir = %config.backup_dir.display(),
-        ledger_path = %config.ledger_path.display(),
-        retention_days = config.retention_days,
-        interval_secs = config.interval.as_secs(),
-        "backup.daemon_started"
-    );
-
-    let mut ticker = tokio::time::interval(config.interval);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-    let shutdown = shutdown_signal();
-    tokio::pin!(shutdown);
-
-    loop {
-        tokio::select! {
-            _ = &mut shutdown => {
-                tracing::info!("backup.daemon_shutdown");
-                return Ok(());
-            }
-            _ = ticker.tick() => {
-                match run_backup_once(config).await {
-                    Ok(report) => {
-                        tracing::info!(
-                            backup_path = %report.backup_path.display(),
-                            encrypted_bytes = report.encrypted_bytes,
-                            pruned_backups = report.pruned_backups,
-                            surviving_backups = report.surviving_backups,
-                            pruned_ledger_entries = report.pruned_ledger_entries,
-                            "backup.completed"
-                        );
-                    }
-                    Err(err) => {
-                        tracing::error!(error = %err, "backup.cycle_failed");
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Decrypts `backup_file`, restores it into PostgreSQL in a single transaction,
@@ -377,29 +333,4 @@ pub async fn replay_erasure_ledger(pg: &PgTarget, user_ids: &[Uuid]) -> anyhow::
     drop(client);
     let _ = conn_task.await;
     Ok(deleted)
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        if let Ok(mut sigterm) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            sigterm.recv().await;
-        } else {
-            std::future::pending::<()>().await;
-        }
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {}
-        _ = terminate => {}
-    }
 }

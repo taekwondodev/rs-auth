@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+patches:
+  - target:
+      kind: Service
+      name: rs-auth
+      namespace: rs-auth
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+  - target:
+      kind: ConfigMap
+      name: rs-auth-config
+      namespace: rs-auth
+    patch: |-
+      - op: add
+        path: /data/OAUTH_SEED_CLIENTS
+        value: '[{"client_id":"demo","name":"Demo app","redirect_uris":["http://localhost:3000/callback"]}]'

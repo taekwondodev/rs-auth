@@ -1,6 +1,5 @@
-//! Live PostgreSQL integration test exercising all embedded migrations
-//! (`V1..V8`, including `V7__OAuth_Clients_MlDsa_Signing_Alg.sql` and
-//! `V8__Drop_Webauthn_Sessions.sql`) and `Repository::get_oauth_refresh_context`
+//! Live PostgreSQL 18 integration test exercising the embedded schema
+//! (`V1__Initial_Schema.sql`) and `Repository::get_oauth_refresh_context`
 //! against a real PostgreSQL instance (`LIVE_DATABASE_URL`).
 //!
 //! Run with:
@@ -20,7 +19,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires live Postgres via LIVE_DATABASE_URL"]
-async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_end() {
+async fn initial_schema_and_oauth_refresh_context_query_work_end_to_end() {
     let url = std::env::var("LIVE_DATABASE_URL")
         .expect("LIVE_DATABASE_URL must be set to run live Postgres integration tests");
     let pg_cfg: tokio_postgres::Config = url.parse().expect("valid LIVE_DATABASE_URL");
@@ -34,13 +33,13 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
     });
     let report = run_migrations(&mut mig_client, None)
         .await
-        .expect("V1..V8 migrations must succeed");
+        .expect("V1 initial schema migration must succeed");
     drop(mig_client);
     let _ = mig_task.await;
     assert_eq!(
         report.applied.len() + report.skipped.len(),
-        8,
-        "full V1..V8 suite (including V7 ML-DSA and V8 drop webauthn_sessions) must be accounted for"
+        1,
+        "V1__Initial_Schema.sql must be accounted for"
     );
 
     let mgr = Manager::from_config(
@@ -59,7 +58,7 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
         .get(0);
     assert!(
         table_exists.is_none(),
-        "V8__Drop_Webauthn_Sessions.sql must drop webauthn_sessions, found {table_exists:?}"
+        "ephemeral webauthn_sessions table must not exist in Postgres, found {table_exists:?}"
     );
     drop(client);
 
@@ -111,6 +110,11 @@ async fn migrations_v1_through_v8_and_oauth_refresh_context_query_work_end_to_en
     let user = match repo.create_user(&username).await.unwrap() {
         RegistrationOutcome::Created(u) | RegistrationOutcome::Resumed(u) => u,
     };
+    assert_eq!(
+        user.id.into_inner().get_version_num(),
+        7,
+        "PostgreSQL 18 users.id default must emit UUIDv7"
+    );
 
     let before_grant = repo
         .get_oauth_refresh_context(&client_id, user.id)

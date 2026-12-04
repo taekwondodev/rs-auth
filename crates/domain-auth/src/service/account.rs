@@ -1,5 +1,5 @@
-use chrono::Utc;
 use domain_shared::UserId;
+use jiff::Timestamp;
 use webauthn_rs::prelude::{PasskeyAuthentication, PublicKeyCredential};
 
 use crate::{
@@ -122,7 +122,7 @@ where
     pub(crate) async fn erase_user_data(&self, user_id: UserId) -> Result<(), DomainError> {
         self.session_store.revoke_user_sessions(user_id).await?;
         self.erasure_ledger
-            .record_erasure(user_id, Utc::now())
+            .record_erasure(user_id, Timestamp::now())
             .await?;
         let deleted = self.auth_repo.delete_user(user_id).await?;
         if !deleted {

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Duration, Utc};
 use domain_shared::UserId;
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use webauthn_rs::prelude::Url;
 
@@ -116,7 +116,7 @@ async fn rotate_returns_fresh_batch() {
     let user = repo.seed_user("alice", true);
     let code = generate_recovery_codes(1)[0].clone();
     let mut state = state_with_code(&code);
-    state.last_rotated_at = Some(Utc::now() - Duration::hours(48));
+    state.last_rotated_at = Some(Timestamp::now() - SignedDuration::from_hours(48));
     repo.recovery.lock().unwrap().insert(user.id, state);
 
     let result = svc
@@ -134,7 +134,7 @@ async fn rotate_refuses_within_cooldown() {
     let user = repo.seed_user("alice", true);
     let code = generate_recovery_codes(1)[0].clone();
     let mut state = state_with_code(&code);
-    state.last_rotated_at = Some(Utc::now() - Duration::hours(1));
+    state.last_rotated_at = Some(Timestamp::now() - SignedDuration::from_hours(1));
     repo.recovery.lock().unwrap().insert(user.id, state);
 
     let err = svc
@@ -243,7 +243,7 @@ async fn verify_rejects_while_locked() {
     let user = repo.seed_user("alice", true);
     let code = generate_recovery_codes(1)[0].clone();
     let mut state = state_with_code(&code);
-    state.lockout.locked_until = Some(Utc::now() + Duration::hours(1));
+    state.lockout.locked_until = Some(Timestamp::now() + SignedDuration::from_hours(1));
     repo.recovery.lock().unwrap().insert(user.id, state);
 
     let err = svc

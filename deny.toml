@@ -2,9 +2,7 @@
 all-features = true
 
 [advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no successor release; it is wired through tokio-postgres, utoipa, serde DTOs, and every domain timestamp, so migrating to `time` or `jiff` is tracked as a separate change" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.8

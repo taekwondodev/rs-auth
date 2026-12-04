@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 ARG RUST_VERSION=1.100.1
 ARG APP_NAME=rs-auth
 
@@ -29,11 +31,11 @@ RUN --mount=type=cache,target=/app/target/ \
 
 ################################################################################
 
-FROM alpine:3.21 AS final
+FROM alpine:3.24 AS final
 
 ARG UID=10001
 RUN apk upgrade --no-cache && \
-    apk add --no-cache postgresql17-client && \
+    apk add --no-cache postgresql18-client && \
     adduser \
     --disabled-password \
     --gecos "" \

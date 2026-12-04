@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rs-auth-config
+  namespace: rs-auth
+data:
+  DB_HOST: "postgres"
+  DB_PORT: "5432"
+  POSTGRES_DB: "server_db"
+  POSTGRES_USER: "server_app"
+  POSTGRES_SUPERUSER: "postgres"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  SERVER_PORT: "8080"
+  INTERNAL_PORT: "9091"
+  AUTH_PUBLIC_URL: "http://localhost:8080"
+  WEBAUTHN_RP_ID: "localhost"
+  WEBAUTHN_RP_NAME: "rs-auth"
+  JWT_AUDIENCE: "http://localhost:8080"
+  BACKUP_DIR: "/var/backups/rs-auth"
+  BACKUP_RETENTION_DAYS: "30"
+  ERASURE_LEDGER_PATH: "/var/backups/rs-auth/erasure-ledger.ndjson"

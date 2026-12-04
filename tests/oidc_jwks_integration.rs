@@ -8,7 +8,6 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use domain_auth::test_support::{FakeErasureLedger, InMemoryRepo, InMemorySessionStore};
 use domain_auth::{
     AccessMode, AccessTokenClaims, AuthService, ClientType, IdTokenClaims, OAuthClient,
@@ -16,6 +15,7 @@ use domain_auth::{
 };
 use http::{AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_router};
 use infra_jwt::{JwtConfig, JwtCrypto};
+use jiff::Timestamp;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use tower::Service;
@@ -201,7 +201,7 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
 async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     let (mut router, repo, signer, sessions) = build_app_with_repo(ACTIVE_SECRET, &[]);
     let user_id = UserId::from(Uuid::new_v4());
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     repo.users.lock().unwrap().insert(
         user_id,
@@ -374,7 +374,7 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
     let (mut router, repo, signer, sessions) =
         build_app_with_repo(ACTIVE_SECRET, &[PREVIOUS_SECRET]);
     let user_id = UserId::from(Uuid::new_v4());
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     repo.users.lock().unwrap().insert(
         user_id,

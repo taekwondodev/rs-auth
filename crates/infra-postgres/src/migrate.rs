@@ -64,7 +64,7 @@ pub fn checksum(sql: &str) -> String {
 /// Precedence:
 /// 1. `DATABASE_URL` when set (standard container / orchestrator override).
 /// 2. `DB_HOST`, `DB_PORT`, `POSTGRES_DB` with `POSTGRES_SUPERUSER` /
-///    `POSTGRES_SUPERUSER_PASSWORD` (DDL credentials from `.env.example`),
+///    `POSTGRES_SUPERUSER_PASSWORD` (DDL credentials from `rs-auth-secrets`),
 ///    falling back to `POSTGRES_USER` / `POSTGRES_PASSWORD`.
 pub fn migration_pg_config_from_env() -> anyhow::Result<Config> {
     migration_pg_config_from(|key| env::var(key).ok())

@@ -1,8 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
 use domain_shared::UserId;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -84,8 +84,8 @@ pub struct User {
     pub id: UserId,
     pub username: String,
     pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub is_active: bool,
 }
 
@@ -100,8 +100,8 @@ pub enum RegistrationOutcome {
 pub struct Credential {
     pub id: Vec<u8>,
     pub name: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// An OAuth 2.1 application explicitly granted to a user in `user_app_access`.
@@ -109,7 +109,7 @@ pub struct Credential {
 pub struct ConnectedApp {
     pub client_id: String,
     pub client_name: String,
-    pub granted_at: DateTime<Utc>,
+    pub granted_at: Timestamp,
 }
 
 /// Safe metadata summary of a user's recovery-code batch for GDPR Art. 15/20
@@ -119,7 +119,7 @@ pub struct RecoveryExportSummary {
     pub configured: bool,
     pub remaining_count: usize,
     pub total_count: usize,
-    pub last_rotated_at: Option<DateTime<Utc>>,
+    pub last_rotated_at: Option<Timestamp>,
 }
 
 /// Complete personal-data export owned by `rs-auth` for a single user
@@ -130,7 +130,7 @@ pub struct AccountExport {
     pub credentials: Vec<Credential>,
     pub recovery_codes: RecoveryExportSummary,
     pub connected_apps: Vec<ConnectedApp>,
-    pub exported_at: DateTime<Utc>,
+    pub exported_at: Timestamp,
 }
 
 /// Ephemeral single-use WebAuthn ceremony challenge persisted in Redis (60s TTL).
@@ -225,8 +225,8 @@ pub struct OAuthClient {
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
     pub client_secret_hash: Option<Vec<u8>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// Data payload used when persisting a new or seeded `OAuthClient`.
@@ -286,8 +286,8 @@ pub struct AdminApiKey {
     pub name: String,
     pub key_hash: Vec<u8>,
     pub scopes: Vec<String>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 impl AdminApiKey {

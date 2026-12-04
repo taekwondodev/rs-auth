@@ -3,15 +3,14 @@
 
 use std::fs;
 use std::io::Cursor;
-use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, Utc};
 use domain_auth::ErasureLedger;
 use domain_shared::UserId;
 use infra_backup::{
     BackupConfig, BackupEncryptionKey, FileErasureLedger, PgTarget, decrypt_stream, encrypt_stream,
     format_backup_filename, prune_backups_and_ledger, run_backup_once, run_restore,
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -22,9 +21,9 @@ async fn encrypted_archive_and_ledger_pruning_preserve_erasure_invariant() {
     let key = BackupEncryptionKey::new("integration-backup-key-at-least-32-bytes!").unwrap();
     let ledger = FileErasureLedger::new(dir.join("erasure-ledger.ndjson"));
 
-    let now = Utc::now();
-    let old_backup_ts = now - ChronoDuration::days(40);
-    let active_backup_ts = now - ChronoDuration::days(5);
+    let now = Timestamp::now();
+    let old_backup_ts = now - SignedDuration::from_hours(40 * 24);
+    let active_backup_ts = now - SignedDuration::from_hours(5 * 24);
 
     let active_path = dir.join(format_backup_filename(active_backup_ts));
     let old_path = dir.join(format_backup_filename(old_backup_ts));
@@ -37,11 +36,11 @@ async fn encrypted_archive_and_ledger_pruning_preserve_erasure_invariant() {
     let expired_tombstone = UserId::new(Uuid::new_v4());
     let active_tombstone = UserId::new(Uuid::new_v4());
     ledger
-        .record_erasure(expired_tombstone, now - ChronoDuration::days(32))
+        .record_erasure(expired_tombstone, now - SignedDuration::from_hours(32 * 24))
         .await
         .unwrap();
     ledger
-        .record_erasure(active_tombstone, now - ChronoDuration::days(2))
+        .record_erasure(active_tombstone, now - SignedDuration::from_hours(2 * 24))
         .await
         .unwrap();
 
@@ -89,7 +88,6 @@ async fn live_postgres_backup_and_restore_replays_erasure_ledger() {
         encryption_key: BackupEncryptionKey::new("live-test-backup-key-at-least-32-bytes!!")
             .unwrap(),
         retention_days: 30,
-        interval: Duration::from_secs(3600),
         pg: pg.clone(),
     };
 
@@ -136,7 +134,7 @@ async fn live_postgres_backup_and_restore_replays_erasure_ledger() {
 
     let ledger = FileErasureLedger::new(&ledger_path);
     ledger
-        .record_erasure(UserId::new(erased_id), Utc::now())
+        .record_erasure(UserId::new(erased_id), Timestamp::now())
         .await
         .unwrap();
     client

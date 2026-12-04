@@ -1,94 +1,106 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 380" width="880" height="380" role="img" aria-labelledby="title desc">
-  <title id="title">How rs-auth fits between your apps and your backends</title>
-  <desc id="desc">1. Web, mobile, and CLI apps sign users in with a passkey at rs-auth. 2. They receive tokens. 3. They call your API with the access token. 4. Your backends verify tokens with public keys cached from rs-auth. rs-auth keeps users and passkeys in PostgreSQL and sessions in Redis.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 400" width="920" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">How rs-auth runs on Kubernetes between your apps and your backends</title>
+  <desc id="desc">1. Web, mobile, and CLI apps sign users in with a passkey through the Kubernetes Gateway API (with cert-manager TLS) to rs-auth. 2. They receive tokens. 3. They call your API with the access token. 4. Your backends verify tokens offline with public keys cached from rs-auth. Inside Kubernetes, rs-auth stores users and passkeys in PostgreSQL 18, sessions in Redis 8, and runs encrypted backups with a CronJob.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M1 1 L9 5 L1 9 Z" class="arrowhead"/>
     </marker>
   </defs>
-    <style>
-      svg { --frame: #151b23; --frame-line: #3d444d; --node: #0d1117; --line: #3d444d; --fg: #f0f6fc; --muted: #9198a1; --wire: #656c76; --accent: #6ea8fe; --accent-soft: rgba(110, 168, 254, 0.12); }
-      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: var(--fg); }
-      .frame { fill: var(--frame); stroke: var(--frame-line); }
-      .node { fill: var(--node); stroke: var(--line); }
-      .hub { fill: var(--node); stroke: var(--accent); stroke-width: 1.5; }
-      .group { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
-      .rule { stroke: var(--frame-line); }
-      .title { font-size: 14px; font-weight: 600; }
-      .brand { font-size: 17px; font-weight: 700; }
-      .sub { font-size: 12px; fill: var(--muted); }
-      .body { font-size: 13px; fill: var(--muted); }
-      .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
-      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
-      .pill { fill: var(--frame); stroke: var(--line); }
-      .pill-text { font-size: 11px; font-weight: 500; fill: var(--muted); }
-      .endpoint { font-size: 12px; fill: var(--accent); }
-      .wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
-      .wire-dashed { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-dasharray: 5 4; }
-      .arrowhead { fill: var(--wire); }
-      .icon { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-      .icon-accent { stroke: var(--accent); }
-      .dot { fill: var(--muted); }
-      .step { fill: var(--node); stroke: var(--accent); }
-      .step-text { font-size: 11px; font-weight: 700; fill: var(--accent); }
-      .chevron-disc { fill: var(--frame); stroke: var(--frame-line); }
-      .chevron { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-      .tile { fill: var(--accent-soft); }
-    </style>
+  <style>
+    svg { --frame: #151b23; --frame-line: #3d444d; --node: #0d1117; --line: #3d444d; --fg: #f0f6fc; --muted: #9198a1; --wire: #656c76; --accent: #6ea8fe; --accent-soft: rgba(110, 168, 254, 0.12); }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: var(--fg); }
+    .frame { fill: var(--frame); stroke: var(--frame-line); }
+    .node { fill: var(--node); stroke: var(--line); }
+    .hub { fill: var(--node); stroke: var(--accent); stroke-width: 1.5; }
+    .group { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+    .rule { stroke: var(--frame-line); }
+    .title { font-size: 13.5px; font-weight: 600; }
+    .brand { font-size: 17px; font-weight: 700; }
+    .sub { font-size: 11.5px; fill: var(--muted); }
+    .body { font-size: 13px; fill: var(--muted); }
+    .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+    .pill { fill: var(--frame); stroke: var(--line); }
+    .pill-text { font-size: 11px; font-weight: 500; fill: var(--muted); }
+    .wire { fill: none; stroke: var(--wire); stroke-width: 1.5; }
+    .wire-dashed { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .arrowhead { fill: var(--wire); }
+    .icon { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-accent { stroke: var(--accent); }
+    .step { fill: var(--node); stroke: var(--accent); }
+    .step-text { font-size: 11px; font-weight: 700; fill: var(--accent); }
+  </style>
 
-  <rect x="0.5" y="0.5" width="879" height="379" rx="12" class="frame"/>
+  <rect x="0.5" y="0.5" width="919" height="399" rx="12" class="frame"/>
 
-  <rect x="16.5" y="20.5" width="200" height="284" rx="10" class="group"/>
-  <text x="32" y="43" class="eyebrow">YOUR APPS</text>
+  <rect x="16.5" y="20.5" width="192" height="304" rx="10" class="group"/>
+  <text x="30" y="41" class="eyebrow">YOUR APPS</text>
 
-  <g transform="translate(28.5 56.5)">
-    <rect width="176" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(14 18)">
+  <g transform="translate(26.5 54.5)">
+    <rect width="172" height="54" rx="8" class="node"/>
+    <g class="icon" transform="translate(14 19)">
       <rect x="0" y="0" width="18" height="15" rx="2.5"/>
       <path d="M0 4.5 H18"/>
     </g>
-    <text x="44" y="23" class="title">Web app</text>
-    <text x="44" y="40" class="sub mono">app-one.com</text>
+    <text x="42" y="24" class="title">Web app</text>
+    <text x="42" y="41" class="sub mono">app-one.com</text>
   </g>
 
-  <g transform="translate(28.5 116.5)">
-    <rect width="176" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(14 18)">
+  <g transform="translate(26.5 118.5)">
+    <rect width="172" height="54" rx="8" class="node"/>
+    <g class="icon" transform="translate(14 19)">
       <rect x="0" y="0" width="18" height="15" rx="2.5"/>
       <path d="M0 4.5 H18"/>
     </g>
-    <text x="44" y="23" class="title">Web app</text>
-    <text x="44" y="40" class="sub mono">app-two.io</text>
+    <text x="42" y="24" class="title">Web app</text>
+    <text x="42" y="41" class="sub mono">app-two.io</text>
   </g>
 
-  <g transform="translate(28.5 176.5)">
-    <rect width="176" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(16 16)">
+  <g transform="translate(26.5 182.5)">
+    <rect width="172" height="54" rx="8" class="node"/>
+    <g class="icon" transform="translate(16 17)">
       <rect x="0" y="0" width="13" height="20" rx="2.5"/>
       <path d="M5 16.5 H8"/>
     </g>
-    <text x="44" y="23" class="title">Mobile app</text>
-    <text x="44" y="40" class="sub">iOS, Android</text>
+    <text x="42" y="24" class="title">Mobile app</text>
+    <text x="42" y="41" class="sub">iOS, Android</text>
   </g>
 
-  <g transform="translate(28.5 236.5)">
-    <rect width="176" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(14 18)">
+  <g transform="translate(26.5 246.5)">
+    <rect width="172" height="54" rx="8" class="node"/>
+    <g class="icon" transform="translate(14 19)">
       <rect x="0" y="0" width="18" height="15" rx="2.5"/>
       <path d="M4 5 L7 7.5 L4 10 M9 10.5 H13"/>
     </g>
-    <text x="44" y="23" class="title">CLI</text>
-    <text x="44" y="40" class="sub">Terminal tools</text>
+    <text x="42" y="24" class="title">CLI</text>
+    <text x="42" y="41" class="sub">Terminal tools</text>
   </g>
 
-  <rect x="350.5" y="56.5" width="210" height="116" rx="10" class="hub"/>
-  <g class="icon icon-accent" transform="translate(368 73)">
+  <rect x="284.5" y="20.5" width="619" height="192" rx="10" class="group"/>
+  <text x="298" y="41" class="eyebrow">KUBERNETES</text>
+
+  <g transform="translate(298.5 54.5)">
+    <rect width="132" height="144" rx="8" class="node"/>
+    <g class="icon" transform="translate(14 18)">
+      <rect x="2" y="8" width="14" height="10" rx="2"/>
+      <path d="M5 8 V5 A4 4 0 0 1 13 5 V8"/>
+    </g>
+    <text x="38" y="33" class="title">Gateway</text>
+    <text x="14" y="58" class="sub">HTTPS termination</text>
+    <rect x="14" y="74" width="104" height="20" rx="10" class="pill"/>
+    <text x="66" y="88" text-anchor="middle" class="pill-text">Gateway API</text>
+    <rect x="14" y="100" width="104" height="20" rx="10" class="pill"/>
+    <text x="66" y="114" text-anchor="middle" class="pill-text">cert-manager</text>
+  </g>
+
+  <rect x="462.5" y="54.5" width="208" height="144" rx="10" class="hub"/>
+  <g class="icon icon-accent" transform="translate(480 71)">
     <circle cx="6" cy="12" r="4.5"/>
     <path d="M9.2 8.8 L17 1 M13.5 4.5 L16 7 M11 7 L12.5 8.5"/>
   </g>
-  <text x="396" y="89" class="brand">rs-auth</text>
-  <text x="368" y="117" class="sub mono">auth.example.com</text>
-  <g transform="translate(368.5 134.5)">
+  <text x="508" y="87" class="brand">rs-auth</text>
+  <text x="480" y="113" class="sub mono">auth.example.com</text>
+  <g transform="translate(480.5 129.5)">
     <rect width="58" height="20" rx="10" class="pill"/>
     <text x="29" y="14" text-anchor="middle" class="pill-text">OAuth 2.1</text>
     <rect x="64" width="38" height="20" rx="10" class="pill"/>
@@ -96,70 +108,85 @@
     <rect x="108" width="64" height="20" rx="10" class="pill"/>
     <text x="140" y="14" text-anchor="middle" class="pill-text">WebAuthn</text>
   </g>
+  <text x="480" y="177" class="sub">8080 public · 9091 internal</text>
 
-  <path d="M560.5 82.5 H660.5 M560.5 146.5 H660.5" class="wire"/>
+  <path d="M430.5 94.5 H458" class="wire" marker-end="url(#arrow)"/>
+  <path d="M462.5 154.5 H435" class="wire" marker-end="url(#arrow)"/>
 
-  <g transform="translate(660.5 56.5)">
-    <rect width="196" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(14 16)">
+  <path d="M670.5 76.5 H706.5 M670.5 126.5 H706.5" class="wire"/>
+  <path d="M670.5 176.5 H706.5" class="wire-dashed"/>
+
+  <g transform="translate(706.5 54.5)">
+    <rect width="184" height="44" rx="8" class="node"/>
+    <g class="icon" transform="translate(12 12)">
       <ellipse cx="9" cy="3" rx="8" ry="2.6"/>
       <path d="M1 3 V17 C1 18.4 4.6 19.6 9 19.6 C13.4 19.6 17 18.4 17 17 V3"/>
       <path d="M1 10 C1 11.4 4.6 12.6 9 12.6 C13.4 12.6 17 11.4 17 10"/>
     </g>
-    <text x="44" y="23" class="title">PostgreSQL</text>
-    <text x="44" y="40" class="sub">Users, passkeys, apps</text>
+    <text x="38" y="20" class="title">PostgreSQL 18</text>
+    <text x="38" y="35" class="sub">Users, passkeys, apps</text>
   </g>
 
-  <g transform="translate(660.5 120.5)">
-    <rect width="196" height="52" rx="8" class="node"/>
-    <g class="icon" transform="translate(14 17)">
+  <g transform="translate(706.5 104.5)">
+    <rect width="184" height="44" rx="8" class="node"/>
+    <g class="icon" transform="translate(12 13)">
       <path d="M9 1 L17 5 L9 9 L1 5 Z"/>
       <path d="M1 9.5 L9 13.5 L17 9.5"/>
       <path d="M1 14 L9 18 L17 14"/>
     </g>
-    <text x="44" y="23" class="title">Redis</text>
-    <text x="44" y="40" class="sub">Sessions, auth codes</text>
+    <text x="38" y="20" class="title">Redis 8</text>
+    <text x="38" y="35" class="sub">Sessions, auth codes</text>
   </g>
 
-  <g transform="translate(660.5 220.5)">
-    <rect width="196" height="84" rx="8" class="node"/>
+  <g transform="translate(706.5 154.5)">
+    <rect width="184" height="44" rx="8" class="node"/>
+    <g class="icon" transform="translate(12 13)">
+      <circle cx="9" cy="9" r="7.5"/>
+      <path d="M9 5 V9 L12 11"/>
+    </g>
+    <text x="38" y="20" class="title">Backup CronJob</text>
+    <text x="38" y="35" class="sub">AES-256 · erasure ledger</text>
+  </g>
+
+  <g transform="translate(706.5 240.5)">
+    <rect width="184" height="84" rx="8" class="node"/>
     <g class="icon" transform="translate(14 16)">
       <path d="M9 1 L16 4 V9.5 C16 13.5 13 16.5 9 18 C5 16.5 2 13.5 2 9.5 V4 Z"/>
       <path d="M6 9.5 L8.2 11.7 L12.2 7.5"/>
     </g>
-    <text x="44" y="23" class="title">Your backends</text>
-    <text x="44" y="40" class="sub">Verify JWTs locally</text>
-    <rect x="44" y="52" width="46" height="20" rx="10" class="pill"/>
-    <text x="67" y="66" text-anchor="middle" class="pill-text">EdDSA</text>
-    <rect x="96" y="52" width="52" height="20" rx="10" class="pill"/>
-    <text x="122" y="66" text-anchor="middle" class="pill-text">ML-DSA</text>
+    <text x="42" y="23" class="title">Your backends</text>
+    <text x="42" y="40" class="sub">Verify JWTs locally</text>
+    <rect x="42" y="52" width="46" height="20" rx="10" class="pill"/>
+    <text x="65" y="66" text-anchor="middle" class="pill-text">EdDSA</text>
+    <rect x="94" y="52" width="52" height="20" rx="10" class="pill"/>
+    <text x="120" y="66" text-anchor="middle" class="pill-text">ML-DSA</text>
   </g>
 
-  <path d="M216.5 82.5 H346" class="wire" marker-end="url(#arrow)"/>
-  <path d="M350.5 146.5 H221" class="wire" marker-end="url(#arrow)"/>
-  <path d="M216.5 262.5 H656" class="wire" marker-end="url(#arrow)"/>
-  <path d="M758.5 220.5 V204.5 Q758.5 196.5 750.5 196.5 H463.5 Q455.5 196.5 455.5 188.5 V177" class="wire-dashed" marker-end="url(#arrow)"/>
+  <path d="M208.5 94.5 H294" class="wire" marker-end="url(#arrow)"/>
+  <path d="M298.5 154.5 H213" class="wire" marker-end="url(#arrow)"/>
+  <path d="M208.5 282.5 H702" class="wire" marker-end="url(#arrow)"/>
+  <path d="M798.5 240.5 V234.5 Q798.5 226.5 790.5 226.5 H372.5 Q364.5 226.5 364.5 218.5 V203" class="wire-dashed" marker-end="url(#arrow)"/>
 
-  <circle cx="283.5" cy="82.5" r="9" class="step"/>
-  <text x="283.5" y="86.5" text-anchor="middle" class="step-text">1</text>
-  <circle cx="283.5" cy="146.5" r="9" class="step"/>
-  <text x="283.5" y="150.5" text-anchor="middle" class="step-text">2</text>
-  <circle cx="438.5" cy="262.5" r="9" class="step"/>
-  <text x="438.5" y="266.5" text-anchor="middle" class="step-text">3</text>
-  <circle cx="606.5" cy="196.5" r="9" class="step"/>
-  <text x="606.5" y="200.5" text-anchor="middle" class="step-text">4</text>
+  <circle cx="246.5" cy="94.5" r="9" class="step"/>
+  <text x="246.5" y="98.5" text-anchor="middle" class="step-text">1</text>
+  <circle cx="246.5" cy="154.5" r="9" class="step"/>
+  <text x="246.5" y="158.5" text-anchor="middle" class="step-text">2</text>
+  <circle cx="455.5" cy="282.5" r="9" class="step"/>
+  <text x="455.5" y="286.5" text-anchor="middle" class="step-text">3</text>
+  <circle cx="581.5" cy="226.5" r="9" class="step"/>
+  <text x="581.5" y="230.5" text-anchor="middle" class="step-text">4</text>
 
-  <path d="M0.5 328.5 H879.5" class="rule"/>
-  <circle cx="33" cy="352" r="9" class="step"/>
-  <text x="33" y="356" text-anchor="middle" class="step-text">1</text>
-  <text x="50" y="356.5" class="body">Sign in with a passkey</text>
-  <circle cx="232" cy="352" r="9" class="step"/>
-  <text x="232" y="356" text-anchor="middle" class="step-text">2</text>
-  <text x="249" y="356.5" class="body">Receive tokens</text>
-  <circle cx="380" cy="352" r="9" class="step"/>
-  <text x="380" y="356" text-anchor="middle" class="step-text">3</text>
-  <text x="397" y="356.5" class="body">Call your API with the token</text>
-  <circle cx="620" cy="352" r="9" class="step"/>
-  <text x="620" y="356" text-anchor="middle" class="step-text">4</text>
-  <text x="637" y="356.5" class="body">Verify with cached public keys</text>
+  <path d="M0.5 348.5 H919.5" class="rule"/>
+  <circle cx="32" cy="374" r="9" class="step"/>
+  <text x="32" y="378" text-anchor="middle" class="step-text">1</text>
+  <text x="49" y="378.5" class="body">Sign in with a passkey</text>
+  <circle cx="236" cy="374" r="9" class="step"/>
+  <text x="236" y="378" text-anchor="middle" class="step-text">2</text>
+  <text x="253" y="378.5" class="body">Receive tokens</text>
+  <circle cx="388" cy="374" r="9" class="step"/>
+  <text x="388" y="378" text-anchor="middle" class="step-text">3</text>
+  <text x="405" y="378.5" class="body">Call your API with the token</text>
+  <circle cx="632" cy="374" r="9" class="step"/>
+  <text x="632" y="378" text-anchor="middle" class="step-text">4</text>
+  <text x="649" y="378.5" class="body">Verify with cached public keys</text>
 </svg>

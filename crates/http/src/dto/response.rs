@@ -123,10 +123,10 @@ pub struct CredentialResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[cfg_attr(feature = "openapi", schema(example = "2026-08-17T12:00:00Z"))]
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
     #[cfg_attr(feature = "openapi", schema(example = "2026-08-17T12:00:00Z"))]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_used_at: Option<jiff::Timestamp>,
 }
 
 impl From<domain_auth::Credential> for CredentialResponse {
@@ -175,7 +175,7 @@ impl HealthResponse {
         let erasure_ledger = r.checks.remove("erasure_ledger").unwrap_or_else(missing);
 
         Self {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             checks: HealthChecks {
                 database: database.into(),
                 redis: redis.into(),
@@ -397,8 +397,8 @@ pub struct OAuthClientResponse {
     pub client_type: ClientType,
     pub signing_alg: SigningAlg,
     pub has_client_secret: bool,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
+    pub updated_at: jiff::Timestamp,
 }
 
 impl From<domain_auth::OAuthClient> for OAuthClientResponse {
@@ -491,8 +491,8 @@ pub struct AccountExportUserResponse {
     pub username: String,
     pub status: String,
     pub is_active: bool,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// Recovery-code status summary in `GET /v1/auth/account/export`. Never exposes
@@ -503,7 +503,7 @@ pub struct RecoveryExportSummaryResponse {
     pub configured: bool,
     pub remaining_count: usize,
     pub total_count: usize,
-    pub last_rotated_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_rotated_at: Option<jiff::Timestamp>,
 }
 
 /// Connected OAuth application entry in `GET /v1/auth/account/export`.
@@ -512,7 +512,7 @@ pub struct RecoveryExportSummaryResponse {
 pub struct ConnectedAppExportResponse {
     pub client_id: String,
     pub client_name: String,
-    pub granted_at: chrono::DateTime<chrono::Utc>,
+    pub granted_at: jiff::Timestamp,
 }
 
 /// Machine-readable personal-data export returned by `GET /v1/auth/account/export`.
@@ -523,7 +523,7 @@ pub struct AccountExportResponse {
     pub credentials: Vec<CredentialResponse>,
     pub recovery_codes: RecoveryExportSummaryResponse,
     pub connected_apps: Vec<ConnectedAppExportResponse>,
-    pub exported_at: chrono::DateTime<chrono::Utc>,
+    pub exported_at: jiff::Timestamp,
 }
 
 impl From<domain_auth::AccountExport> for AccountExportResponse {

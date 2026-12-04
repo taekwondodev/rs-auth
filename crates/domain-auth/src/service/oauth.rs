@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -158,7 +158,7 @@ where
             code_challenge: cmd.code_challenge,
             scope: cmd.scope,
             nonce: cmd.nonce,
-            issued_at_ms: Utc::now().timestamp_millis(),
+            issued_at_ms: Timestamp::now().as_millisecond(),
         };
 
         self.session_store

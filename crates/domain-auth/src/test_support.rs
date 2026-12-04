@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use domain_shared::UserId;
+use jiff::Timestamp;
 use uuid::Uuid;
 use webauthn_rs::prelude::Passkey;
 
@@ -47,7 +47,7 @@ impl CallLog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedErasure {
     pub user_id: UserId,
-    pub deleted_at: DateTime<Utc>,
+    pub deleted_at: Timestamp,
 }
 
 /// In-memory `ErasureLedger` fake supporting failure injection and cross-port
@@ -81,7 +81,7 @@ impl ErasureLedger for FakeErasureLedger {
     async fn record_erasure(
         &self,
         user_id: UserId,
-        deleted_at: DateTime<Utc>,
+        deleted_at: Timestamp,
     ) -> Result<(), DomainError> {
         if let Some(log) = &self.call_log {
             log.push("record_erasure");
@@ -109,7 +109,7 @@ pub struct InMemoryRepo {
     pub recovery: Mutex<HashMap<UserId, RecoveryState>>,
     pub clients: Mutex<HashMap<String, OAuthClient>>,
     pub app_access: Mutex<HashSet<(UserId, String)>>,
-    pub app_access_granted_at: Mutex<HashMap<(UserId, String), DateTime<Utc>>>,
+    pub app_access_granted_at: Mutex<HashMap<(UserId, String), Timestamp>>,
     pub admin_keys: Mutex<HashMap<Vec<u8>, AdminApiKey>>,
     pub get_user_by_id_calls: AtomicUsize,
     pub get_oauth_client_calls: AtomicUsize,
@@ -120,7 +120,7 @@ pub struct InMemoryRepo {
 
 impl InMemoryRepo {
     pub fn seed_user(&self, username: &str, is_active: bool) -> User {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user = User {
             id: UserId::new(Uuid::new_v4()),
             username: username.to_owned(),
@@ -147,7 +147,7 @@ impl InMemoryRepo {
     }
 
     pub fn insert_admin_key(&self, raw_key: &str, scopes: &[&str], revoked: bool) -> AdminApiKey {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let hash = hash_api_key(raw_key);
         let key = AdminApiKey {
             id: Uuid::new_v4(),
@@ -170,7 +170,7 @@ impl InMemoryRepo {
         client_type: ClientType,
         secret: Option<&str>,
     ) -> OAuthClient {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let client = OAuthClient {
             client_id: client_id.to_owned(),
             name: format!("Client {client_id}"),
@@ -200,7 +200,7 @@ impl UserStore for InMemoryRepo {
             }
             return Ok(RegistrationOutcome::Resumed(existing));
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user = User {
             id: UserId::new(Uuid::new_v4()),
             username: username.to_owned(),
@@ -266,7 +266,7 @@ impl UserStore for InMemoryRepo {
             return Ok(None);
         };
         user.is_active = is_active;
-        user.updated_at = Utc::now();
+        user.updated_at = Timestamp::now();
         Ok(Some(user.clone()))
     }
 
@@ -294,7 +294,7 @@ impl UserStore for InMemoryRepo {
             .push(Credential {
                 id: passkey.cred_id().as_slice().to_vec(),
                 name: name.map(str::to_owned),
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 last_used_at: None,
             });
         self.passkeys
@@ -353,7 +353,7 @@ impl UserStore for InMemoryRepo {
         &self,
         user_id: UserId,
         codes: &[RecoveryCodeRecord],
-        last_rotated_at: DateTime<Utc>,
+        last_rotated_at: Timestamp,
     ) -> Result<(), DomainError> {
         self.recovery.lock().unwrap().insert(
             user_id,
@@ -453,7 +453,7 @@ impl UserStore for InMemoryRepo {
             credentials,
             recovery_codes,
             connected_apps,
-            exported_at: Utc::now(),
+            exported_at: Timestamp::now(),
         }))
     }
 
@@ -488,7 +488,7 @@ impl OAuthClientStore for InMemoryRepo {
         if clients.contains_key(&client.client_id) {
             return Err(DomainError::Conflict("OAuth client already exists"));
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let created = OAuthClient {
             client_id: client.client_id.clone(),
             name: client.name.clone(),
@@ -510,7 +510,7 @@ impl OAuthClientStore for InMemoryRepo {
         client: &NewOAuthClient,
     ) -> Result<OAuthClient, DomainError> {
         let mut clients = self.clients.lock().unwrap();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let created_at = clients
             .get(&client.client_id)
             .map_or(now, |existing| existing.created_at);
@@ -565,7 +565,7 @@ impl OAuthClientStore for InMemoryRepo {
         if let Some(alg) = patch.signing_alg {
             existing.signing_alg = alg;
         }
-        existing.updated_at = Utc::now();
+        existing.updated_at = Timestamp::now();
         Ok(Some(existing.clone()))
     }
 
@@ -591,7 +591,7 @@ impl OAuthClientStore for InMemoryRepo {
             .lock()
             .unwrap()
             .entry(key)
-            .or_insert_with(Utc::now);
+            .or_insert_with(Timestamp::now);
         Ok(())
     }
 
@@ -668,7 +668,7 @@ impl AdminKeyStore for InMemoryRepo {
             key_hash: key_hash.to_vec(),
             scopes: scopes.to_vec(),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
         keys.insert(key_hash.to_vec(), key.clone());
         Ok(key)
@@ -792,7 +792,7 @@ impl TokenSigner for FakeTokenSigner {
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
         let claims: AccessTokenClaims =
             serde_json::from_str(raw).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        if claims.exp <= Utc::now().timestamp() {
+        if claims.exp <= Timestamp::now().as_second() {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
         Ok(claims)
@@ -808,7 +808,7 @@ impl TokenSigner for FakeTokenSigner {
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
         let claims: RefreshTokenClaims =
             serde_json::from_str(raw).map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        if validate_exp && claims.exp <= Utc::now().timestamp() {
+        if validate_exp && claims.exp <= Timestamp::now().as_second() {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
         Ok(claims)
@@ -914,7 +914,7 @@ impl InMemorySessionStore {
                 user_id,
                 binding: binding.clone(),
                 family_id: family_id.to_owned(),
-                issued_at_ms: Utc::now().timestamp_millis(),
+                issued_at_ms: Timestamp::now().as_millisecond(),
             },
         );
         self.families
@@ -1055,7 +1055,7 @@ impl SessionStore for InMemorySessionStore {
                         user_id: params.user_id,
                         binding: expected_binding.clone(),
                         family_id: params.family_id.to_owned(),
-                        issued_at_ms: Utc::now().timestamp_millis(),
+                        issued_at_ms: Timestamp::now().as_millisecond(),
                     },
                 );
                 families.insert(
@@ -1121,7 +1121,7 @@ impl SessionStore for InMemorySessionStore {
         self.user_revoked_before
             .lock()
             .unwrap()
-            .insert(user_id, Utc::now().timestamp_millis());
+            .insert(user_id, Timestamp::now().as_millisecond());
         let fams: Vec<String> = self
             .families
             .lock()

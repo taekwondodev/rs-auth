@@ -11,11 +11,12 @@ mod migration_filename {
 }
 
 #[test]
-fn embedded_migrations_are_ordered_and_exclude_v0_role_bootstrap() {
+fn embedded_migrations_are_ordered_starting_at_v1() {
     let migrations = embedded_migrations();
     let versions: Vec<i32> = migrations.iter().map(|m| m.version).collect();
 
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(versions, vec![1]);
+    assert_eq!(migrations[0].name, "Initial_Schema");
     for m in migrations {
         assert!(!m.name.is_empty(), "V{} has empty name", m.version);
         assert!(!m.sql.trim().is_empty(), "V{} has empty SQL", m.version);
@@ -125,9 +126,35 @@ fn plan_migrations_handles_fresh_idempotent_partial_and_checksum_mismatch() {
 
 #[test]
 fn plan_migrations_supports_baseline_adoption_and_validates_target() {
-    let migrations = embedded_migrations();
+    let migrations = [
+        Migration {
+            version: 1,
+            name: "V1",
+            sql: "CREATE TABLE t1 ();",
+        },
+        Migration {
+            version: 2,
+            name: "V2",
+            sql: "CREATE TABLE t2 ();",
+        },
+        Migration {
+            version: 3,
+            name: "V3",
+            sql: "CREATE TABLE t3 ();",
+        },
+        Migration {
+            version: 4,
+            name: "V4",
+            sql: "CREATE TABLE t4 ();",
+        },
+        Migration {
+            version: 5,
+            name: "V5",
+            sql: "CREATE TABLE t5 ();",
+        },
+    ];
 
-    let plan = plan_migrations(migrations, &HashMap::new(), Some(5)).unwrap();
+    let plan = plan_migrations(&migrations, &HashMap::new(), Some(3)).unwrap();
     let actions: Vec<MigrationAction> = plan.iter().map(|(_, _, a)| *a).collect();
     assert_eq!(
         actions,
@@ -135,41 +162,21 @@ fn plan_migrations_supports_baseline_adoption_and_validates_target() {
             MigrationAction::Baseline(1),
             MigrationAction::Baseline(2),
             MigrationAction::Baseline(3),
-            MigrationAction::Baseline(4),
-            MigrationAction::Baseline(5),
-            MigrationAction::Apply(6),
-            MigrationAction::Apply(7),
-            MigrationAction::Apply(8),
-        ],
-        "baseline at V5 must adopt V1..V5 without schema_migrations rows and still apply V6..V8"
-    );
-
-    let partial = plan_migrations(migrations, &HashMap::new(), Some(3)).unwrap();
-    let partial_actions: Vec<MigrationAction> = partial.iter().map(|(_, _, a)| *a).collect();
-    assert_eq!(
-        partial_actions,
-        vec![
-            MigrationAction::Baseline(1),
-            MigrationAction::Baseline(2),
-            MigrationAction::Baseline(3),
             MigrationAction::Apply(4),
             MigrationAction::Apply(5),
-            MigrationAction::Apply(6),
-            MigrationAction::Apply(7),
-            MigrationAction::Apply(8),
         ],
-        "baseline at V3 must adopt V1..V3 and apply V4..V8"
+        "baseline at V3 must adopt V1..V3 and apply V4..V5"
     );
 
     assert!(
-        plan_migrations(migrations, &HashMap::new(), Some(99)).is_err(),
+        plan_migrations(&migrations, &HashMap::new(), Some(99)).is_err(),
         "unknown baseline version must be rejected"
     );
 
     let mut applied = HashMap::new();
     applied.insert(4, checksum(migrations[3].sql));
     assert!(
-        plan_migrations(migrations, &applied, Some(3)).is_err(),
+        plan_migrations(&migrations, &applied, Some(3)).is_err(),
         "baseline behind an already-applied version must be rejected"
     );
 }

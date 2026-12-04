@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// Characters excluded to avoid transcription ambiguity (0/O, 1/I/l). The
 /// alphabet has 55 symbols — no punctuation, all unambiguous for manual entry.
@@ -29,7 +29,7 @@ pub struct RecoveryCodeRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RecoveryLockout {
     pub attempts: u32,
-    pub locked_until: Option<DateTime<Utc>>,
+    pub locked_until: Option<Timestamp>,
 }
 
 /// Everything the service needs about a user's recovery state in one fetch:
@@ -39,7 +39,7 @@ pub struct RecoveryLockout {
 pub struct RecoveryState {
     pub codes: Vec<RecoveryCodeRecord>,
     pub lockout: RecoveryLockout,
-    pub last_rotated_at: Option<DateTime<Utc>>,
+    pub last_rotated_at: Option<Timestamp>,
 }
 
 /// Pure domain functions for recovery-code generation and verification. No

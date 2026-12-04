@@ -6,10 +6,6 @@ use std::path::{Path, PathBuf};
 
 include!("migration_filename.rs");
 
-/// V0 is the local Docker role-bootstrap script (creates `server_app` and its
-/// database grants); schema migrations start at V1.
-const ROLE_BOOTSTRAP_VERSION: i32 = 0;
-
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let migrations_dir = manifest_dir
@@ -47,8 +43,11 @@ fn main() {
 
         println!("cargo:rerun-if-changed={}", path.display());
 
-        if version == ROLE_BOOTSTRAP_VERSION {
-            continue;
+        if version < 1 {
+            panic!(
+                "invalid SQL migration version V{version} in {}: versions must be >= 1",
+                migrations_dir.display()
+            );
         }
 
         if let Some((existing_name, _)) =

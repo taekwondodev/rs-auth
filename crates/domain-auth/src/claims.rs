@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64_URL_SAFE_NO_PAD};
-use chrono::Utc;
 use domain_shared::UserId;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -27,16 +27,16 @@ impl AccessTokenClaims {
         audience: &str,
         duration: Duration,
     ) -> Self {
-        let now = Utc::now();
-        let exp = now + chrono::Duration::from_std(duration).unwrap();
+        let now = Timestamp::now();
+        let exp = now.checked_add(duration).unwrap();
 
         Self {
             iss: issuer.to_owned(),
             aud: audience.to_owned(),
             sub: user_id,
             username,
-            iat: now.timestamp(),
-            exp: exp.timestamp(),
+            iat: now.as_second(),
+            exp: exp.as_second(),
         }
     }
 
@@ -74,16 +74,16 @@ impl IdTokenClaims {
         duration: Duration,
         nonce: Option<String>,
     ) -> Self {
-        let now = Utc::now();
-        let exp = now + chrono::Duration::from_std(duration).unwrap();
+        let now = Timestamp::now();
+        let exp = now.checked_add(duration).unwrap();
 
         Self {
             iss: issuer.to_owned(),
             aud: audience.to_owned(),
             sub: user_id,
             preferred_username: username,
-            iat: now.timestamp(),
-            exp: exp.timestamp(),
+            iat: now.as_second(),
+            exp: exp.as_second(),
             nonce,
         }
     }
@@ -118,8 +118,8 @@ impl RefreshTokenClaims {
         audience: &str,
         duration: Duration,
     ) -> Self {
-        let now = Utc::now();
-        let exp = now + chrono::Duration::from_std(duration).unwrap();
+        let now = Timestamp::now();
+        let exp = now.checked_add(duration).unwrap();
 
         Self {
             iss: issuer.to_owned(),
@@ -128,8 +128,8 @@ impl RefreshTokenClaims {
             username,
             jti: Self::generate_jti(),
             family_id: family_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-            iat: now.timestamp(),
-            exp: exp.timestamp(),
+            iat: now.as_second(),
+            exp: exp.as_second(),
         }
     }
 

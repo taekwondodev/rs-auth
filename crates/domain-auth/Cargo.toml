@@ -11,7 +11,7 @@ test-utils = []
 
 [dependencies]
 domain-shared = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

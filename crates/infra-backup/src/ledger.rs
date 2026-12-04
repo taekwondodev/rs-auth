@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
-use chrono::{DateTime, Utc};
 use domain_auth::{DomainError, ErasureLedger};
 use domain_shared::UserId;
+use jiff::Timestamp;
 use rs_repository_utils::{HealthIndicator, HealthStatus, ServiceHealth};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -51,7 +51,7 @@ impl ErasureLedgerConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErasureRecord {
     pub user_id: UserId,
-    pub deleted_at: DateTime<Utc>,
+    pub deleted_at: Timestamp,
 }
 
 /// Append-only, fsynced NDJSON erasure ledger stored outside PostgreSQL so
@@ -89,7 +89,7 @@ impl FileErasureLedger {
 
     /// Atomically compacts the erasure ledger under a cross-process advisory
     /// file lock, removing only entries strictly older than `cutoff`.
-    pub async fn prune_before(&self, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+    pub async fn prune_before(&self, cutoff: Timestamp) -> anyhow::Result<usize> {
         let _guard = self.write_lock.lock().await;
         let path = self.path.clone();
         tokio::task::spawn_blocking(move || prune_before_sync(&path, cutoff))
@@ -218,7 +218,7 @@ fn read_records_unlocked(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
     };
 
     let reader = BufReader::new(file);
-    let mut latest_by_user: HashMap<UserId, DateTime<Utc>> = HashMap::new();
+    let mut latest_by_user: HashMap<UserId, Timestamp> = HashMap::new();
     for (idx, line_result) in reader.lines().enumerate() {
         let line = line_result.with_context(|| {
             format!(
@@ -264,7 +264,7 @@ fn read_records_sync(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
     read_records_unlocked(path)
 }
 
-fn prune_before_sync(path: &Path, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+fn prune_before_sync(path: &Path, cutoff: Timestamp) -> anyhow::Result<usize> {
     if !path.exists() {
         return Ok(0);
     }
@@ -319,7 +319,7 @@ impl ErasureLedger for FileErasureLedger {
     async fn record_erasure(
         &self,
         user_id: UserId,
-        deleted_at: DateTime<Utc>,
+        deleted_at: Timestamp,
     ) -> Result<(), DomainError> {
         let _guard = self.write_lock.lock().await;
         let path = self.path.clone();
@@ -376,7 +376,7 @@ impl HealthIndicator for FileErasureLedger {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use jiff::SignedDuration;
     use uuid::Uuid;
 
     use super::*;
@@ -398,9 +398,9 @@ mod tests {
 
         let u1 = UserId::new(Uuid::new_v4());
         let u2 = UserId::new(Uuid::new_v4());
-        let t1 = Utc::now();
-        let t2 = t1 + Duration::seconds(5);
-        let t3 = t1 + Duration::seconds(10);
+        let t1 = Timestamp::now();
+        let t2 = t1 + SignedDuration::from_secs(5);
+        let t3 = t1 + SignedDuration::from_secs(10);
 
         ledger.record_erasure(u1, t1).await.unwrap();
         ledger.record_erasure(u2, t2).await.unwrap();
@@ -450,7 +450,7 @@ mod tests {
 
         let ledger = FileErasureLedger::new(&impossible_path);
         let err = ledger
-            .record_erasure(UserId::new(Uuid::new_v4()), Utc::now())
+            .record_erasure(UserId::new(Uuid::new_v4()), Timestamp::now())
             .await
             .unwrap_err();
         assert!(matches!(err, DomainError::Internal(_)));

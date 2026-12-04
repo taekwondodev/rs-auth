@@ -4,12 +4,12 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use chrono::Utc;
 use domain_auth::{
     AuthCodeConsumeOutcome, AuthorizationCodeRecord, ClientContext, DomainError,
     RotateSessionParams, SecurityEvent, SessionAudience, SessionStore, UserId, VerifySessionParams,
     WebAuthnChallenge,
 };
+use jiff::Timestamp;
 use redis::aio::ConnectionManager;
 use rs_repository_utils::{
     BaseRedisRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
@@ -106,8 +106,8 @@ impl SessionStore for RedisSessionStore {
         let user_families_key = queries::session::user_families_key(user_id);
         let family_revoked_key = queries::session::family_revoked_key(family_id);
         let revoked_before_key = queries::session::user_revoked_before_key(user_id);
-        let ttl = (exp - Utc::now().timestamp()).max(1) as u64;
-        let issued_at_ms = Utc::now().timestamp_millis();
+        let ttl = (exp - Timestamp::now().as_second()).max(1) as u64;
+        let issued_at_ms = Timestamp::now().as_millisecond();
         let user_id_owned = user_id.to_string();
         let binding = scope_binding(audience);
 
@@ -199,9 +199,9 @@ impl SessionStore for RedisSessionStore {
         let family_revoked_key = queries::session::family_revoked_key(params.family_id);
         let revoked_before_key = queries::session::user_revoked_before_key(params.user_id);
 
-        let new_ttl = (params.new_exp - Utc::now().timestamp()).max(1) as u64;
+        let new_ttl = (params.new_exp - Timestamp::now().as_second()).max(1) as u64;
         let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
-        let new_issued_at_ms = Utc::now().timestamp_millis();
+        let new_issued_at_ms = Timestamp::now().as_millisecond();
 
         let user_id_str = params.user_id.to_string();
         let binding = scope_binding(params.audience);
@@ -328,7 +328,7 @@ impl SessionStore for RedisSessionStore {
         let user_families_key = queries::session::user_families_key(user_id);
         let revoked_before_key = queries::session::user_revoked_before_key(user_id);
         let revoke_ttl = self.refresh_token_ttl.as_secs().max(1);
-        let now_ms = Utc::now().timestamp_millis();
+        let now_ms = Timestamp::now().as_millisecond();
 
         self.base
             .execute_with_circuit_breaker("delete", |mut conn| async move {

@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::future::Future;
 use std::pin::Pin;
 
-use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use domain_auth::{
     AccountExport, AdminApiKey, AdminKeyStore, Credential, DomainError, NewOAuthClient,
     OAuthClient, OAuthClientPatch, OAuthClientStore, OAuthRefreshContext, RecoveryCodeRecord,
     RecoveryLockout, RecoveryState, RegistrationOutcome, User, UserId, UserStore,
 };
+use jiff::Timestamp;
 use rs_repository_utils::{
     BaseRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
     ServiceHealth,
@@ -469,7 +469,7 @@ impl UserStore for Repository {
         &self,
         user_id: UserId,
         codes: &[RecoveryCodeRecord],
-        last_rotated_at: DateTime<Utc>,
+        last_rotated_at: Timestamp,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
         self.base
@@ -591,7 +591,7 @@ impl UserStore for Repository {
         let user_id = user_id.into_inner();
         self.base
             .execute_with_circuit_breaker("update", "recovery_state", |db| async move {
-                let preserve_last_rotated_at = Option::<DateTime<Utc>>::None;
+                let preserve_last_rotated_at = Option::<Timestamp>::None;
                 let client = db.get().await?;
                 client
                     .execute(
@@ -649,7 +649,7 @@ impl UserStore for Repository {
                     credentials,
                     recovery_codes,
                     connected_apps,
-                    exported_at: Utc::now(),
+                    exported_at: Timestamp::now(),
                 }))
             })
             .await

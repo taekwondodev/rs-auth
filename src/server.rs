@@ -25,9 +25,10 @@ impl ServerConfig {
 
 /// Runs the public router and the internal (`/healthz`, `/metrics`, and private
 /// `/v1/admin/*`) router on two separate listeners concurrently.
-/// `internal_bind_addr` must stay unpublished in `compose.yaml`'s `ports:` —
-/// that's what keeps it off the public internet while still reachable
-/// container-to-container (e.g. by Prometheus or internal admin tooling).
+/// `internal_bind_addr` is exposed only on the `ClusterIP` `rs-auth-internal`
+/// Service in `deploy/k8s/base/rs-auth.yaml` and restricted by `NetworkPolicy`,
+/// keeping it off the public internet while reachable in-cluster (e.g. by
+/// Prometheus or internal admin tooling).
 pub async fn start_servers(public_app: Router, internal_app: Router, config: &ServerConfig) {
     let public_listener = TcpListener::bind(&config.bind_addr).await.unwrap();
     let internal_listener = TcpListener::bind(&config.internal_bind_addr).await.unwrap();

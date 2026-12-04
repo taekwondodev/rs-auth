@@ -18,7 +18,7 @@
 
 ## Overview
 
-A self-hosted, passwordless login service shared by all your apps.
+A self-hosted, passwordless login service for Kubernetes, shared by all your apps.
 
 <p>
 <picture>
@@ -30,7 +30,7 @@ A self-hosted, passwordless login service shared by all your apps.
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.svg">
-  <img src="docs/assets/overview-light.svg" width="100%" alt="Apps sign in at rs-auth with a passkey and receive tokens, call your backends with the access token, and backends verify it with cached public keys. rs-auth stores users in PostgreSQL and sessions in Redis.">
+  <img src="docs/assets/overview-light.svg" width="100%" alt="Apps sign in at rs-auth through Kubernetes Gateway API (with cert-manager TLS) using a passkey, receive tokens, and call your backends, which verify tokens offline with cached public keys. Inside Kubernetes, rs-auth stores users in PostgreSQL 18, sessions in Redis 8, and runs scheduled encrypted backups via a CronJob.">
 </picture>
 </p>
 
@@ -48,9 +48,10 @@ Standard OAuth 2.1 with PKCE and OpenID Connect, so any OIDC client library work
 | Component | Provides |
 |---|---|
 | Hosted UI | Login, registration, recovery, passkeys, and GDPR data export / account deletion (`/account`) |
-| OAuth / OIDC | `/oauth/*`, OpenID discovery, JWKS |
-| Admin API | Apps, access grants, account disable/delete, session revocation (private port) |
-| Encrypted backups | Scheduled AES-256-GCM Postgres dumps, retention pruning, and erasure-replaying `restore` |
+| OAuth / OIDC | `/oauth/*`, OpenID discovery, JWKS (`EdDSA` and post-quantum `ML-DSA`) |
+| Admin API | Apps, access grants, account disable/delete, session revocation (`ClusterIP`-only internal port) |
+| Kubernetes IaC | Kustomize `base`, `dev`, and `prod` overlays with Gateway API, `cert-manager` TLS, and `NetworkPolicy` |
+| Encrypted backups | Daily `CronJob` AES-256-GCM PostgreSQL 18 dumps, retention pruning, and erasure-replaying restore `Job` |
 | [TypeScript SDK](sdk/ts/README.md) | Browser sign-in flow and passkey ceremonies |
 | [Rust verifier](crates/rs-auth-verifier/README.md) | Token verification for Rust backends, with an Axum extractor |
 
@@ -61,22 +62,26 @@ Standard OAuth 2.1 with PKCE and OpenID Connect, so any OIDC client library work
 
 ## Quick start
 
-Requires macOS or Linux, Docker Compose v2, Git, OpenSSL, Perl, curl, and a browser with passkey support.
+Requires macOS or Linux, Kubernetes (`kubectl`, e.g. OrbStack Kubernetes on macOS), Git, OpenSSL, curl, and a browser with passkey support.
 
 ```sh
 git clone https://github.com/taekwondodev/rs-auth.git && cd rs-auth
-cp .env.example .env
-perl -pi -e "s|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=$(openssl rand -base64 32)|" .env
-perl -pi -e "s|^BACKUP_ENCRYPTION_KEY=.*|BACKUP_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
-echo 'OAUTH_SEED_CLIENTS=[{"client_id":"demo","name":"Demo app","redirect_uris":["http://localhost:3000/callback"]}]' >> .env
-docker compose up -d
+kubectl apply -f deploy/k8s/base/namespace.yaml
+kubectl -n rs-auth create secret generic rs-auth-secrets \
+  --from-literal=POSTGRES_SUPERUSER_PASSWORD="$(openssl rand -base64 24)" \
+  --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 24)" \
+  --from-literal=REDIS_PASSWORD="$(openssl rand -base64 24)" \
+  --from-literal=JWT_SECRET_KEY="$(openssl rand -base64 32)" \
+  --from-literal=BACKUP_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+kubectl apply -k deploy/k8s/overlays/dev
+kubectl -n rs-auth rollout status deployment/rs-auth
 
 curl http://localhost:8080/.well-known/openid-configuration
 ```
 
-The last command returns the discovery document once the service is up. Stop it with `docker compose down`.
+The last command returns the discovery document once the deployment is ready. Tear it down with `kubectl delete -k deploy/k8s/overlays/dev`.
 
-`compose.yaml` pulls the pre-built image from `ghcr.io/taekwondodev/rs-auth` (set `RS_AUTH_TAG` to pin a specific tag instead of `latest`).
+For production with Gateway API and automated `cert-manager` TLS certificates, see [Operations](docs/operations.md).
 
 ## Sign in to the demo app
 
@@ -134,13 +139,17 @@ On the backend, verify tokens with the [Rust verifier](crates/rs-auth-verifier/R
 
 ## Back up and restore
 
-Scheduled AES-256-GCM PostgreSQL backups run automatically via the `backup` service with retention pruning. Run a manual backup or restore with automatic GDPR erasure replay:
+Scheduled AES-256-GCM PostgreSQL backups run daily via the `rs-auth-backup` `CronJob` (`0 2 * * *`) with retention pruning. Trigger a manual backup or run the declarative restore [`Job`](deploy/k8s/jobs/restore-job.yaml) with automatic GDPR erasure replay:
 
 ```sh
-docker compose run --rm backup /bin/server backup
-docker compose stop server backup
-docker compose run --rm backup /bin/server restore /var/backups/rs-auth/<backup-file>.pgdump.enc
-docker compose start server backup
+kubectl -n rs-auth create job --from=cronjob/rs-auth-backup manual-backup
+kubectl -n rs-auth wait --for=condition=complete job/manual-backup --timeout=120s
+
+# Restore (scale server to 0 while restoring, then scale back up):
+kubectl -n rs-auth scale deployment/rs-auth --replicas=0
+sed 's|<BACKUP_FILE>|rs-auth-backup-YYYYMMDDTHHMMSSZ.pgdump.enc|' deploy/k8s/jobs/restore-job.yaml | kubectl apply -f -
+kubectl -n rs-auth wait --for=condition=complete job/rs-auth-restore --timeout=300s
+kubectl -n rs-auth scale deployment/rs-auth --replicas=1
 ```
 
 ## Documentation

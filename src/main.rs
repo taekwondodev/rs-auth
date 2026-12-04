@@ -47,7 +47,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        cli::CliCommand::Backup { daemon } => {
+        cli::CliCommand::Backup => {
             tracing_init::init_tracing();
             let config = match BackupConfig::from_env() {
                 Ok(cfg) => cfg,
@@ -57,33 +57,22 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            if daemon {
-                match infra_backup::run_backup_daemon(&config).await {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(err) => {
-                        tracing::error!(error = %err, "backup.daemon_failed");
-                        eprintln!("Backup daemon failed: {err:#}");
-                        ExitCode::FAILURE
-                    }
+            match infra_backup::run_backup_once(&config).await {
+                Ok(report) => {
+                    tracing::info!(
+                        backup_path = %report.backup_path.display(),
+                        encrypted_bytes = report.encrypted_bytes,
+                        pruned_backups = report.pruned_backups,
+                        surviving_backups = report.surviving_backups,
+                        pruned_ledger_entries = report.pruned_ledger_entries,
+                        "backup.completed"
+                    );
+                    ExitCode::SUCCESS
                 }
-            } else {
-                match infra_backup::run_backup_once(&config).await {
-                    Ok(report) => {
-                        tracing::info!(
-                            backup_path = %report.backup_path.display(),
-                            encrypted_bytes = report.encrypted_bytes,
-                            pruned_backups = report.pruned_backups,
-                            surviving_backups = report.surviving_backups,
-                            pruned_ledger_entries = report.pruned_ledger_entries,
-                            "backup.completed"
-                        );
-                        ExitCode::SUCCESS
-                    }
-                    Err(err) => {
-                        tracing::error!(error = %err, "backup.failed");
-                        eprintln!("Backup failed: {err:#}");
-                        ExitCode::FAILURE
-                    }
+                Err(err) => {
+                    tracing::error!(error = %err, "backup.failed");
+                    eprintln!("Backup failed: {err:#}");
+                    ExitCode::FAILURE
                 }
             }
         }

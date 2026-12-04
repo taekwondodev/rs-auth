@@ -6,7 +6,7 @@ Usage: rs-auth [COMMAND]
 Commands:
   (none)                          Start the public and internal HTTP servers
   migrate [--baseline <VERSION>]  Apply pending SQL migrations (optionally adopting V1..VERSION)
-  backup [--daemon]               Create an encrypted PostgreSQL backup (or run scheduled daemon)
+  backup                          Create an encrypted PostgreSQL backup and prune expired archives
   restore <BACKUP_FILE>           Decrypt, restore a backup, and replay the GDPR erasure ledger
   help                            Show this usage message";
 
@@ -14,7 +14,7 @@ Commands:
 pub enum CliCommand {
     Serve,
     Migrate { baseline: Option<i32> },
-    Backup { daemon: bool },
+    Backup,
     Restore { backup_file: PathBuf },
     Help,
 }
@@ -50,19 +50,13 @@ where
     I: Iterator<Item = S>,
     S: AsRef<str>,
 {
-    let Some(flag) = rest.next() else {
-        return Ok(CliCommand::Backup { daemon: false });
-    };
-    if flag.as_ref() != "--daemon" {
+    if let Some(arg) = rest.next() {
         return Err(format!(
-            "Unknown flag '{}' for backup.\n\n{USAGE}",
-            flag.as_ref()
+            "Unknown argument '{}' for backup.\n\n{USAGE}",
+            arg.as_ref()
         ));
     }
-    if rest.next().is_some() {
-        return Err(format!("Unexpected extra arguments.\n\n{USAGE}"));
-    }
-    Ok(CliCommand::Backup { daemon: true })
+    Ok(CliCommand::Backup)
 }
 
 fn parse_restore_args<I, S>(mut rest: I) -> Result<CliCommand, String>
