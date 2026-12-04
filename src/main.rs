@@ -4,7 +4,7 @@ use std::sync::Arc;
 use infra_backup::{BackupConfig, ErasureLedgerConfig, FileErasureLedger};
 use infra_jwt::{JwtConfig, JwtCrypto, RedisConfig, RedisSessionStore};
 use infra_postgres::{DbConfig, Repository};
-use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig, HealthIndicator};
+use resilience::{CircuitBreaker, CircuitBreakerConfig, HealthIndicator};
 
 mod cli;
 mod metrics;

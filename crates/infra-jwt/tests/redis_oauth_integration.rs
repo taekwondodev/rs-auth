@@ -16,7 +16,7 @@ use domain_auth::{
 use infra_jwt::{JwtConfig, JwtCrypto, RedisSessionStore};
 use jiff::Timestamp;
 use redis::{AsyncCommands, Client, aio::ConnectionManager};
-use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
+use resilience::{CircuitBreaker, CircuitBreakerConfig};
 use uuid::Uuid;
 
 const ACTIVE_SECRET: &str = "live-redis-integration-secret-at-least-32-bytes!";

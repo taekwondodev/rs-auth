@@ -1,6 +1,6 @@
 # `with_transaction` is by-value: the async-closure HRTB limitation
 
-`rs_repository_utils::BaseRepository::with_transaction` passes the pooled connection to its closure by value; the closure opens and explicitly commits its own `Transaction` (dropping rolls back on error or early return).
+`resilience::BaseRepository::with_transaction` passes the pooled connection to its closure by value; the closure opens and explicitly commits its own `Transaction` (dropping rolls back on error or early return).
 
 ## Why `&Transaction` auto-commit was rejected
 

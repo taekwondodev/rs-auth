@@ -13,7 +13,7 @@ use domain_auth::{
     UserId, UserStore,
 };
 use infra_postgres::{Repository, migrate::run_migrations};
-use rs_repository_utils::{CircuitBreaker, CircuitBreakerConfig};
+use resilience::{CircuitBreaker, CircuitBreakerConfig};
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 

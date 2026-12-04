@@ -1,7 +1,7 @@
 //! Workspace architecture, convention, security, and documentation invariants.
 //!
 //! Enforces structural rules mechanically so they do not depend on prose:
-//! - Hexagonal crate dependency direction and minimal `rs-repository-utils` features
+//! - Hexagonal crate dependency direction and minimal `resilience` features
 //! - Static dispatch on ports (only `HealthIndicator`, `RepositoryObserver`, and
 //!   `Future` trait objects are permitted)
 //! - Single `DomainError` per bounded context and single error `IntoResponse`
@@ -37,7 +37,7 @@ const DOMAIN_FORBIDDEN_DEPS: [&str; 18] = [
     "deadpool-postgres",
     "sqlx",
     "redis",
-    "rs-repository-utils",
+    "resilience",
     "prometheus",
     "jsonwebtoken",
     "aws-lc-rs",
@@ -300,9 +300,9 @@ fn workspace_dependency_direction() {
             }
         } else if crate_name.starts_with("infra-") {
             for dep in &workspace_deps {
-                if !dep.starts_with("domain-") {
+                if !dep.starts_with("domain-") && *dep != "resilience" {
                     violations.push(format!(
-                        "adapter {crate_name} must only depend on domain-* workspace crates (found `{dep}`)"
+                        "adapter {crate_name} must only depend on domain-* and resilience workspace crates (found `{dep}`)"
                     ));
                 }
             }
@@ -315,9 +315,9 @@ fn workspace_dependency_direction() {
             }
         } else if crate_name == "http" {
             for dep in &workspace_deps {
-                if !dep.starts_with("domain-") {
+                if !dep.starts_with("domain-") && *dep != "resilience" {
                     violations.push(format!(
-                        "http adapter must only depend on domain-* workspace crates (found `{dep}`)"
+                        "http adapter must only depend on domain-* and resilience workspace crates (found `{dep}`)"
                     ));
                 }
             }
@@ -327,9 +327,11 @@ fn workspace_dependency_direction() {
                     "rs-auth-verifier must have zero workspace dependencies (found `{dep}`)"
                 ));
             }
-            if deps.contains_key("rs-repository-utils") {
-                violations
-                    .push("rs-auth-verifier must not depend on rs-repository-utils".to_string());
+        } else if crate_name == "resilience" {
+            for dep in &workspace_deps {
+                violations.push(format!(
+                    "resilience must stay project-agnostic with zero workspace dependencies (found `{dep}`)"
+                ));
             }
         }
     }
@@ -342,7 +344,7 @@ fn workspace_dependency_direction() {
 }
 
 #[test]
-fn rs_repository_utils_features_are_minimal() {
+fn resilience_features_are_minimal() {
     let root = workspace_root();
     let root_manifest = fs::read_to_string(root.join("Cargo.toml")).expect("root Cargo.toml");
     let mut manifests = workspace_crate_manifests();
@@ -355,29 +357,29 @@ fn rs_repository_utils_features_are_minimal() {
     let mut violations = Vec::new();
     for (crate_name, _, deps) in &manifests {
         let expected: Option<&[&str]> = match crate_name.as_str() {
-            "infra-postgres" => Some(&["postgres", "health"]),
-            "infra-jwt" => Some(&["redis", "health"]),
-            "infra-backup" | "http" | "rs-auth" => Some(&["health"]),
+            "infra-postgres" => Some(&["postgres"]),
+            "infra-jwt" => Some(&["redis"]),
+            "infra-backup" | "http" | "rs-auth" => Some(&[]),
             name if name.starts_with("domain-") || name == "rs-auth-verifier" => None,
             _ => continue,
         };
         let actual = deps
-            .get("rs-repository-utils")
+            .get("resilience")
             .map(|value| extract_feature_list(value));
 
         match (expected, actual) {
             (None, Some(features)) => violations.push(format!(
-                "{crate_name} must not depend on rs-repository-utils (found features {features:?})"
+                "{crate_name} must not depend on resilience (found features {features:?})"
             )),
             (Some(want), None) => violations.push(format!(
-                "{crate_name} must depend on rs-repository-utils with features {want:?}"
+                "{crate_name} must depend on resilience with features {want:?}"
             )),
             (Some(want), Some(got)) => {
                 let want_set: BTreeSet<&str> = want.iter().copied().collect();
                 let got_set: BTreeSet<&str> = got.iter().map(String::as_str).collect();
                 if want_set != got_set {
                     violations.push(format!(
-                        "{crate_name} rs-repository-utils features must be {want:?}, found {got:?}"
+                        "{crate_name} resilience features must be {want:?}, found {got:?}"
                     ));
                 }
             }
@@ -387,7 +389,7 @@ fn rs_repository_utils_features_are_minimal() {
 
     assert!(
         violations.is_empty(),
-        "rs-repository-utils feature scope violations:\n{}",
+        "resilience feature scope violations:\n{}",
         violations.join("\n")
     );
 }

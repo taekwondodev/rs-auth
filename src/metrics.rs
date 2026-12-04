@@ -7,9 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
 use infra_postgres::PoolStats;
-use rs_repository_utils::{
-    CircuitBreakerState, HealthIndicator, RepositoryObserver, ServiceHealth,
-};
+use resilience::{CircuitBreakerState, HealthIndicator, RepositoryObserver, ServiceHealth};
 
 static DB_QUERY_DURATION: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| {
     prometheus::register_histogram_vec!(

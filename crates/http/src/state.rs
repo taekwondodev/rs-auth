@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use domain_auth::{AuthRepository, AuthService, ErasureLedger, SessionStore, TokenSigner};
-use rs_repository_utils::HealthIndicator;
+use resilience::HealthIndicator;
 
 use crate::{
     config::{AuthHostConfig, UiBrandingConfig},

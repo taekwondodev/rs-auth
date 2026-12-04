@@ -11,7 +11,7 @@ openapi = ["dep:utoipa", "dep:utoipa-swagger-ui"]
 
 [dependencies]
 domain-auth = { workspace = true }
-rs-repository-utils = { workspace = true, features = ["health"] }
+resilience = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
 tower = { workspace = true }

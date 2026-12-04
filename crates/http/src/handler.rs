@@ -704,7 +704,7 @@ where
     S: SessionStore + 'static,
     E: ErasureLedger + 'static,
 {
-    let report = rs_repository_utils::check_all(&state.health_indicators).await;
+    let report = resilience::check_all(&state.health_indicators).await;
     let healthy = report.is_healthy();
     metrics::track_health_check(healthy);
 

@@ -6,4 +6,4 @@ Adapter method bodies stay on `anyhow::Result` internally and convert once per p
 
 ## Why `classify_repo_error` is intentionally duplicated
 
-`infra-postgres` and `infra-jwt` do not share a helper crate and never depend on each other. Centralizing `classify_repo_error` in `domain-auth` would leak infrastructure vocabulary (`RepositoryError`, circuit breakers, connection pools) into the zero-infra-dependency domain crate. Keep the small boundary converter duplicated per adapter instead of introducing cross-adapter coupling.
+`infra-postgres` and `infra-jwt` never depend on each other, and shared `crates/resilience` stays `domain-*`-free so it remains project-agnostic. Centralizing `classify_repo_error` in `domain-auth` would leak infrastructure vocabulary (`CircuitOpen`, circuit breakers, connection pools) into the zero-infra-dependency domain crate. Keep the small boundary converter duplicated per adapter instead of introducing cross-adapter coupling.

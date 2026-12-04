@@ -10,9 +10,8 @@ use domain_auth::{
     RecoveryLockout, RecoveryState, RegistrationOutcome, User, UserId, UserStore,
 };
 use jiff::Timestamp;
-use rs_repository_utils::{
-    BaseRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
-    ServiceHealth,
+use resilience::{
+    BaseRepository, CircuitBreaker, CircuitOpen, HealthIndicator, RepositoryObserver, ServiceHealth,
 };
 use webauthn_rs::prelude::Passkey;
 
@@ -20,52 +19,27 @@ use crate::queries::recovery_codes as rc_queries;
 use crate::queries::recovery_state as rs_queries;
 use crate::{queries, row};
 
-/// True when the error chain contains a Postgres unique-violation (23505) —
-/// e.g. re-registering the same authenticator despite excludeCredentials.
-/// Surfaces as a clean `Conflict` instead of a 500.
-fn is_unique_violation(e: &anyhow::Error) -> bool {
-    e.chain().any(|cause| {
-        cause
-            .downcast_ref::<tokio_postgres::Error>()
-            .is_some_and(|pg| pg.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION))
-    })
+/// Postgres constraint errors reflect client state (409/404), not a database
+/// outage; handling them inside the closure keeps them from tripping the
+/// circuit breaker or inflating `db_errors_total`.
+fn is_pg_unique_violation(e: &tokio_postgres::Error) -> bool {
+    e.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
 }
 
-/// Boundary classifier for credential writes: a unique violation is a
-/// duplicate passkey -> `Conflict`; everything else falls through to the
-/// generic classifier.
-fn classify_write_error(e: anyhow::Error) -> DomainError {
-    if is_unique_violation(&e) {
-        DomainError::Conflict("Credential already exists")
-    } else {
-        classify_repo_error(e)
-    }
+fn is_pg_foreign_key_violation(e: &tokio_postgres::Error) -> bool {
+    e.code() == Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
 }
 
-fn classify_oauth_client_write_error(e: anyhow::Error) -> DomainError {
-    if is_unique_violation(&e) {
-        DomainError::Conflict("OAuth client already exists")
-    } else {
-        classify_repo_error(e)
-    }
+enum CredentialWriteOutcome {
+    Stored,
+    NotFound,
+    Duplicate,
 }
 
-fn is_foreign_key_violation(e: &anyhow::Error) -> bool {
-    e.chain().any(|cause| {
-        cause
-            .downcast_ref::<tokio_postgres::Error>()
-            .is_some_and(|pg| {
-                pg.code() == Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
-            })
-    })
-}
-
-fn classify_app_access_error(e: anyhow::Error) -> DomainError {
-    if is_foreign_key_violation(&e) {
-        DomainError::NotFound("User or OAuth client not found")
-    } else {
-        classify_repo_error(e)
-    }
+enum RegistrationWriteOutcome {
+    Completed,
+    AlreadyCompleted,
+    DuplicateCredential,
 }
 
 /// Internal (never crosses a trait boundary) decision of a removal attempt;
@@ -78,19 +52,13 @@ enum RemoveOutcome {
 
 /// Single boundary conversion point per public trait method (see module docs
 /// on `DomainError`): infra method bodies use `anyhow::Result` internally so
-/// every infra error (tokio-postgres, deadpool, RepositoryError, serde_json)
+/// every infra error (tokio-postgres, deadpool, CircuitOpen, serde_json)
 /// converts via anyhow's blanket `From`, then this classifies the
 /// handful of cases that need a specific `DomainError` variant instead of a
 /// generic `Internal`.
 fn classify_repo_error(e: anyhow::Error) -> DomainError {
-    match e.downcast::<RepositoryError>() {
-        Ok(RepositoryError::CircuitBreakerOpen(msg)) => {
-            DomainError::ServiceUnavailable(msg.to_string())
-        }
-        Ok(RepositoryError::InvalidQuery(_)) => {
-            DomainError::BadRequest("Invalid query parameters".into())
-        }
-        Ok(other) => DomainError::Internal(anyhow::anyhow!(other)),
+    match e.downcast::<CircuitOpen>() {
+        Ok(open) => DomainError::ServiceUnavailable(open.to_string()),
         Err(e) => DomainError::Internal(e),
     }
 }
@@ -145,25 +113,32 @@ impl Repository {
         Ok(())
     }
 
+    /// Returns `Ok(false)` on a duplicate credential (SQLSTATE `23505`) so the
+    /// caller can roll back cleanly without counting it as a backend outage.
     async fn create_credential(
         tx: &tokio_postgres::Transaction<'_>,
         user_id: UserId,
         passkey: &Passkey,
         name: Option<&str>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let passkey_json = serde_json::to_value(passkey)?;
         let user_id = user_id.into_inner();
-        tx.execute(
-            queries::credentials::INSERT,
-            &[
-                &passkey.cred_id().as_slice(),
-                &user_id,
-                &passkey_json,
-                &name,
-            ],
-        )
-        .await?;
-        Ok(())
+        match tx
+            .execute(
+                queries::credentials::INSERT,
+                &[
+                    &passkey.cred_id().as_slice(),
+                    &user_id,
+                    &passkey_json,
+                    &name,
+                ],
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(e) if is_pg_unique_violation(&e) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 }
 
@@ -317,14 +292,14 @@ impl UserStore for Repository {
         passkey: &Passkey,
         name: Option<&str>,
     ) -> Result<(), DomainError> {
-        let result: anyhow::Result<u64> = self
+        let outcome: anyhow::Result<CredentialWriteOutcome> = self
             .base
             .execute_with_circuit_breaker("insert", "credentials", |db| async move {
                 let client = db.get().await?;
                 let passkey_json = serde_json::to_value(passkey)?;
                 let user_id = user_id.into_inner();
 
-                client
+                match client
                     .execute(
                         queries::credentials::INSERT_OWNED_ACTIVE,
                         &[
@@ -335,14 +310,23 @@ impl UserStore for Repository {
                         ],
                     )
                     .await
-                    .map_err(Into::into)
+                {
+                    Ok(0) => Ok(CredentialWriteOutcome::NotFound),
+                    Ok(_) => Ok(CredentialWriteOutcome::Stored),
+                    Err(e) if is_pg_unique_violation(&e) => Ok(CredentialWriteOutcome::Duplicate),
+                    Err(e) => Err(e.into()),
+                }
             })
             .await;
 
-        match result {
-            Err(e) => Err(classify_write_error(e)),
-            Ok(0) => Err(DomainError::NotFound("User not found or inactive")),
-            Ok(_) => Ok(()),
+        match outcome.map_err(classify_repo_error)? {
+            CredentialWriteOutcome::Stored => Ok(()),
+            CredentialWriteOutcome::NotFound => {
+                Err(DomainError::NotFound("User not found or inactive"))
+            }
+            CredentialWriteOutcome::Duplicate => {
+                Err(DomainError::Conflict("Credential already exists"))
+            }
         }
     }
 
@@ -435,7 +419,7 @@ impl UserStore for Repository {
         name: Option<&str>,
     ) -> Result<(), DomainError> {
         let uid = user_id.into_inner();
-        let outcome: anyhow::Result<bool> = self
+        let outcome: anyhow::Result<RegistrationWriteOutcome> = self
             .base
             .with_transaction("insert", "credentials", |mut client| async move {
                 let tx = client.transaction().await?;
@@ -444,18 +428,24 @@ impl UserStore for Repository {
                     .execute(queries::users::ACTIVATE_PENDING, &[&uid])
                     .await?;
                 if activated == 0 {
-                    return Ok(false);
+                    return Ok(RegistrationWriteOutcome::AlreadyCompleted);
                 }
-                Repository::create_credential(&tx, user_id, passkey, name).await?;
+                if !Repository::create_credential(&tx, user_id, passkey, name).await? {
+                    return Ok(RegistrationWriteOutcome::DuplicateCredential);
+                }
                 tx.commit().await?;
-                Ok::<bool, anyhow::Error>(true)
+                Ok::<_, anyhow::Error>(RegistrationWriteOutcome::Completed)
             })
             .await;
 
-        match outcome {
-            Err(e) => Err(classify_write_error(e)),
-            Ok(true) => Ok(()),
-            Ok(false) => Err(DomainError::Conflict("Registration already completed")),
+        match outcome.map_err(classify_repo_error)? {
+            RegistrationWriteOutcome::Completed => Ok(()),
+            RegistrationWriteOutcome::AlreadyCompleted => {
+                Err(DomainError::Conflict("Registration already completed"))
+            }
+            RegistrationWriteOutcome::DuplicateCredential => {
+                Err(DomainError::Conflict("Credential already exists"))
+            }
         }
     }
 
@@ -559,25 +549,28 @@ impl UserStore for Repository {
         name: Option<&str>,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
-        let result: anyhow::Result<()> = self
+        let inserted: anyhow::Result<bool> = self
             .base
             .with_transaction("insert", "recovery", |mut client| async move {
                 let tx = client.transaction().await?;
 
-                Repository::create_credential(&tx, user_id.into(), passkey, name).await?;
+                if !Repository::create_credential(&tx, user_id.into(), passkey, name).await? {
+                    return Ok(false);
+                }
                 Repository::activate_user(&tx, username).await?;
 
                 tx.execute(rc_queries::CLEAR_BY_USER, &[&user_id]).await?;
                 tx.execute(rs_queries::DELETE_BY_USER, &[&user_id]).await?;
 
                 tx.commit().await?;
-                Ok::<(), anyhow::Error>(())
+                Ok::<bool, anyhow::Error>(true)
             })
             .await;
 
-        match result {
-            Err(e) => Err(classify_write_error(e)),
-            Ok(()) => Ok(()),
+        if inserted.map_err(classify_repo_error)? {
+            Ok(())
+        } else {
+            Err(DomainError::Conflict("Credential already exists"))
         }
     }
 
@@ -680,10 +673,11 @@ impl OAuthClientStore for Repository {
         let client_type = new_client.client_type.as_str();
         let signing_alg = new_client.signing_alg.as_str();
 
-        self.base
+        let inserted: Option<OAuthClient> = self
+            .base
             .execute_with_circuit_breaker("insert", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
+                match db_client
                     .query_one(
                         queries::oauth_clients::INSERT,
                         &[
@@ -697,12 +691,17 @@ impl OAuthClientStore for Repository {
                             &new_client.client_secret_hash,
                         ],
                     )
-                    .await?;
-                let mapped = row::oauth_client_from_row(&row)?;
-                Ok::<_, anyhow::Error>(mapped)
+                    .await
+                {
+                    Ok(row) => Ok::<_, anyhow::Error>(Some(row::oauth_client_from_row(&row)?)),
+                    Err(e) if is_pg_unique_violation(&e) => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
             })
             .await
-            .map_err(classify_oauth_client_write_error)
+            .map_err(classify_repo_error)?;
+
+        inserted.ok_or(DomainError::Conflict("OAuth client already exists"))
     }
 
     async fn upsert_seed_oauth_client(
@@ -821,16 +820,27 @@ impl OAuthClientStore for Repository {
         client_id: &str,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
-        self.base
+        let granted: bool = self
+            .base
             .execute_with_circuit_breaker("insert", "user_app_access", |db| async move {
                 let db_client = db.get().await?;
-                db_client
+                match db_client
                     .execute(queries::user_app_access::GRANT, &[&user_id, &client_id])
-                    .await?;
-                Ok::<_, anyhow::Error>(())
+                    .await
+                {
+                    Ok(_) => Ok::<_, anyhow::Error>(true),
+                    Err(e) if is_pg_foreign_key_violation(&e) => Ok(false),
+                    Err(e) => Err(e.into()),
+                }
             })
             .await
-            .map_err(classify_app_access_error)
+            .map_err(classify_repo_error)?;
+
+        if granted {
+            Ok(())
+        } else {
+            Err(DomainError::NotFound("User or OAuth client not found"))
+        }
     }
 
     async fn revoke_user_app_access(

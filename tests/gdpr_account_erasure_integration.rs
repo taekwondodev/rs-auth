@@ -21,7 +21,7 @@ use http::{
 };
 use infra_backup::FileErasureLedger;
 use infra_jwt::{JwtConfig, JwtCrypto};
-use rs_repository_utils::HealthIndicator;
+use resilience::HealthIndicator;
 use sha2::{Digest, Sha256};
 use tower::Service;
 use uuid::Uuid;

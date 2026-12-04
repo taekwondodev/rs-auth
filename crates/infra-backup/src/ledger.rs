@@ -11,7 +11,7 @@ use anyhow::Context;
 use domain_auth::{DomainError, ErasureLedger};
 use domain_shared::UserId;
 use jiff::Timestamp;
-use rs_repository_utils::{HealthIndicator, HealthStatus, ServiceHealth};
+use resilience::{HealthIndicator, HealthStatus, ServiceHealth};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 

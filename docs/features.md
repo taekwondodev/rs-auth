@@ -59,6 +59,7 @@ crates/infra-postgres   durable AuthRepository implementation (PostgreSQL 18)
 crates/infra-jwt        sync TokenSigner (JwtCrypto) and async Redis 8 SessionStore (RedisSessionStore)
 crates/infra-backup     AES-256-GCM encrypted backup/restore and zero-PII GDPR erasure ledger
 crates/http             axum adapter: generic AppState<R, T, S, E>, handlers, wire DTOs, Hosted UI, Admin API
+crates/resilience       project-agnostic circuit breaker, observed Postgres/Redis wrappers, and health-check aggregation
 crates/rs-auth-verifier standalone stateless JWKS verifier for downstream backends
 rs-auth (bin)           composition root, the only crate that picks concrete types
 ```

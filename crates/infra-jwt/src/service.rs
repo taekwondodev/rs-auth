@@ -11,8 +11,8 @@ use domain_auth::{
 };
 use jiff::Timestamp;
 use redis::aio::ConnectionManager;
-use rs_repository_utils::{
-    BaseRedisRepository, CircuitBreaker, HealthIndicator, RepositoryError, RepositoryObserver,
+use resilience::{
+    BaseRedisRepository, CircuitBreaker, CircuitOpen, HealthIndicator, RepositoryObserver,
     ServiceHealth,
 };
 use uuid::Uuid;
@@ -41,14 +41,8 @@ static CONSUME_AUTH_CODE_SCRIPT: LazyLock<redis::Script> =
 /// Single boundary conversion point per public trait method — mirrors
 /// `infra_postgres::classify_repo_error`.
 fn classify_repo_error(e: anyhow::Error) -> DomainError {
-    match e.downcast::<RepositoryError>() {
-        Ok(RepositoryError::CircuitBreakerOpen(msg)) => {
-            DomainError::ServiceUnavailable(msg.to_string())
-        }
-        Ok(RepositoryError::InvalidQuery(_)) => {
-            DomainError::BadRequest("Invalid query parameters".into())
-        }
-        Ok(other) => DomainError::Internal(anyhow::anyhow!(other)),
+    match e.downcast::<CircuitOpen>() {
+        Ok(open) => DomainError::ServiceUnavailable(open.to_string()),
         Err(e) => DomainError::Internal(e),
     }
 }
@@ -514,5 +508,39 @@ impl SessionStore for RedisSessionStore {
             DomainError::Internal(anyhow::anyhow!("corrupt webauthn challenge in Redis: {e}"))
         })?;
         Ok(Some(challenge))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use resilience::{CircuitBreaker, CircuitBreakerConfig};
+
+    use super::classify_repo_error;
+    use domain_auth::DomainError;
+
+    #[tokio::test]
+    async fn open_redis_circuit_maps_to_service_unavailable() {
+        let cb = CircuitBreaker::new(
+            "redis",
+            CircuitBreakerConfig {
+                failure_threshold: 1,
+                ..CircuitBreakerConfig::default()
+            },
+        );
+
+        let first: anyhow::Result<()> = cb
+            .call(|| async { Err::<(), anyhow::Error>(anyhow::anyhow!("connection reset")) })
+            .await;
+        assert!(matches!(
+            classify_repo_error(first.unwrap_err()),
+            DomainError::Internal(_)
+        ));
+
+        let second: anyhow::Result<()> = cb.call(|| async { Ok(()) }).await;
+        assert!(matches!(
+            classify_repo_error(second.unwrap_err()),
+            DomainError::ServiceUnavailable(ref msg)
+                if msg == "service 'redis' is temporarily unavailable"
+        ));
     }
 }

@@ -18,7 +18,7 @@ jiff = { workspace = true }
 uuid = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
-rs-repository-utils = { workspace = true, features = ["redis", "health"] }
+resilience = { workspace = true, features = ["redis"] }
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true }

@@ -156,15 +156,15 @@ pub struct HealthResponse {
 /// indicator that should be surfaced over HTTP means adding a field here by
 /// hand; that's a feature, not friction.
 ///
-/// Not a `From` impl: `rs_repository_utils::HealthReport` deliberately carries
+/// Not a `From` impl: `resilience::HealthReport` deliberately carries
 /// no timestamp (that's a presentation concern, not something the aggregation
 /// library should need a time-formatting dependency for), so this stamps one
 /// at the point the response is actually built.
 impl HealthResponse {
-    pub fn from_report(mut r: rs_repository_utils::HealthReport) -> Self {
-        fn missing() -> rs_repository_utils::ServiceHealth {
-            rs_repository_utils::ServiceHealth {
-                status: rs_repository_utils::HealthStatus::Unhealthy,
+    pub fn from_report(mut r: resilience::HealthReport) -> Self {
+        fn missing() -> resilience::ServiceHealth {
+            resilience::ServiceHealth {
+                status: resilience::HealthStatus::Unhealthy,
                 message: "indicator not registered".into(),
                 response_time_ms: None,
             }
@@ -210,8 +210,8 @@ pub struct ServiceHealth {
     pub response_time_ms: Option<u64>,
 }
 
-impl From<rs_repository_utils::ServiceHealth> for ServiceHealth {
-    fn from(s: rs_repository_utils::ServiceHealth) -> Self {
+impl From<resilience::ServiceHealth> for ServiceHealth {
+    fn from(s: resilience::ServiceHealth) -> Self {
         Self {
             status: s.status.into(),
             message: s.message.into_string(),
@@ -228,11 +228,11 @@ pub enum HealthStatus {
     Unhealthy,
 }
 
-impl From<rs_repository_utils::HealthStatus> for HealthStatus {
-    fn from(s: rs_repository_utils::HealthStatus) -> Self {
+impl From<resilience::HealthStatus> for HealthStatus {
+    fn from(s: resilience::HealthStatus) -> Self {
         match s {
-            rs_repository_utils::HealthStatus::Healthy => Self::Healthy,
-            rs_repository_utils::HealthStatus::Unhealthy => Self::Unhealthy,
+            resilience::HealthStatus::Healthy => Self::Healthy,
+            resilience::HealthStatus::Unhealthy => Self::Unhealthy,
         }
     }
 }
