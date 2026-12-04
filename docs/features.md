@@ -54,7 +54,7 @@ Cargo workspace with hexagonal (ports and adapters) boundaries and one crate per
 
 ```
 crates/domain-shared    shared-kernel identifiers only (e.g. UserId), no business logic
-crates/domain-auth      auth bounded context: entities, ports (UserStore, OAuthClientStore, AdminKeyStore, TokenSigner, SessionStore), AuthService, DomainError
+crates/domain-auth      auth bounded context: entities, ports (UserStore, OAuthClientStore, AdminKeyStore, TokenSigner, SessionStore, ErasureLedger), AuthService, DomainError
 crates/infra-postgres   durable AuthRepository implementation (PostgreSQL 18)
 crates/infra-jwt        sync TokenSigner (JwtCrypto) and async Redis 8 SessionStore (RedisSessionStore)
 crates/infra-backup     AES-256-GCM encrypted backup/restore and zero-PII GDPR erasure ledger
@@ -63,4 +63,4 @@ crates/rs-auth-verifier standalone stateless JWKS verifier for downstream backen
 rs-auth (bin)           composition root, the only crate that picks concrete types
 ```
 
-Ports are generic bounds monomorphized at the composition root, so the request path has no vtable indirection. Health checks are the single deliberate `dyn Trait` exception. The design encodes invariants in types (newtypes, validated constructors) so invalid states are unrepresentable. See [`AGENTS.md`](../AGENTS.md#architecture-boundaries) for the boundaries and [`docs/adr`](adr) for the recorded decisions.
+Ports are generic bounds monomorphized at the composition root, so the request path has no vtable indirection. Health checks are the single deliberate `dyn Trait` exception. Architectural boundaries are enforced in [`tests/architecture_invariants.rs`](../tests/architecture_invariants.rs); see [`docs/adr`](adr) for the recorded decisions.

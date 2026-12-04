@@ -19,6 +19,8 @@ mutex_atomic = "warn"
 rc_mutex = "warn"
 
 # Production hygiene and safety
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 dbg_macro = "warn"
 exit = "warn"
 lossy_float_literal = "warn"
@@ -26,17 +28,22 @@ mem_forget = "warn"
 rest_pat_in_fully_bound_structs = "warn"
 todo = "warn"
 
-# Memory and allocation discipline (docs/agents/rust-memory.md)
+# Memory and allocation discipline
 cloned_instead_of_copied = "warn"
+collection_is_never_read = "warn"
 flat_map_option = "warn"
 implicit_clone = "warn"
 inefficient_to_string = "warn"
+iter_cloned_collect = "warn"
 needless_collect = "warn"
 needless_pass_by_value = "warn"
+redundant_clone = "warn"
 ref_option = "warn"
 string_add = "warn"
 string_add_assign = "warn"
+trivially_copy_pass_by_ref = "warn"
 unnecessary_join = "warn"
+unnecessary_to_owned = "warn"
 verbose_file_reads = "warn"
 zero_sized_map_values = "warn"
 

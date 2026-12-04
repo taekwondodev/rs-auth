@@ -78,8 +78,8 @@ enum RemoveOutcome {
 
 /// Single boundary conversion point per public trait method (see module docs
 /// on `DomainError`): infra method bodies use `anyhow::Result` internally so
-/// every infra error (tokio-postgres, deadpool, RepositoryError, serde_json,
-/// FromRow) converts via anyhow's blanket `From`, then this classifies the
+/// every infra error (tokio-postgres, deadpool, RepositoryError, serde_json)
+/// converts via anyhow's blanket `From`, then this classifies the
 /// handful of cases that need a specific `DomainError` variant instead of a
 /// generic `Internal`.
 fn classify_repo_error(e: anyhow::Error) -> DomainError {

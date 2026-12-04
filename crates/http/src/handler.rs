@@ -746,7 +746,7 @@ where
                 HeaderValue::from_static("public, max-age=300, stale-while-revalidate=60"),
             ),
         ],
-        state.jwks_json.clone(),
+        state.jwks_json,
     )
 }
 
@@ -782,6 +782,6 @@ where
                 HeaderValue::from_static("public, max-age=3600"),
             ),
         ],
-        state.openid_config_json.clone(),
+        state.openid_config_json,
     )
 }

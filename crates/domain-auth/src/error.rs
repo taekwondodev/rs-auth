@@ -39,3 +39,11 @@ impl From<webauthn_rs::prelude::WebauthnError> for DomainError {
         DomainError::Internal(value.into())
     }
 }
+
+/// Compile-time guard: client-visible error variants must carry static literals
+/// so internal details from external libraries or runtime formatting cannot
+/// leak into HTTP responses.
+const _: fn(&'static str) -> DomainError = DomainError::NotFound;
+const _: fn(&'static str) -> DomainError = DomainError::Conflict;
+const _: fn(&'static str) -> DomainError = DomainError::Unauthorized;
+const _: fn(&'static str) -> DomainError = DomainError::Forbidden;

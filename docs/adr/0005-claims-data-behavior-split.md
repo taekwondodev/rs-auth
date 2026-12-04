@@ -1,8 +1,5 @@
 # Claims data and crypto logic split across crates
 
-`domain-auth::claims` holds `AccessTokenClaims`/`RefreshTokenClaims` as plain data (fields,
-`new()`, getters) with zero crypto dependencies; `infra-jwt::crypto::JwtCrypto` owns all
-encode/decode/HKDF/PEM logic as inherent methods operating on those public fields, rather than
-methods on the claim structs themselves. This keeps `domain-auth` free of `jsonwebtoken`/crypto
-deps, and means adding a claim field never requires touching `infra-jwt` unless the new field also
-changes validation rules.
+`AccessTokenClaims` and `RefreshTokenClaims` live in `domain-auth` as plain data without encode/decode methods; `infra-jwt::JwtCrypto` owns all signing, verification, HKDF, and key-encoding operations.
+
+This keeps `domain-auth` free of JWT and asymmetric crypto dependencies (enforced by `tests/architecture_invariants.rs::workspace_dependency_direction`) and allows adding claim fields without changing `infra-jwt` unless validation rules change.

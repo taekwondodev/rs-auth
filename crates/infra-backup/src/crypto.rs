@@ -58,9 +58,9 @@ fn derive_file_key(
     Ok(LessSafeKey::new(unbound))
 }
 
-fn build_chunk_nonce(nonce_prefix: &[u8; NONCE_PREFIX_LEN], chunk_index: u64) -> Nonce {
+fn build_chunk_nonce(nonce_prefix: [u8; NONCE_PREFIX_LEN], chunk_index: u64) -> Nonce {
     let mut raw = [0u8; NONCE_LEN];
-    raw[..NONCE_PREFIX_LEN].copy_from_slice(nonce_prefix);
+    raw[..NONCE_PREFIX_LEN].copy_from_slice(&nonce_prefix);
     raw[NONCE_PREFIX_LEN..].copy_from_slice(&chunk_index.to_be_bytes());
     Nonce::assume_unique_for_key(raw)
 }
@@ -135,7 +135,7 @@ pub fn encrypt_stream<R: Read, W: Write>(
 
         seal_buf.clear();
         seal_buf.extend_from_slice(&current[..current_len]);
-        let nonce = build_chunk_nonce(&nonce_prefix, chunk_index);
+        let nonce = build_chunk_nonce(nonce_prefix, chunk_index);
         let aad = build_chunk_aad(&header, chunk_index, flag);
         key.seal_in_place_append_tag(nonce, Aad::from(&aad), &mut seal_buf)
             .map_err(|_| anyhow::anyhow!("AES-256-GCM encryption failed on chunk {chunk_index}"))?;
@@ -225,7 +225,7 @@ pub fn decrypt_stream<R: Read, W: Write>(
             .read_exact(&mut frame_buf)
             .context("truncated backup archive: incomplete chunk payload")?;
 
-        let nonce = build_chunk_nonce(&nonce_prefix, chunk_index);
+        let nonce = build_chunk_nonce(nonce_prefix, chunk_index);
         let aad = build_chunk_aad(&header, chunk_index, flag);
         let plaintext = key
             .open_in_place(nonce, Aad::from(&aad), &mut frame_buf)

@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "alloc::string::String::into_boxed_str", reason = "keep owned String fields; shrinking after serde, env, or Postgres reads reallocates and forces re-cloning at tokio-postgres and jsonwebtoken boundaries" },
+    { path = "alloc::vec::Vec::into_boxed_slice", reason = "keep owned Vec<T> fields; shrinking after serde, env, or Postgres reads reallocates" },
+]
