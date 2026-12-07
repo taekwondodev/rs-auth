@@ -261,6 +261,99 @@ fn workspace_crate_manifests() -> Vec<(String, PathBuf, BTreeMap<String, String>
     manifests
 }
 
+fn check_crate_dependencies(
+    crate_name: &str,
+    deps: &BTreeMap<String, String>,
+    workspace_deps: &[&str],
+    violations: &mut Vec<String>,
+) {
+    match crate_name {
+        "domain-shared" => {
+            for dep in deps.keys() {
+                if !DOMAIN_SHARED_ALLOWED_DEPS.contains(&dep.as_str()) {
+                    violations.push(format!(
+                        "domain-shared must only hold cross-context identifiers (forbidden dep `{dep}`)"
+                    ));
+                }
+            }
+        }
+        name if name.starts_with("domain-") => {
+            check_domain_crate_dependencies(name, deps, workspace_deps, violations);
+        }
+        name if name.starts_with("infra-") => {
+            check_infra_crate_dependencies(name, deps, workspace_deps, violations);
+        }
+        "http" => {
+            for dep in workspace_deps {
+                if !dep.starts_with("domain-") && *dep != "resilience" {
+                    violations.push(format!(
+                        "http adapter must only depend on domain-* and resilience workspace crates (found `{dep}`)"
+                    ));
+                }
+            }
+        }
+        "rs-auth-verifier" => {
+            for dep in workspace_deps {
+                violations.push(format!(
+                    "rs-auth-verifier must have zero workspace dependencies (found `{dep}`)"
+                ));
+            }
+        }
+        "resilience" => {
+            for dep in workspace_deps {
+                violations.push(format!(
+                    "resilience must stay project-agnostic with zero workspace dependencies (found `{dep}`)"
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_domain_crate_dependencies(
+    crate_name: &str,
+    deps: &BTreeMap<String, String>,
+    workspace_deps: &[&str],
+    violations: &mut Vec<String>,
+) {
+    for dep in workspace_deps {
+        if *dep != "domain-shared" {
+            violations.push(format!(
+                "{crate_name} may only depend on domain-shared inside the workspace (found `{dep}`)"
+            ));
+        }
+    }
+    for dep in deps.keys() {
+        if DOMAIN_FORBIDDEN_DEPS.contains(&dep.as_str()) {
+            violations.push(format!(
+                "{crate_name} must not depend on infrastructure/HTTP/JWT crate `{dep}`"
+            ));
+        }
+    }
+}
+
+fn check_infra_crate_dependencies(
+    crate_name: &str,
+    deps: &BTreeMap<String, String>,
+    workspace_deps: &[&str],
+    violations: &mut Vec<String>,
+) {
+    for dep in workspace_deps {
+        if !dep.starts_with("domain-") && *dep != "resilience" {
+            violations.push(format!(
+                "adapter {crate_name} must only depend on domain-* and resilience workspace crates (found `{dep}`)"
+            ));
+        }
+    }
+    for forbidden in ["prometheus", "axum-prometheus"] {
+        if deps.contains_key(forbidden) {
+            violations.push(format!(
+                "adapter {crate_name} must receive RepositoryObserver from main.rs instead of depending on `{forbidden}`"
+            ));
+        }
+    }
+}
+
 #[test]
 fn workspace_dependency_direction() {
     let manifests = workspace_crate_manifests();
@@ -277,66 +370,7 @@ fn workspace_dependency_direction() {
             .filter(|dep| workspace_names.contains(dep.as_str()))
             .map(String::as_str)
             .collect();
-
-        if crate_name == "domain-shared" {
-            for dep in deps.keys() {
-                if !DOMAIN_SHARED_ALLOWED_DEPS.contains(&dep.as_str()) {
-                    violations.push(format!(
-                        "domain-shared must only hold cross-context identifiers (forbidden dep `{dep}`)"
-                    ));
-                }
-            }
-        } else if crate_name.starts_with("domain-") {
-            for dep in &workspace_deps {
-                if *dep != "domain-shared" {
-                    violations.push(format!(
-                        "{crate_name} may only depend on domain-shared inside the workspace (found `{dep}`)"
-                    ));
-                }
-            }
-            for dep in deps.keys() {
-                if DOMAIN_FORBIDDEN_DEPS.contains(&dep.as_str()) {
-                    violations.push(format!(
-                        "{crate_name} must not depend on infrastructure/HTTP/JWT crate `{dep}`"
-                    ));
-                }
-            }
-        } else if crate_name.starts_with("infra-") {
-            for dep in &workspace_deps {
-                if !dep.starts_with("domain-") && *dep != "resilience" {
-                    violations.push(format!(
-                        "adapter {crate_name} must only depend on domain-* and resilience workspace crates (found `{dep}`)"
-                    ));
-                }
-            }
-            for forbidden in ["prometheus", "axum-prometheus"] {
-                if deps.contains_key(forbidden) {
-                    violations.push(format!(
-                        "adapter {crate_name} must receive RepositoryObserver from main.rs instead of depending on `{forbidden}`"
-                    ));
-                }
-            }
-        } else if crate_name == "http" {
-            for dep in &workspace_deps {
-                if !dep.starts_with("domain-") && *dep != "resilience" {
-                    violations.push(format!(
-                        "http adapter must only depend on domain-* and resilience workspace crates (found `{dep}`)"
-                    ));
-                }
-            }
-        } else if crate_name == "rs-auth-verifier" {
-            for dep in &workspace_deps {
-                violations.push(format!(
-                    "rs-auth-verifier must have zero workspace dependencies (found `{dep}`)"
-                ));
-            }
-        } else if crate_name == "resilience" {
-            for dep in &workspace_deps {
-                violations.push(format!(
-                    "resilience must stay project-agnostic with zero workspace dependencies (found `{dep}`)"
-                ));
-            }
-        }
+        check_crate_dependencies(crate_name, deps, &workspace_deps, &mut violations);
     }
 
     assert!(
@@ -925,6 +959,81 @@ fn production_slice(source: &str) -> &str {
     source.split("#[cfg(test)]").next().unwrap_or(source)
 }
 
+fn check_forwarded_headers_in_file(
+    relative: &Path,
+    allowed_file: &Path,
+    prod: &str,
+    violations: &mut Vec<String>,
+) -> bool {
+    let tokens = code_tokens(prod);
+    let mut saw_gated_lookup = false;
+
+    for (idx, token) in tokens.iter().enumerate() {
+        if !matches!(token.kind, TokenKind::Literal { .. }) {
+            continue;
+        }
+        let lower = token.text.to_ascii_lowercase();
+        let line = line_number_at(prod, token.offset);
+        if lower.contains("x-real-ip") {
+            violations.push(format!(
+                "{}:{line}: production code must never read spoofable `X-Real-IP` header",
+                relative.display()
+            ));
+        } else if lower.contains("x-forwarded-for") {
+            saw_gated_lookup |= check_x_forwarded_for_usage(
+                relative,
+                allowed_file,
+                prod,
+                &tokens,
+                idx,
+                line,
+                violations,
+            );
+        }
+    }
+    saw_gated_lookup
+}
+
+fn check_x_forwarded_for_usage(
+    relative: &Path,
+    allowed_file: &Path,
+    prod: &str,
+    tokens: &[CodeToken<'_>],
+    idx: usize,
+    line: usize,
+    violations: &mut Vec<String>,
+) -> bool {
+    if relative != allowed_file {
+        violations.push(format!(
+            "{}:{line}: production code outside `{}` must not read `X-Forwarded-For` directly",
+            relative.display(),
+            allowed_file.display()
+        ));
+        return false;
+    }
+
+    let preceding = &tokens[idx.saturating_sub(16)..idx];
+    let has_hop_guard = preceding.windows(3).any(|w| {
+        w[0].kind == TokenKind::Ident
+            && w[0].text == "trusted_proxy_hops"
+            && w[1].kind == TokenKind::Gt
+            && w[2].text == "0"
+    });
+    if !has_hop_guard {
+        violations.push(format!(
+            "{}:{line}: `X-Forwarded-For` lookup must be guarded by `trusted_proxy_hops > 0`",
+            relative.display()
+        ));
+    }
+    if !prod.contains("trusted_proxy_hops: 0") {
+        violations.push(format!(
+            "{}: `HttpLimitsConfig::default` must default `trusted_proxy_hops` to `0`",
+            relative.display()
+        ));
+    }
+    true
+}
+
 #[test]
 fn forwarded_ip_headers_are_never_trusted_unconditionally() {
     let root = workspace_root();
@@ -938,54 +1047,13 @@ fn forwarded_ip_headers_are_never_trusted_unconditionally() {
             .filter(|file| !is_test_source(file))
         {
             let source = fs::read_to_string(&path).expect("source readable");
-            let prod = production_slice(&source);
-            let tokens = code_tokens(prod);
             let relative = path.strip_prefix(root).unwrap_or(&path);
-
-            for (idx, token) in tokens.iter().enumerate() {
-                if !matches!(token.kind, TokenKind::Literal { .. }) {
-                    continue;
-                }
-                let lower = token.text.to_ascii_lowercase();
-                if lower.contains("x-real-ip") {
-                    let line = line_number_at(prod, token.offset);
-                    violations.push(format!(
-                        "{}:{line}: production code must never read spoofable `X-Real-IP` header",
-                        relative.display()
-                    ));
-                } else if lower.contains("x-forwarded-for") {
-                    if relative != allowed_file {
-                        let line = line_number_at(prod, token.offset);
-                        violations.push(format!(
-                            "{}:{line}: production code outside `{}` must not read `X-Forwarded-For` directly",
-                            relative.display(),
-                            allowed_file.display()
-                        ));
-                    } else {
-                        let preceding = &tokens[idx.saturating_sub(16)..idx];
-                        let has_hop_guard = preceding.windows(3).any(|w| {
-                            w[0].kind == TokenKind::Ident
-                                && w[0].text == "trusted_proxy_hops"
-                                && w[1].kind == TokenKind::Gt
-                                && w[2].text == "0"
-                        });
-                        if !has_hop_guard {
-                            let line = line_number_at(prod, token.offset);
-                            violations.push(format!(
-                                "{}:{line}: `X-Forwarded-For` lookup must be guarded by `trusted_proxy_hops > 0`",
-                                relative.display()
-                            ));
-                        }
-                        if !prod.contains("trusted_proxy_hops: 0") {
-                            violations.push(format!(
-                                "{}: `HttpLimitsConfig::default` must default `trusted_proxy_hops` to `0`",
-                                relative.display()
-                            ));
-                        }
-                        saw_gated_rate_limit_lookup = true;
-                    }
-                }
-            }
+            saw_gated_rate_limit_lookup |= check_forwarded_headers_in_file(
+                relative,
+                allowed_file,
+                production_slice(&source),
+                &mut violations,
+            );
         }
     }
 
@@ -999,6 +1067,74 @@ fn forwarded_ip_headers_are_never_trusted_unconditionally() {
         "forwarded-header trust violations:\n{}",
         violations.join("\n")
     );
+}
+
+fn parse_probe_timings(lines: &[&str], probe_indent: usize) -> (Option<u64>, Option<u64>) {
+    let mut period_secs = None;
+    let mut timeout_secs = None;
+    for next_line in lines {
+        let trimmed = next_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = next_line.len() - next_line.trim_start().len();
+        if indent <= probe_indent {
+            break;
+        }
+        if let Some(val) = trimmed.strip_prefix("periodSeconds:") {
+            period_secs = val.trim().parse::<u64>().ok();
+        } else if let Some(val) = trimmed.strip_prefix("timeoutSeconds:") {
+            timeout_secs = val.trim().parse::<u64>().ok();
+        }
+    }
+    (period_secs, timeout_secs)
+}
+
+fn validate_k8s_probes_in_file(
+    relative: &str,
+    content: &str,
+    violations: &mut Vec<String>,
+) -> (usize, bool) {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut checked = 0usize;
+    let mut saw_rs_auth_readiness = false;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if !matches!(
+            trimmed,
+            "readinessProbe:" | "livenessProbe:" | "startupProbe:"
+        ) {
+            continue;
+        }
+        let probe_indent = line.len() - line.trim_start().len();
+        let (period, timeout) = parse_probe_timings(&lines[idx + 1..], probe_indent);
+        checked += 1;
+
+        let (Some(period), Some(timeout)) = (period, timeout) else {
+            violations.push(format!(
+                "{relative}:{}: `{trimmed}` must explicitly set both periodSeconds and timeoutSeconds",
+                idx + 1
+            ));
+            continue;
+        };
+        if timeout >= period {
+            violations.push(format!(
+                "{relative}:{}: `{trimmed}` timeoutSeconds ({timeout}) must be strictly less than periodSeconds ({period})",
+                idx + 1
+            ));
+        }
+        if relative.ends_with("base/rs-auth.yaml") && trimmed == "readinessProbe:" {
+            saw_rs_auth_readiness = true;
+            if timeout <= 5 {
+                violations.push(format!(
+                    "{relative}:{}: rs-auth readinessProbe timeoutSeconds ({timeout}) must exceed the 5s internal health check timeout",
+                    idx + 1
+                ));
+            }
+        }
+    }
+    (checked, saw_rs_auth_readiness)
 }
 
 #[test]
@@ -1055,66 +1191,15 @@ fn k8s_reliability_invariants_hold() {
 
     for path in files_under(&root.join("deploy/k8s"), "yaml") {
         let content = fs::read_to_string(&path).expect("k8s yaml readable");
-        let relative = path.strip_prefix(root).unwrap_or(&path).display();
-        let lines: Vec<&str> = content.lines().collect();
-
-        for (idx, line) in lines.iter().enumerate() {
-            let trimmed = line.trim();
-            if !matches!(
-                trimmed,
-                "readinessProbe:" | "livenessProbe:" | "startupProbe:"
-            ) {
-                continue;
-            }
-            let probe_indent = line.len() - line.trim_start().len();
-            let mut period_secs: Option<u64> = None;
-            let mut timeout_secs: Option<u64> = None;
-
-            for next_line in &lines[idx + 1..] {
-                let next_trimmed = next_line.trim();
-                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                    continue;
-                }
-                let next_indent = next_line.len() - next_line.trim_start().len();
-                if next_indent <= probe_indent {
-                    break;
-                }
-                if let Some(val) = next_trimmed.strip_prefix("periodSeconds:") {
-                    period_secs = val.trim().parse::<u64>().ok();
-                } else if let Some(val) = next_trimmed.strip_prefix("timeoutSeconds:") {
-                    timeout_secs = val.trim().parse::<u64>().ok();
-                }
-            }
-
-            checked_probes += 1;
-            match (period_secs, timeout_secs) {
-                (Some(period), Some(timeout)) => {
-                    if timeout >= period {
-                        violations.push(format!(
-                            "{relative}:{}: `{trimmed}` timeoutSeconds ({timeout}) must be strictly less than periodSeconds ({period})",
-                            idx + 1
-                        ));
-                    }
-                    if relative.to_string().ends_with("base/rs-auth.yaml")
-                        && trimmed == "readinessProbe:"
-                    {
-                        checked_rs_auth_readiness = true;
-                        if timeout <= 5 {
-                            violations.push(format!(
-                                "{relative}:{}: rs-auth readinessProbe timeoutSeconds ({timeout}) must exceed the 5s internal health check timeout",
-                                idx + 1
-                            ));
-                        }
-                    }
-                }
-                _ => {
-                    violations.push(format!(
-                        "{relative}:{}: `{trimmed}` must explicitly set both periodSeconds and timeoutSeconds",
-                        idx + 1
-                    ));
-                }
-            }
-        }
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let (count, saw_readiness) =
+            validate_k8s_probes_in_file(&relative, &content, &mut violations);
+        checked_probes += count;
+        checked_rs_auth_readiness |= saw_readiness;
     }
 
     assert!(
