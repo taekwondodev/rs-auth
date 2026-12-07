@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,6 +25,14 @@ pub trait HealthIndicator: Send + Sync {
     /// Stable key in the aggregated report (e.g. "database", "redis").
     fn name(&self) -> &'static str;
 
+    /// Whether an unhealthy result from this indicator should fail service
+    /// readiness (`503`). Cold-path dependencies (such as the GDPR erasure
+    /// ledger) return `false` so they remain visible in `/healthz` without
+    /// pulling login, refresh, and JWKS endpoints out of service.
+    fn is_critical(&self) -> bool {
+        true
+    }
+
     fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>>;
 }
 
@@ -32,13 +40,25 @@ pub trait HealthIndicator: Send + Sync {
 #[derive(Debug)]
 pub struct HealthReport {
     pub checks: BTreeMap<&'static str, ServiceHealth>,
+    non_critical: BTreeSet<&'static str>,
 }
 
 impl HealthReport {
+    /// Returns `true` only when every reported indicator (critical and
+    /// non-critical) is healthy.
     pub fn is_healthy(&self) -> bool {
         self.checks
             .values()
             .all(|h| h.status == HealthStatus::Healthy)
+    }
+
+    /// Returns `true` when every critical indicator is healthy, ignoring
+    /// degraded non-critical cold-path checks.
+    pub fn is_ready(&self) -> bool {
+        self.checks
+            .iter()
+            .filter(|(name, _)| !self.non_critical.contains(*name))
+            .all(|(_, h)| h.status == HealthStatus::Healthy)
     }
 }
 
@@ -46,6 +66,11 @@ impl HealthReport {
 /// `Unhealthy` under its name so `HealthReport::is_healthy` reflects the fault.
 pub async fn check_all(indicators: &[Arc<dyn HealthIndicator>]) -> HealthReport {
     let expected_names: Vec<&'static str> = indicators.iter().map(|i| i.name()).collect();
+    let non_critical: BTreeSet<&'static str> = indicators
+        .iter()
+        .filter(|i| !i.is_critical())
+        .map(|i| i.name())
+        .collect();
     let mut set = tokio::task::JoinSet::new();
     for indicator in indicators {
         let indicator = Arc::clone(indicator);
@@ -65,7 +90,10 @@ pub async fn check_all(indicators: &[Arc<dyn HealthIndicator>]) -> HealthReport 
             response_time_ms: None,
         });
     }
-    HealthReport { checks }
+    HealthReport {
+        checks,
+        non_critical,
+    }
 }
 
 #[cfg(test)]
@@ -167,5 +195,43 @@ mod tests {
         let report = check_all(&indicators).await;
         assert!(report.is_healthy());
         assert_eq!(report.checks.len(), 2);
+    }
+
+    struct NonCritical(&'static str, HealthStatus);
+
+    impl HealthIndicator for NonCritical {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn is_critical(&self) -> bool {
+            false
+        }
+
+        fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>> {
+            Box::pin(async move {
+                ServiceHealth {
+                    status: self.1,
+                    message: "cold-path".into(),
+                    response_time_ms: Some(0),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn non_critical_unhealthy_indicator_keeps_report_ready_while_visible() {
+        let indicators: Vec<Arc<dyn HealthIndicator>> = vec![
+            Arc::new(Fixed("database", HealthStatus::Healthy)),
+            Arc::new(Fixed("redis", HealthStatus::Healthy)),
+            Arc::new(NonCritical("erasure_ledger", HealthStatus::Unhealthy)),
+        ];
+        let report = check_all(&indicators).await;
+        assert!(report.is_ready());
+        assert!(!report.is_healthy());
+        assert_eq!(
+            report.checks.get("erasure_ledger").unwrap().status,
+            HealthStatus::Unhealthy
+        );
     }
 }

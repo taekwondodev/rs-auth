@@ -21,9 +21,15 @@ impl RedisConfig {
         }
     }
 
+    pub async fn try_create_conn_manager(&self) -> Result<ConnectionManager, redis::RedisError> {
+        let client = Client::open(self.url.as_str())?;
+        ConnectionManager::new(client).await
+    }
+
     pub async fn create_conn_manager(&self) -> ConnectionManager {
-        let client = Client::open(self.url.as_str()).unwrap();
-        ConnectionManager::new(client).await.unwrap()
+        self.try_create_conn_manager()
+            .await
+            .expect("Failed to connect to Redis")
     }
 }
 

@@ -9,6 +9,7 @@ GDPR Art. 17 erasure across PostgreSQL backups combines retention-bounded AEAD-e
 
 ## Invariants and accepted consequences
 
-- **Fail-closed erase order**: revoke Redis sessions, fsync-append `(user_id, deleted_at)` to `ErasureLedger` outside PostgreSQL, and only then hard-delete the `users` row (aborting the DB delete if the ledger write fails).
-- **Safe pruning order**: prune expired backups first, then drop ledger entries strictly older than the oldest surviving backup (with a clock-skew safety margin).
+- **Fail-closed erase order**: revoke Redis sessions, write an idempotent `erasure-ledger/<user_id>.json` record to the S3-compatible object store outside PostgreSQL, and only then hard-delete the `users` row (aborting the DB delete if the S3 write fails). Storing the ledger in S3 keeps `rs-auth` 100% stateless (zero mounted PVCs, enabling `RollingUpdate` even at `replicas: 1`) while surviving total PostgreSQL PVC loss.
+- **Atomic restore and replay**: `rs-auth restore` pipes decrypted `pg_restore` SQL and the erasure-ledger `DELETE FROM public.users` inside one `psql --single-transaction` session so erased users can never resurrect even on crash.
+- **Safe pruning order**: prune expired S3 backup archives (`backups/`) first, then delete ledger objects strictly older than the oldest surviving backup (with a 1h clock-skew safety margin).
 - **Ephemeral state**: Redis is never backed up, and stateless access tokens expire naturally within their short TTL ([ADR-0003](0003-auth-token-strategy.md)).

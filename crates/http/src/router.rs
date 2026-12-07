@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use axum::{
     extract::DefaultBodyLimit,
+    http::StatusCode,
     routing::{delete, get, post, put},
 };
 use domain_auth::{AuthRepository, ErasureLedger, SessionStore, TokenSigner};
 use tower::ServiceBuilder;
+use tower_http::timeout::TimeoutLayer;
 #[cfg(feature = "openapi")]
 use utoipa::OpenApi;
 #[cfg(feature = "openapi")]
@@ -13,7 +15,12 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
     admin_handler, handler,
-    middleware::{csrf, metrics, tracing::http_trace_layer, ui_security},
+    middleware::{
+        csrf, metrics,
+        rate_limit::{AuthRouteGuard, HttpLimitsConfig, enforce_auth_limits},
+        tracing::http_trace_layer,
+        ui_security,
+    },
     oauth_handler,
     state::AppState,
     ui_handler,
@@ -95,6 +102,19 @@ where
     S: SessionStore + 'static,
     E: ErasureLedger + 'static,
 {
+    create_router_with_limits(state, HttpLimitsConfig::from_env())
+}
+
+pub fn create_router_with_limits<R, T, S, E>(
+    state: AppState<R, T, S, E>,
+    limits: HttpLimitsConfig,
+) -> axum::Router
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
+{
     let ui_csp = ui_security::build_ui_csp(&state.ui_branding);
     let ui_router = axum::Router::new()
         .route("/login", get(ui_handler::login_page))
@@ -119,10 +139,28 @@ where
             csrf::require_same_origin,
         ));
 
-    let router = axum::Router::new()
+    let auth_guard = AuthRouteGuard::new(limits);
+    let rate_limited_auth_router = axum::Router::new()
         .route("/v1/auth/register/begin", post(handler::begin_register))
-        .route("/v1/auth/register/finish", post(handler::finish_register))
         .route("/v1/auth/login/begin", post(handler::begin_login))
+        .route(
+            "/v1/auth/recovery/generate",
+            post(handler::generate_recovery_codes),
+        )
+        .route(
+            "/v1/auth/recovery/rotate",
+            post(handler::rotate_recovery_codes),
+        )
+        .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
+        .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
+        .route("/oauth/token", post(oauth_handler::token))
+        .layer(axum::middleware::from_fn_with_state(
+            auth_guard,
+            enforce_auth_limits,
+        ));
+
+    let router = axum::Router::new()
+        .route("/v1/auth/register/finish", post(handler::finish_register))
         .route("/v1/auth/login/finish", post(handler::finish_login))
         .route(
             "/v1/auth/credentials/begin",
@@ -137,16 +175,6 @@ where
             "/v1/auth/credentials/{cred_id}",
             delete(handler::remove_credential),
         )
-        .route(
-            "/v1/auth/recovery/generate",
-            post(handler::generate_recovery_codes),
-        )
-        .route(
-            "/v1/auth/recovery/rotate",
-            post(handler::rotate_recovery_codes),
-        )
-        .route("/v1/auth/recovery/begin", post(handler::begin_recovery))
-        .route("/v1/auth/recovery/finish", post(handler::finish_recovery))
         .route("/v1/auth/account/export", get(handler::export_account))
         .route(
             "/v1/auth/account/delete/begin",
@@ -162,9 +190,9 @@ where
             get(handler::openid_configuration),
         )
         .route("/oauth/authorize", get(oauth_handler::authorize))
-        .route("/oauth/token", post(oauth_handler::token))
         .route("/oauth/revoke", post(oauth_handler::revoke))
         .route("/oauth/logout", get(oauth_handler::logout))
+        .merge(rate_limited_auth_router)
         .merge(cookie_post_router)
         .merge(ui_router)
         .with_state(state);
@@ -176,18 +204,36 @@ where
     let service_builder = ServiceBuilder::new()
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(http_trace_layer())
-        .layer(metrics::create_prometheus_layer());
+        .layer(axum::middleware::from_fn(metrics::track_http_metrics));
 
-    router.layer(service_builder)
+    router
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::GATEWAY_TIMEOUT,
+            limits.public_timeout,
+        ))
+        .layer(service_builder)
 }
 
 /// `/healthz`, `/metrics`, and the private `/v1/admin/*` API on their own
 /// internal-only router, served exclusively on `INTERNAL_PORT` (see `rs-auth`'s
 /// `main.rs`/`server.rs`) and never reachable on the publicly-published port.
-/// No `PrometheusMetricLayer` here: that would make `/metrics` scrape requests
-/// show up in `/metrics`'s own output. `/v1/admin/*` gets an explicit body limit
+/// No `metrics::track_http_metrics` layer here: that would make `/metrics`
+/// scrape requests show up in `/metrics`'s own output. `/v1/admin/*` gets an
 /// while `/healthz` and `/metrics` remain bodyless and unauthenticated.
 pub fn create_internal_router<R, T, S, E>(state: AppState<R, T, S, E>) -> axum::Router
+where
+    R: AuthRepository + 'static,
+    T: TokenSigner + 'static,
+    S: SessionStore + 'static,
+    E: ErasureLedger + 'static,
+{
+    create_internal_router_with_limits(state, HttpLimitsConfig::from_env())
+}
+
+pub fn create_internal_router_with_limits<R, T, S, E>(
+    state: AppState<R, T, S, E>,
+    limits: HttpLimitsConfig,
+) -> axum::Router
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
@@ -225,12 +271,16 @@ where
             "/v1/admin/users/{user_id}/revoke-sessions",
             post(admin_handler::revoke_user_sessions),
         )
-        .layer(DefaultBodyLimit::max(64 * 1024));
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(http_trace_layer());
 
     axum::Router::new()
         .route("/healthz", get(handler::healthz))
         .route("/metrics", get(metrics::metrics_handler))
         .merge(admin_router)
         .with_state(state)
-        .layer(http_trace_layer())
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::GATEWAY_TIMEOUT,
+            limits.internal_timeout,
+        ))
 }

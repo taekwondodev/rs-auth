@@ -1,5 +1,4 @@
 use std::env;
-use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -7,10 +6,8 @@ use anyhow::{Context, bail};
 use tokio_postgres::Config as TokioPgConfig;
 
 use crate::crypto::BackupEncryptionKey;
-use crate::ledger::ErasureLedgerConfig;
+use crate::s3::S3Config;
 
-pub const BACKUP_DIR_ENV: &str = "BACKUP_DIR";
-pub const DEFAULT_BACKUP_DIR: &str = "/var/backups/rs-auth";
 pub const BACKUP_ENCRYPTION_KEY_ENV: &str = "BACKUP_ENCRYPTION_KEY";
 pub const BACKUP_RETENTION_DAYS_ENV: &str = "BACKUP_RETENTION_DAYS";
 pub const DEFAULT_BACKUP_RETENTION_DAYS: u64 = 30;
@@ -19,7 +16,7 @@ pub const MAX_BACKUP_RETENTION_DAYS: u64 = 3650;
 const PG_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Resolved PostgreSQL connection parameters shared by `pg_dump`, `pg_restore`,
-/// and post-restore tombstone replay.
+/// `psql`, and post-restore tombstone replay.
 #[derive(Clone, PartialEq, Eq)]
 pub enum PgTarget {
     Url(String),
@@ -131,12 +128,11 @@ impl PgTarget {
     }
 }
 
-/// Configuration for encrypted backup creation, retention pruning, and
+/// Configuration for encrypted S3 backup creation, retention pruning, and
 /// tombstone-replaying restore.
 #[derive(Debug, Clone)]
 pub struct BackupConfig {
-    pub backup_dir: PathBuf,
-    pub ledger_path: PathBuf,
+    pub s3: S3Config,
     pub encryption_key: BackupEncryptionKey,
     pub retention_days: u64,
     pub pg: PgTarget,
@@ -151,14 +147,7 @@ impl BackupConfig {
     where
         F: Fn(&str) -> Option<String>,
     {
-        let backup_dir_raw = get(BACKUP_DIR_ENV).unwrap_or_else(|| DEFAULT_BACKUP_DIR.to_owned());
-        let backup_dir_trimmed = backup_dir_raw.trim();
-        if backup_dir_trimmed.is_empty() {
-            bail!("{BACKUP_DIR_ENV} must not be empty");
-        }
-        let backup_dir = PathBuf::from(backup_dir_trimmed);
-
-        let ledger_path = ErasureLedgerConfig::from_lookup(&get)?.path;
+        let s3 = S3Config::from_lookup(&get)?;
 
         let raw_key = get(BACKUP_ENCRYPTION_KEY_ENV).context(
             "BACKUP_ENCRYPTION_KEY must be set (at least 32 bytes; generate with: openssl rand -base64 32)",
@@ -180,8 +169,7 @@ impl BackupConfig {
         let pg = PgTarget::from_lookup(&get)?;
 
         Ok(Self {
-            backup_dir,
-            ledger_path,
+            s3,
             encryption_key,
             retention_days,
             pg,
@@ -225,6 +213,13 @@ mod tests {
             ("POSTGRES_SUPERUSER", "postgres"),
             ("POSTGRES_SUPERUSER_PASSWORD", "supersecret"),
             ("BACKUP_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef"),
+            ("S3_ENDPOINT", "http://garage:3900"),
+            ("S3_BUCKET", "rs-auth-backups"),
+            ("S3_ACCESS_KEY_ID", "GK0123456789abcdef01234567"),
+            (
+                "S3_SECRET_ACCESS_KEY",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ),
         ])
     }
 
@@ -232,17 +227,15 @@ mod tests {
     fn backup_config_uses_secure_defaults_and_parses_overrides() {
         let vars = base_env();
         let cfg = BackupConfig::from_lookup(|k| vars.get(k).map(|v| (*v).to_owned())).unwrap();
-        assert_eq!(cfg.backup_dir, PathBuf::from(DEFAULT_BACKUP_DIR));
+        assert_eq!(cfg.s3.bucket, "rs-auth-backups");
         assert_eq!(cfg.retention_days, 30);
 
         let mut custom = base_env();
-        custom.insert("BACKUP_DIR", "/tmp/backups");
-        custom.insert("ERASURE_LEDGER_PATH", "/tmp/backups/ledger.ndjson");
         custom.insert("BACKUP_RETENTION_DAYS", "14");
+        custom.insert("S3_REGION", "eu-central-1");
         let cfg = BackupConfig::from_lookup(|k| custom.get(k).map(|v| (*v).to_owned())).unwrap();
-        assert_eq!(cfg.backup_dir, PathBuf::from("/tmp/backups"));
-        assert_eq!(cfg.ledger_path, PathBuf::from("/tmp/backups/ledger.ndjson"));
         assert_eq!(cfg.retention_days, 14);
+        assert_eq!(cfg.s3.region, "eu-central-1");
     }
 
     #[test]

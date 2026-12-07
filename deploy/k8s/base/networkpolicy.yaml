@@ -54,6 +54,29 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: allow-garage-ingress
+  namespace: rs-auth
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: garage
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rs-auth
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rs-auth-backup
+      ports:
+        - protocol: TCP
+          port: 3900
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: allow-rs-auth-ingress
   namespace: rs-auth
 spec:

@@ -6,7 +6,7 @@ use crate::{
     error::DomainError,
     model::User,
     recovery::{
-        CODES_PER_BATCH, LOCKOUT_THRESHOLD, RecoveryCodeRecord, RecoveryLockout,
+        CODES_PER_BATCH, RecoveryCodeRecord, RecoveryLockout,
         crypto::{generate_recovery_codes, generate_salt, hash_code, verify_code},
     },
     security_audit::SecurityEvent,
@@ -126,20 +126,8 @@ where
                 Ok(user)
             }
             None => {
-                let attempts = state.lockout.attempts + 1;
-                let lockout = if attempts >= LOCKOUT_THRESHOLD {
-                    RecoveryLockout {
-                        attempts,
-                        locked_until: Some(Timestamp::now() + Self::lockout_duration(attempts)),
-                    }
-                } else {
-                    RecoveryLockout {
-                        attempts,
-                        locked_until: None,
-                    }
-                };
                 self.auth_repo
-                    .set_recovery_lockout(user.id, &lockout)
+                    .record_failed_recovery_attempt(user.id)
                     .await?;
 
                 SecurityEvent::RecoveryFailed {
@@ -170,15 +158,6 @@ where
             })
             .collect();
         (codes, records)
-    }
-
-    fn lockout_duration(attempts: u32) -> SignedDuration {
-        let beyond_threshold = attempts.saturating_sub(LOCKOUT_THRESHOLD);
-        let secs = 30u32
-            .checked_shl(beyond_threshold)
-            .unwrap_or(u32::MAX)
-            .min(3600);
-        SignedDuration::from_secs(secs as i64)
     }
 
     /// Starts the recovery ceremony: verifies the presented recovery code,
@@ -224,11 +203,11 @@ where
             )
             .await?;
 
+        self.session_store.revoke_user_sessions(user.id).await?;
+
         self.auth_repo
             .complete_recovery(user.id, &user.username, &passkey, cmd.name.as_deref())
             .await?;
-
-        self.session_store.revoke_user_sessions(user.id).await?;
 
         SecurityEvent::RecoveryCodeUsed {
             user_id: user.id,

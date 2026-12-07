@@ -1,5 +1,8 @@
 pub mod users {
+    /// Inserts a `pending` user with `ON CONFLICT DO NOTHING` so duplicate
+    /// registration attempts for active users never fire `trigger_user_updated_at`.
     pub const UPSERT: &str = include_str!("sql/users_upsert.sql");
+    pub const SELECT_BY_USERNAME: &str = include_str!("sql/users_select_by_username.sql");
     pub const UPDATE_STATUS_ACTIVE: &str = include_str!("sql/users_update_status_active.sql");
     pub const ACTIVATE_PENDING: &str = include_str!("sql/users_activate_pending.sql");
     pub const SELECT_ACTIVE_WITH_CREDENTIALS: &str =
@@ -12,6 +15,8 @@ pub mod users {
     /// Hard-deletes a user row; foreign-key `ON DELETE CASCADE` removes all
     /// owned credentials, recovery codes/state, and per-app access grants.
     pub const DELETE_BY_ID: &str = include_str!("sql/users_delete_by_id.sql");
+    /// Removes abandoned `status = 'pending'` users older than `$1` seconds.
+    pub const DELETE_EXPIRED_PENDING: &str = include_str!("sql/users_delete_expired_pending.sql");
 }
 
 pub mod credentials {
@@ -46,6 +51,9 @@ pub mod recovery_state {
     /// NULL is passed (lockout writes) and updated only when a timestamp is
     /// supplied (batch replacement), so a lockout never resets the cooldown.
     pub const UPSERT: &str = include_str!("sql/recovery_state_upsert.sql");
+    /// Atomically increments `attempts` and computes exponential `locked_until`
+    /// in SQL so concurrent invalid recovery guesses cannot lose updates.
+    pub const RECORD_FAILURE: &str = include_str!("sql/recovery_state_record_failure.sql");
     pub const SELECT_BY_USER: &str = include_str!("sql/recovery_state_select_by_user.sql");
     /// Resets recovery to a clean slate after a successful recovery: no
     /// lockout and no rotation cooldown, so a fresh batch can be generated.

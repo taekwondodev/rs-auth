@@ -113,6 +113,13 @@ pub trait UserStore: Send + Sync {
         lockout: &RecoveryLockout,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
+    /// Atomically increments the user's failed recovery attempt counter and
+    /// applies exponential backoff once `LOCKOUT_THRESHOLD` is reached.
+    fn record_failed_recovery_attempt(
+        &self,
+        user_id: UserId,
+    ) -> impl Future<Output = Result<RecoveryLockout, DomainError>> + Send;
+
     /// Loads the complete personal-data export for `user_id` (user profile,
     /// passkey metadata, recovery summary, and connected OAuth apps).
     fn get_user_export(
@@ -127,6 +134,13 @@ pub trait UserStore: Send + Sync {
         &self,
         user_id: UserId,
     ) -> impl Future<Output = Result<bool, DomainError>> + Send;
+
+    /// Deletes abandoned `status = 'pending'` registration rows older than
+    /// `max_age_secs`, returning the number of removed rows.
+    fn prune_expired_pending_users(
+        &self,
+        max_age_secs: i64,
+    ) -> impl Future<Output = Result<u64, DomainError>> + Send;
 }
 
 /// Durable zero-PII erasure ledger stored outside PostgreSQL so restoring an
@@ -229,15 +243,20 @@ pub trait TokenSigner: Send + Sync {
     /// Mints client-bound OAuth 2.1 / OIDC `access_token` (`aud = client_id`,
     /// `typ: "at+jwt"`), optional OIDC `id_token` (present on authorization-code
     /// exchange, omitted on refresh per OIDC Core §12.2), and client-bound
-    /// `refresh_token`.
+    /// `refresh_token`. Post-quantum `ML-DSA` signing is offloaded to a blocking
+    /// pool by `JwtCrypto` so async I/O workers are not starved.
     fn mint_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
-    ) -> Result<OAuthTokenSet, DomainError>;
+    ) -> impl Future<Output = Result<OAuthTokenSet, DomainError>> + Send;
 
     /// Verifies a central SSO access token (`EdDSA`, `typ: "JWT"`, `iss`,
-    /// `aud`, `exp`) using pure CPU cryptography (zero I/O).
-    fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError>;
+    /// `aud`, `exp`). Post-quantum `ML-DSA` verification is offloaded to a
+    /// blocking pool by `JwtCrypto`.
+    fn verify_access(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<AccessTokenClaims, DomainError>> + Send;
 
     /// Decodes a refresh token verifying `(kid, HS256)` signature, `iss`, and
     /// optionally `exp` without pinning `aud`, so callers enforce audience
@@ -249,8 +268,12 @@ pub trait TokenSigner: Send + Sync {
     ) -> Result<RefreshTokenClaims, DomainError>;
 
     /// Decodes an OIDC `id_token_hint` verifying `(kid, alg)` signature and
-    /// `iss` (ignoring expiry per OIDC RP-Initiated Logout 1.0 §2).
-    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError>;
+    /// `iss` (ignoring expiry per OIDC RP-Initiated Logout 1.0 §2). Post-quantum
+    /// `ML-DSA` verification is offloaded to a blocking pool by `JwtCrypto`.
+    fn decode_id_token_hint(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<IdTokenClaims, DomainError>> + Send;
 
     /// Reserved central SSO audience (`JWT_AUDIENCE`). Registered OAuth
     /// `client_id` values must not collide with this value.

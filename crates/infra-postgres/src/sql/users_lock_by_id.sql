@@ -1,1 +1,1 @@
-SELECT id FROM users WHERE id = $1 FOR UPDATE;
+SELECT id, is_active FROM users WHERE id = $1 FOR UPDATE;

@@ -164,4 +164,52 @@ async fn initial_schema_and_oauth_refresh_context_query_work_end_to_end() {
         !after_disable.user.as_ref().unwrap().is_active,
         "disabled user must be reported inactive"
     );
+
+    let pending_name = format!("pending_{}", Uuid::new_v4().simple());
+    let pending_user = match repo.create_user(&pending_name).await.unwrap() {
+        RegistrationOutcome::Created(u) => u,
+        RegistrationOutcome::Resumed(_) => panic!("expected Created, got Resumed"),
+    };
+    let resumed_user = match repo.create_user(&pending_name).await.unwrap() {
+        RegistrationOutcome::Resumed(u) => u,
+        RegistrationOutcome::Created(_) => panic!("expected Resumed, got Created"),
+    };
+    assert_eq!(
+        pending_user.updated_at, resumed_user.updated_at,
+        "duplicate begin_register must not fire trigger_user_updated_at"
+    );
+
+    let mut handles = Vec::new();
+    let repo_arc = Arc::new(repo);
+    for _ in 0..5 {
+        let r = Arc::clone(&repo_arc);
+        let uid = user.id;
+        handles.push(tokio::spawn(async move {
+            r.record_failed_recovery_attempt(uid).await.unwrap()
+        }));
+    }
+    let mut max_attempts = 0u32;
+    let mut saw_lockout = false;
+    for handle in handles {
+        let state = handle.await.unwrap();
+        max_attempts = max_attempts.max(state.attempts);
+        if state.locked_until.is_some() {
+            saw_lockout = true;
+        }
+    }
+    assert_eq!(
+        max_attempts, 5,
+        "atomic SQL increment must not lose updates"
+    );
+    assert!(saw_lockout, "5th failed attempt must set locked_until");
+
+    let export = repo_arc
+        .get_user_export(user.id)
+        .await
+        .unwrap()
+        .expect("export present under REPEATABLE READ");
+    assert_eq!(export.user.id, user.id);
+
+    let pruned = repo_arc.prune_expired_pending_users(0).await.unwrap();
+    assert!(pruned >= 1, "expired pending user must be pruned");
 }

@@ -1,10 +1,14 @@
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+
 use axum::{
     extract::{Query, State, rejection::QueryRejection},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use domain_auth::{AuthRepository, ErasureLedger, SessionStore, TokenSigner};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::{config::UiBrandingConfig, state::AppState};
 
@@ -375,22 +379,78 @@ where
     ))
 }
 
-pub async fn ui_css() -> Response {
+static UI_CSS_ETAG: LazyLock<HeaderValue> =
+    LazyLock::new(|| strong_etag(EMBEDDED_UI_CSS.as_bytes()));
+static UI_JS_ETAG: LazyLock<HeaderValue> = LazyLock::new(|| strong_etag(EMBEDDED_UI_JS.as_bytes()));
+
+fn strong_etag(bytes: &[u8]) -> HeaderValue {
+    let digest = Sha256::digest(bytes);
+    let mut tag = String::with_capacity(2 + 32);
+    tag.push('"');
+    for byte in &digest[..16] {
+        let _ = write!(tag, "{byte:02x}");
+    }
+    tag.push('"');
+    HeaderValue::from_str(&tag).expect("hex ETag is valid ASCII")
+}
+
+fn if_none_match_matches(headers: &HeaderMap, etag: &HeaderValue) -> bool {
+    let Ok(target) = etag.to_str() else {
+        return false;
+    };
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|candidate| {
+        let trimmed = candidate.trim();
+        trimmed == "*" || trimmed == target || trimmed.strip_prefix("W/") == Some(target)
+    })
+}
+
+fn serve_static_asset(
+    headers: &HeaderMap,
+    content_type: &'static str,
+    etag: HeaderValue,
+    body: impl IntoResponse,
+) -> Response {
+    if if_none_match_matches(headers, &etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            ],
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/css; charset=utf-8"),
-            ),
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::ETAG, etag),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
         ],
-        EMBEDDED_UI_CSS,
+        body,
     )
         .into_response()
 }
 
-pub async fn theme_css<R, T, S, E>(State(state): State<AppState<R, T, S, E>>) -> Response
+pub async fn ui_css(headers: HeaderMap) -> Response {
+    serve_static_asset(
+        &headers,
+        "text/css; charset=utf-8",
+        UI_CSS_ETAG.clone(),
+        EMBEDDED_UI_CSS,
+    )
+}
+
+pub async fn theme_css<R, T, S, E>(
+    State(state): State<AppState<R, T, S, E>>,
+    headers: HeaderMap,
+) -> Response
 where
     R: AuthRepository + 'static,
     T: TokenSigner + 'static,
@@ -401,31 +461,37 @@ where
         ":root{{--ui-primary:{};}}\n",
         state.ui_branding.primary_color
     );
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/css; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-        ],
-        css,
-    )
-        .into_response()
+    let etag = strong_etag(css.as_bytes());
+    serve_static_asset(&headers, "text/css; charset=utf-8", etag, css)
 }
 
-pub async fn ui_js() -> Response {
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/javascript; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-        ],
+pub async fn ui_js(headers: HeaderMap) -> Response {
+    serve_static_asset(
+        &headers,
+        "application/javascript; charset=utf-8",
+        UI_JS_ETAG.clone(),
         EMBEDDED_UI_JS,
     )
-        .into_response()
+}
+
+#[cfg(test)]
+mod etag_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn static_assets_emit_etag_and_return_304_on_if_none_match() {
+        let initial = ui_css(HeaderMap::new()).await;
+        assert_eq!(initial.status(), StatusCode::OK);
+        let etag = initial
+            .headers()
+            .get(header::ETAG)
+            .expect("ETag header present")
+            .clone();
+
+        let mut conditional = HeaderMap::new();
+        conditional.insert(header::IF_NONE_MATCH, etag.clone());
+        let not_modified = ui_css(conditional).await;
+        assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(not_modified.headers().get(header::ETAG), Some(&etag));
+    }
 }

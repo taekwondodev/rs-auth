@@ -25,6 +25,7 @@ fn unreachable_repository(failure_threshold: u32) -> Repository {
         connection_timeout: Duration::from_secs(2),
         wait_timeout: Duration::from_secs(2),
         recycle_timeout: Duration::from_secs(2),
+        statement_timeout_ms: 5_000,
     };
     let breaker = CircuitBreaker::new(
         "database",

@@ -191,7 +191,7 @@ async fn rotated_key_ring_publishes_previous_jwk_and_removes_it_after_retirement
         "after retirement the old kid must disappear from JWKS"
     );
     assert!(
-        retired_jwt.verify_access(&old_token).is_err(),
+        retired_jwt.verify_access(&old_token).await.is_err(),
         "after retirement the old token must fail server verification"
     );
     verify_token_against_jwks(&new_token, &retired_jwks, PUBLIC_URL);
@@ -322,7 +322,7 @@ async fn client_bound_oauth_access_and_id_tokens_verify_against_jwks() {
     assert_eq!(id_claims.nonce.as_deref(), Some("nonce-xyz"));
 
     assert!(
-        signer.verify_access(access_token).is_err(),
+        signer.verify_access(access_token).await.is_err(),
         "OAuth access token (`at+jwt`) must never validate as a central SSO access token"
     );
 
@@ -534,8 +534,8 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
         assert_eq!(verified.audience(), client_id);
         assert_eq!(verified.issuer(), PUBLIC_URL);
 
-        let id_claims = signer
-            .decode_id_token_hint(id_token)
+        let id_claims = TokenSigner::decode_id_token_hint(&*signer, id_token)
+            .await
             .unwrap_or_else(|e| panic!("decode_id_token_hint failed for {alg}: {e}"));
         assert_eq!(id_claims.sub, user_id);
         assert_eq!(id_claims.aud, client_id);
@@ -549,7 +549,7 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
         );
 
         assert!(
-            signer.verify_access(access_token).is_err(),
+            signer.verify_access(access_token).await.is_err(),
             "OAuth at+jwt token must never be accepted as a central SSO access token"
         );
 
@@ -564,6 +564,7 @@ async fn ml_dsa_oauth_clients_mint_and_verify_via_jwks_and_rs_auth_verifier() {
                 nonce: None,
                 include_id_token: false,
             })
+            .await
             .unwrap();
         let old_hdr = decode_raw_header(&old_tokens.access_token);
         assert_eq!(old_hdr["alg"], alg.as_str());

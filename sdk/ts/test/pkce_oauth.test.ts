@@ -304,4 +304,51 @@ describe("OAuth 2.1 URL and payload formatting", () => {
     );
     assert.equal(logoutUrl.searchParams.get("state"), "st-logout");
   });
+
+  it("coalesces concurrent refreshToken calls for the same refresh token into one fetch", async () => {
+    let fetchCount = 0;
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const mockFetch: typeof fetch = async () => {
+      fetchCount += 1;
+      const callNum = fetchCount;
+      if (callNum === 1) {
+        await gate;
+      }
+      return new Response(
+        JSON.stringify({
+          access_token: `at-${callNum}`,
+          token_type: "Bearer",
+          expires_in: 300,
+          refresh_token: `rt-next-${callNum}`,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const client = new OAuthClient({
+      authBaseUrl: "https://auth.example.com",
+      clientId: "web-app",
+      redirectUri: "https://app.example.com/callback",
+      fetch: mockFetch,
+    });
+
+    const p1 = client.refreshToken("rt-shared");
+    const p2 = client.refreshToken("rt-shared");
+    releaseFirst();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(fetchCount, 1);
+    assert.equal(r1.access_token, "at-1");
+    assert.equal(r2.access_token, "at-1");
+    assert.equal(r1.refresh_token, "rt-next-1");
+    assert.equal(r2.refresh_token, "rt-next-1");
+
+    const r3 = await client.refreshToken("rt-shared");
+    assert.equal(fetchCount, 2);
+    assert.equal(r3.access_token, "at-2");
+  });
 });

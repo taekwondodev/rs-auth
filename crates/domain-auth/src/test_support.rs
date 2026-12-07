@@ -380,8 +380,25 @@ impl UserStore for InMemoryRepo {
         passkey: &Passkey,
         name: Option<&str>,
     ) -> Result<(), DomainError> {
+        let active = self
+            .users
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .is_some_and(|u| u.is_active);
+        if !active {
+            return Err(DomainError::Unauthorized("invalid recovery code"));
+        }
+        let had_codes = self
+            .recovery
+            .lock()
+            .unwrap()
+            .remove(&user_id)
+            .is_some_and(|state| !state.codes.is_empty());
+        if !had_codes {
+            return Err(DomainError::Unauthorized("invalid recovery code"));
+        }
         self.store_credential(user_id, passkey, name).await?;
-        self.recovery.lock().unwrap().remove(&user_id);
         Ok(())
     }
 
@@ -394,6 +411,25 @@ impl UserStore for InMemoryRepo {
             state.lockout = lockout.clone();
         }
         Ok(())
+    }
+
+    async fn record_failed_recovery_attempt(
+        &self,
+        user_id: UserId,
+    ) -> Result<RecoveryLockout, DomainError> {
+        let mut recovery = self.recovery.lock().unwrap();
+        let Some(state) = recovery.get_mut(&user_id) else {
+            return Ok(RecoveryLockout::default());
+        };
+        state.lockout.attempts += 1;
+        let attempts = state.lockout.attempts;
+        if attempts >= crate::recovery::LOCKOUT_THRESHOLD {
+            let beyond = attempts.saturating_sub(crate::recovery::LOCKOUT_THRESHOLD);
+            let secs = 30u32.checked_shl(beyond).unwrap_or(u32::MAX).min(3600);
+            state.lockout.locked_until =
+                Some(Timestamp::now() + jiff::SignedDuration::from_secs(i64::from(secs)));
+        }
+        Ok(state.lockout.clone())
     }
 
     async fn get_user_export(&self, user_id: UserId) -> Result<Option<AccountExport>, DomainError> {
@@ -476,6 +512,14 @@ impl UserStore for InMemoryRepo {
                 .retain(|(uid, _), _| *uid != user_id);
         }
         Ok(removed)
+    }
+
+    async fn prune_expired_pending_users(&self, max_age_secs: i64) -> Result<u64, DomainError> {
+        let cutoff = Timestamp::now() - jiff::SignedDuration::from_secs(max_age_secs);
+        let mut users = self.users.lock().unwrap();
+        let before = users.len();
+        users.retain(|_, u| !(u.status == "pending" && u.created_at < cutoff));
+        Ok((before - users.len()) as u64)
     }
 }
 
@@ -742,7 +786,7 @@ impl TokenSigner for FakeTokenSigner {
         }
     }
 
-    fn mint_oauth_tokens(
+    async fn mint_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
     ) -> Result<OAuthTokenSet, DomainError> {
@@ -786,7 +830,7 @@ impl TokenSigner for FakeTokenSigner {
         })
     }
 
-    fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
+    async fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
         let raw = token
             .strip_prefix("at:")
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
@@ -814,7 +858,7 @@ impl TokenSigner for FakeTokenSigner {
         Ok(claims)
     }
 
-    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
+    async fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
         let raw = token
             .strip_prefix("id:")
             .ok_or(DomainError::Unauthorized("Invalid token"))?;

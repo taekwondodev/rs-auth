@@ -1,7 +1,12 @@
+use std::future::Future;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-use infra_backup::{BackupConfig, ErasureLedgerConfig, FileErasureLedger};
+use anyhow::Context;
+
+use domain_auth::UserStore;
+use infra_backup::{BackupConfig, S3Config, S3ErasureLedger};
 use infra_jwt::{JwtConfig, JwtCrypto, RedisConfig, RedisSessionStore};
 use infra_postgres::{DbConfig, Repository};
 use resilience::{CircuitBreaker, CircuitBreakerConfig, HealthIndicator};
@@ -60,7 +65,7 @@ async fn main() -> ExitCode {
             match infra_backup::run_backup_once(&config).await {
                 Ok(report) => {
                     tracing::info!(
-                        backup_path = %report.backup_path.display(),
+                        backup_key = %report.backup_key,
                         encrypted_bytes = report.encrypted_bytes,
                         pruned_backups = report.pruned_backups,
                         surviving_backups = report.surviving_backups,
@@ -76,7 +81,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        cli::CliCommand::Restore { backup_file } => {
+        cli::CliCommand::Restore { backup_key } => {
             tracing_init::init_tracing();
             let config = match BackupConfig::from_env() {
                 Ok(cfg) => cfg,
@@ -86,10 +91,10 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            match infra_backup::run_restore(&config, &backup_file).await {
+            match infra_backup::run_restore(&config, &backup_key).await {
                 Ok(report) => {
                     tracing::info!(
-                        backup_path = %report.backup_path.display(),
+                        backup_key = %report.backup_key,
                         decrypted_bytes = report.decrypted_bytes,
                         ledger_entries_checked = report.ledger_entries_checked,
                         users_erased = report.users_erased,
@@ -104,22 +109,97 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        cli::CliCommand::Serve => {
-            serve().await;
-            ExitCode::SUCCESS
-        }
+        cli::CliCommand::Serve => match serve().await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                tracing::error!(error = %err, "server.startup_or_runtime_failed");
+                eprintln!("Server failed: {err:#}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 
-async fn serve() {
+const STARTUP_MAX_ATTEMPTS: usize = 5;
+const STARTUP_INITIAL_BACKOFF: Duration = Duration::from_millis(500);
+const DEFAULT_PENDING_USER_TTL_SECS: i64 = 3600;
+const PENDING_USER_PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+fn pending_user_ttl_secs() -> i64 {
+    std::env::var("PENDING_USER_TTL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&secs| secs > 0)
+        .unwrap_or(DEFAULT_PENDING_USER_TTL_SECS)
+}
+
+fn spawn_pending_user_pruner(repo: Arc<Repository>, max_age_secs: i64) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(PENDING_USER_PRUNE_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            match repo.prune_expired_pending_users(max_age_secs).await {
+                Ok(deleted) if deleted > 0 => {
+                    tracing::info!(deleted, max_age_secs, "users.pending_pruned");
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(error = %err, "users.pending_prune_failed");
+                }
+            }
+        }
+    });
+}
+
+async fn retry_startup<T, E, F, Fut>(dependency: &str, mut op: F) -> anyhow::Result<T>
+where
+    E: std::fmt::Display,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    let mut delay = STARTUP_INITIAL_BACKOFF;
+    for attempt in 1..=STARTUP_MAX_ATTEMPTS {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt == STARTUP_MAX_ATTEMPTS => {
+                anyhow::bail!(
+                    "{dependency} unavailable after {STARTUP_MAX_ATTEMPTS} startup attempts: {err}"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    dependency,
+                    attempt,
+                    max_attempts = STARTUP_MAX_ATTEMPTS,
+                    retry_in_ms = delay.as_millis() as u64,
+                    error = %err,
+                    "startup.dependency_retry"
+                );
+                tokio::time::sleep(delay).await;
+                delay *= 2;
+            }
+        }
+    }
+    unreachable!()
+}
+
+async fn serve() -> anyhow::Result<()> {
     tracing_init::init_tracing();
 
     let db_config = DbConfig::from_env();
-    let db = db_config.create_pool();
+    let db = db_config.try_create_pool()?;
+    retry_startup("postgres", || async {
+        let conn = db.get().await?;
+        conn.simple_query("SELECT 1").await?;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await?;
 
     let auth_host = Arc::new(http::AuthHostConfig::from_env());
     let ui_branding = Arc::new(
-        http::UiBrandingConfig::from_env().expect("Invalid Hosted UI branding configuration"),
+        http::UiBrandingConfig::from_env()
+            .map_err(|err| anyhow::anyhow!("Invalid Hosted UI branding configuration: {err}"))?,
     );
     let cors_layer = auth_host.create_cors_layer();
 
@@ -127,7 +207,7 @@ async fn serve() {
     let webauthn = webauthn_config.create_webauthn(auth_host.rp_id(), auth_host.rp_origin());
 
     let redis_config = RedisConfig::from_env();
-    let redis_manager = redis_config.create_conn_manager().await;
+    let redis_manager = retry_startup("redis", || redis_config.try_create_conn_manager()).await?;
     let jwt_config = JwtConfig::from_env(auth_host.issuer());
 
     let circuit_breaker_config = CircuitBreakerConfig::default();
@@ -142,11 +222,13 @@ async fn serve() {
     ));
     let token_signer = Arc::new(
         JwtCrypto::from_config(&jwt_config)
-            .expect("Failed to initialize JWT key ring from JwtConfig"),
+            .map_err(|err| anyhow::anyhow!("Failed to initialize JWT key ring: {err}"))?,
     );
-    let erasure_ledger_config =
-        ErasureLedgerConfig::from_env().expect("Invalid erasure ledger configuration");
-    let erasure_ledger = Arc::new(FileErasureLedger::from_config(&erasure_ledger_config));
+    let s3_config = S3Config::from_env().context("Invalid S3 erasure ledger configuration")?;
+    let erasure_ledger = Arc::new(
+        S3ErasureLedger::from_config(&s3_config)
+            .context("Failed to initialize S3 erasure ledger client")?,
+    );
 
     let session_store = Arc::new(RedisSessionStore::new(
         redis_manager,
@@ -163,10 +245,13 @@ async fn serve() {
     ));
 
     let startup_seed =
-        seed::StartupSeedConfig::from_env().expect("Invalid startup seed configuration");
-    seed::apply_startup_seed(&auth_service, startup_seed)
-        .await
-        .expect("Failed to apply startup seed");
+        seed::StartupSeedConfig::from_env().context("Invalid startup seed configuration")?;
+    retry_startup("postgres_startup_seed", || {
+        seed::apply_startup_seed(&auth_service, startup_seed.clone())
+    })
+    .await?;
+
+    spawn_pending_user_pruner(Arc::clone(&auth_repo), pending_user_ttl_secs());
 
     let cookie_service = Arc::new(http::CookieService::new(&auth_host));
 
@@ -174,8 +259,8 @@ async fn serve() {
         &auth_repo,
         &session_store,
         &erasure_ledger,
-        db_circuit_breaker,
-        redis_circuit_breaker,
+        Arc::clone(&db_circuit_breaker),
+        Arc::clone(&redis_circuit_breaker),
     );
 
     let state = http::AppState::new(
@@ -187,11 +272,29 @@ async fn serve() {
         health_indicators,
     );
 
-    let internal_app = http::create_internal_router(state.clone());
+    let metrics_refresh_repo = Arc::clone(&auth_repo);
+    let metrics_refresh_db_cb = Arc::clone(&db_circuit_breaker);
+    let metrics_refresh_redis_cb = Arc::clone(&redis_circuit_breaker);
+    let internal_app =
+        http::create_internal_router(state.clone()).layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let repo = Arc::clone(&metrics_refresh_repo);
+                let db_cb = Arc::clone(&metrics_refresh_db_cb);
+                let redis_cb = Arc::clone(&metrics_refresh_redis_cb);
+                async move {
+                    if req.uri().path() == "/metrics" {
+                        metrics::update_db_pool_stats(repo.pool_stats());
+                        metrics::update_circuit_breaker_state("database", db_cb.state());
+                        metrics::update_circuit_breaker_state("redis", redis_cb.state());
+                    }
+                    next.run(req).await
+                }
+            },
+        ));
     let public_app = http::create_router(state).layer(cors_layer);
 
-    let server_config = server::ServerConfig::from_env();
-    server::start_servers(public_app, internal_app, &server_config).await;
+    let server_config = server::ServerConfig::from_env()?;
+    server::start_servers(public_app, internal_app, &server_config).await
 }
 
 /// The repository and session store double as health indicators; each check on
@@ -199,7 +302,7 @@ async fn serve() {
 fn metrics_refreshing_health_indicators(
     auth_repo: &Arc<Repository>,
     session_store: &Arc<RedisSessionStore>,
-    erasure_ledger: &Arc<FileErasureLedger>,
+    erasure_ledger: &Arc<S3ErasureLedger>,
     db_circuit_breaker: Arc<CircuitBreaker>,
     redis_circuit_breaker: Arc<CircuitBreaker>,
 ) -> Vec<Arc<dyn HealthIndicator>> {
@@ -219,7 +322,6 @@ fn metrics_refreshing_health_indicators(
             metrics::update_circuit_breaker_state("redis", redis_circuit_breaker.state());
         },
     ));
-    let ledger_indicator: Arc<dyn HealthIndicator> =
-        Arc::<FileErasureLedger>::clone(erasure_ledger);
+    let ledger_indicator: Arc<dyn HealthIndicator> = Arc::<S3ErasureLedger>::clone(erasure_ledger);
     vec![db_indicator, redis_indicator, ledger_indicator]
 }

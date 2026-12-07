@@ -31,7 +31,7 @@ spec:
           command:
             - /bin/server
             - restore
-            - /var/backups/rs-auth/<BACKUP_FILE>
+            - backups/<BACKUP_FILE>
           envFrom:
             - configMapRef:
                 name: rs-auth-config
@@ -46,6 +46,16 @@ spec:
                 secretKeyRef:
                   name: rs-auth-secrets
                   key: BACKUP_ENCRYPTION_KEY
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: S3_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: S3_SECRET_ACCESS_KEY
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,13 +71,8 @@ spec:
               cpu: "1"
               memory: 512Mi
           volumeMounts:
-            - name: backup-data
-              mountPath: /var/backups/rs-auth
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: backup-data
-          persistentVolumeClaim:
-            claimName: backup-data
         - name: tmp
           emptyDir: {}

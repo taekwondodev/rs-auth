@@ -240,6 +240,7 @@ export class OAuthClient {
   private readonly redirectUri: string;
   private readonly postLogoutRedirectUri: string | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly inflightRefreshes = new Map<string, Promise<OAuthTokenResponse>>();
 
   constructor(config: OAuthClientConfig) {
     this.authBaseUrl = normalizeBaseUrl(config.authBaseUrl);
@@ -309,13 +310,26 @@ export class OAuthClient {
 
   /**
    * Rotates a client-bound refresh token at `POST /oauth/token`.
+   *
+   * Concurrent calls presenting the same `refreshToken` coalesce onto a single
+   * in-flight request so parallel callers do not trigger server-side `Family`
+   * reuse revocation.
    */
   refreshToken(refreshToken: string): Promise<OAuthTokenResponse> {
+    const existing = this.inflightRefreshes.get(refreshToken);
+    if (existing) {
+      return existing;
+    }
+
     const body = buildRefreshTokenBody({
       refreshToken,
       clientId: this.clientId,
     });
-    return this.postTokenEndpoint(body);
+    const inflight = this.postTokenEndpoint(body).finally(() => {
+      this.inflightRefreshes.delete(refreshToken);
+    });
+    this.inflightRefreshes.set(refreshToken, inflight);
+    return inflight;
   }
 
   /**

@@ -29,13 +29,17 @@ where
         let token = extract_bearer_token(parts).inspect_err(|_| {
             SecurityEvent::Unauthorized { client: &client }.emit();
         })?;
-        let claims = state.token_signer.verify_access(token).inspect_err(|_| {
-            SecurityEvent::TokenRejected {
-                reason: "invalid or expired access token",
-                client: &client,
-            }
-            .emit();
-        })?;
+        let claims = state
+            .token_signer
+            .verify_access(token)
+            .await
+            .inspect_err(|_| {
+                SecurityEvent::TokenRejected {
+                    reason: "invalid or expired access token",
+                    client: &client,
+                }
+                .emit();
+            })?;
 
         Ok(claims)
     }

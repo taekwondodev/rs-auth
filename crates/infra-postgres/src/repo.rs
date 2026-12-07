@@ -154,19 +154,29 @@ impl HealthIndicator for Repository {
 
 impl UserStore for Repository {
     async fn create_user(&self, username: &str) -> Result<RegistrationOutcome, DomainError> {
-        let (conflicted, user): (bool, User) = self
+        let outcome: Option<(bool, User)> = self
             .base
             .execute_with_circuit_breaker("insert", "users", |db| async move {
                 let client = db.get().await?;
-                let row = client
-                    .query_one(queries::users::UPSERT, &[&username])
+                let upsert_stmt = client.prepare_cached(queries::users::UPSERT).await?;
+                if let Some(row) = client.query_opt(&upsert_stmt, &[&username]).await? {
+                    return Ok::<_, anyhow::Error>(Some((false, row::user_from_row(&row)?)));
+                }
+                let select_stmt = client
+                    .prepare_cached(queries::users::SELECT_BY_USERNAME)
                     .await?;
-                let conflicted: bool = row.try_get("conflicted")?;
-                let user = row::user_from_row(&row)?;
-                Ok::<_, anyhow::Error>((conflicted, user))
+                let existing = client.query_opt(&select_stmt, &[&username]).await?;
+                match existing {
+                    Some(row) => Ok(Some((true, row::user_from_row(&row)?))),
+                    None => Ok(None),
+                }
             })
             .await
             .map_err(classify_repo_error)?;
+
+        let Some((conflicted, user)) = outcome else {
+            return Err(DomainError::Conflict("Username already exists"));
+        };
 
         if conflicted {
             if user.status == "active" {
@@ -183,9 +193,10 @@ impl UserStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "users", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
-                    .query_opt(queries::users::SELECT_BY_ID, &[&user_id])
+                let stmt = db_client
+                    .prepare_cached(queries::users::SELECT_BY_ID)
                     .await?;
+                let row = db_client.query_opt(&stmt, &[&user_id]).await?;
                 let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
@@ -201,10 +212,10 @@ impl UserStore for Repository {
             .base
             .execute_with_circuit_breaker("select", "users", |db| async move {
                 let client = db.get().await?;
-
-                let rows = client
-                    .query(queries::users::SELECT_ACTIVE_WITH_CREDENTIALS, &[&username])
+                let stmt = client
+                    .prepare_cached(queries::users::SELECT_ACTIVE_WITH_CREDENTIALS)
                     .await?;
+                let rows = client.query(&stmt, &[&username]).await?;
 
                 if rows.is_empty() {
                     return Ok::<_, anyhow::Error>(None);
@@ -236,9 +247,10 @@ impl UserStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "users", |db| async move {
                 let client = db.get().await?;
-                let row = client
-                    .query_opt(queries::users::SELECT_ACTIVE_BY_USERNAME, &[&username])
+                let stmt = client
+                    .prepare_cached(queries::users::SELECT_ACTIVE_BY_USERNAME)
                     .await?;
+                let row = client.query_opt(&stmt, &[&username]).await?;
                 let mapped = row.as_ref().map(row::user_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
@@ -270,10 +282,10 @@ impl UserStore for Repository {
             .execute_with_circuit_breaker("select", "credentials", |db| async move {
                 let client = db.get().await?;
                 let user_id = user_id.into_inner();
-
-                let rows = client
-                    .query(queries::credentials::SELECT_BY_USER, &[&user_id])
+                let stmt = client
+                    .prepare_cached(queries::credentials::SELECT_BY_USER)
                     .await?;
+                let rows = client.query(&stmt, &[&user_id]).await?;
 
                 let credentials = rows
                     .iter()
@@ -388,25 +400,19 @@ impl UserStore for Repository {
     }
 
     async fn update_credential(&self, cred_id: &[u8], new_counter: u32) -> Result<(), DomainError> {
-        let affected = self
-            .base
+        self.base
             .execute_with_circuit_breaker("update", "credentials", |db| async move {
                 let client = db.get().await?;
-                let result = client
-                    .execute(
-                        queries::credentials::UPDATE_COUNTER,
-                        &[&(new_counter as i64), &cred_id],
-                    )
+                let stmt = client
+                    .prepare_cached(queries::credentials::UPDATE_COUNTER)
                     .await?;
-                Ok::<_, anyhow::Error>(result)
+                client
+                    .execute(&stmt, &[&(new_counter as i64), &cred_id])
+                    .await?;
+                Ok::<_, anyhow::Error>(())
             })
             .await
-            .map_err(classify_repo_error)?;
-
-        if affected == 0 {
-            return Err(DomainError::NotFound("Credential not found"));
-        }
-        Ok(())
+            .map_err(classify_repo_error)
     }
 
     /// Locks the user and activates it only while still `pending` and active,
@@ -462,9 +468,23 @@ impl UserStore for Repository {
         last_rotated_at: Timestamp,
     ) -> Result<(), DomainError> {
         let user_id = user_id.into_inner();
-        self.base
+        let active: bool = self
+            .base
             .with_transaction("insert", "recovery_codes", |mut client| async move {
                 let tx = client.transaction().await?;
+
+                let Some(locked) = tx
+                    .query_opt(queries::users::LOCK_BY_ID, &[&user_id])
+                    .await?
+                else {
+                    tx.commit().await?;
+                    return Ok::<bool, anyhow::Error>(false);
+                };
+                let is_active: bool = locked.try_get("is_active")?;
+                if !is_active {
+                    tx.commit().await?;
+                    return Ok(false);
+                }
 
                 tx.execute(rc_queries::DELETE_BY_USER, &[&user_id]).await?;
                 for code in codes {
@@ -487,10 +507,16 @@ impl UserStore for Repository {
                 .await?;
 
                 tx.commit().await?;
-                Ok::<(), anyhow::Error>(())
+                Ok::<bool, anyhow::Error>(true)
             })
             .await
-            .map_err(classify_repo_error)
+            .map_err(classify_repo_error)?;
+
+        if active {
+            Ok(())
+        } else {
+            Err(DomainError::Unauthorized("Account is disabled"))
+        }
     }
 
     /// Returns `None` when the user has neither recovery codes nor a rotation
@@ -548,29 +574,57 @@ impl UserStore for Repository {
         passkey: &Passkey,
         name: Option<&str>,
     ) -> Result<(), DomainError> {
+        enum RecoveryWriteOutcome {
+            Completed,
+            InactiveOrConsumed,
+            DuplicateCredential,
+        }
+
         let user_id = user_id.into_inner();
-        let inserted: anyhow::Result<bool> = self
+        let outcome = self
             .base
             .with_transaction("insert", "recovery", |mut client| async move {
                 let tx = client.transaction().await?;
 
+                let Some(locked) = tx
+                    .query_opt(queries::users::LOCK_BY_ID, &[&user_id])
+                    .await?
+                else {
+                    tx.commit().await?;
+                    return Ok::<_, anyhow::Error>(RecoveryWriteOutcome::InactiveOrConsumed);
+                };
+                let is_active: bool = locked.try_get("is_active")?;
+                if !is_active {
+                    tx.commit().await?;
+                    return Ok(RecoveryWriteOutcome::InactiveOrConsumed);
+                }
+
+                let cleared = tx.execute(rc_queries::CLEAR_BY_USER, &[&user_id]).await?;
+                if cleared == 0 {
+                    tx.commit().await?;
+                    return Ok(RecoveryWriteOutcome::InactiveOrConsumed);
+                }
+
                 if !Repository::create_credential(&tx, user_id.into(), passkey, name).await? {
-                    return Ok(false);
+                    return Ok(RecoveryWriteOutcome::DuplicateCredential);
                 }
                 Repository::activate_user(&tx, username).await?;
-
-                tx.execute(rc_queries::CLEAR_BY_USER, &[&user_id]).await?;
                 tx.execute(rs_queries::DELETE_BY_USER, &[&user_id]).await?;
 
                 tx.commit().await?;
-                Ok::<bool, anyhow::Error>(true)
+                Ok(RecoveryWriteOutcome::Completed)
             })
-            .await;
+            .await
+            .map_err(classify_repo_error)?;
 
-        if inserted.map_err(classify_repo_error)? {
-            Ok(())
-        } else {
-            Err(DomainError::Conflict("Credential already exists"))
+        match outcome {
+            RecoveryWriteOutcome::Completed => Ok(()),
+            RecoveryWriteOutcome::InactiveOrConsumed => {
+                Err(DomainError::Unauthorized("invalid recovery code"))
+            }
+            RecoveryWriteOutcome::DuplicateCredential => {
+                Err(DomainError::Conflict("Credential already exists"))
+            }
         }
     }
 
@@ -603,11 +657,39 @@ impl UserStore for Repository {
             .map_err(classify_repo_error)
     }
 
+    async fn record_failed_recovery_attempt(
+        &self,
+        user_id: UserId,
+    ) -> Result<RecoveryLockout, DomainError> {
+        let user_id = user_id.into_inner();
+        let threshold = domain_auth::recovery::LOCKOUT_THRESHOLD as i32;
+        self.base
+            .execute_with_circuit_breaker("update", "recovery_state", |db| async move {
+                let client = db.get().await?;
+                let row = client
+                    .query_one(rs_queries::RECORD_FAILURE, &[&user_id, &threshold])
+                    .await?;
+                let attempts: i32 = row.try_get("attempts")?;
+                let locked_until: Option<Timestamp> = row.try_get("locked_until")?;
+                Ok::<_, anyhow::Error>(RecoveryLockout {
+                    attempts: u32::try_from(attempts).unwrap_or(0),
+                    locked_until,
+                })
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
     async fn get_user_export(&self, user_id: UserId) -> Result<Option<AccountExport>, DomainError> {
         let uid = user_id.into_inner();
         self.base
             .with_transaction("select", "users", |mut client| async move {
-                let tx = client.transaction().await?;
+                let tx = client
+                    .build_transaction()
+                    .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                    .read_only(true)
+                    .start()
+                    .await?;
 
                 let Some(user_row) = tx.query_opt(queries::users::SELECT_BY_ID, &[&uid]).await?
                 else {
@@ -658,6 +740,19 @@ impl UserStore for Repository {
                     .execute(queries::users::DELETE_BY_ID, &[&uid])
                     .await?;
                 Ok::<_, anyhow::Error>(affected > 0)
+            })
+            .await
+            .map_err(classify_repo_error)
+    }
+
+    async fn prune_expired_pending_users(&self, max_age_secs: i64) -> Result<u64, DomainError> {
+        self.base
+            .execute_with_circuit_breaker("delete", "users", |db| async move {
+                let client = db.get().await?;
+                let deleted = client
+                    .execute(queries::users::DELETE_EXPIRED_PENDING, &[&max_age_secs])
+                    .await?;
+                Ok::<_, anyhow::Error>(deleted)
             })
             .await
             .map_err(classify_repo_error)
@@ -741,9 +836,10 @@ impl OAuthClientStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
-                    .query_opt(queries::oauth_clients::SELECT_BY_ID, &[&client_id])
+                let stmt = db_client
+                    .prepare_cached(queries::oauth_clients::SELECT_BY_ID)
                     .await?;
+                let row = db_client.query_opt(&stmt, &[&client_id]).await?;
                 let mapped = row.as_ref().map(row::oauth_client_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })
@@ -870,9 +966,10 @@ impl OAuthClientStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "user_app_access", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
-                    .query_one(queries::user_app_access::EXISTS, &[&user_id, &client_id])
+                let stmt = db_client
+                    .prepare_cached(queries::user_app_access::EXISTS)
                     .await?;
+                let row = db_client.query_one(&stmt, &[&user_id, &client_id]).await?;
                 let granted: bool = row.try_get("granted")?;
                 Ok::<_, anyhow::Error>(granted)
             })
@@ -889,12 +986,10 @@ impl OAuthClientStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "oauth_clients", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
-                    .query_opt(
-                        queries::oauth_clients::SELECT_REFRESH_CONTEXT,
-                        &[&client_id, &user_id],
-                    )
+                let stmt = db_client
+                    .prepare_cached(queries::oauth_clients::SELECT_REFRESH_CONTEXT)
                     .await?;
+                let row = db_client.query_opt(&stmt, &[&client_id, &user_id]).await?;
                 let mapped = row
                     .as_ref()
                     .map(row::oauth_refresh_context_from_row)
@@ -914,9 +1009,10 @@ impl AdminKeyStore for Repository {
         self.base
             .execute_with_circuit_breaker("select", "admin_api_keys", |db| async move {
                 let db_client = db.get().await?;
-                let row = db_client
-                    .query_opt(queries::admin_api_keys::SELECT_BY_HASH, &[&key_hash])
+                let stmt = db_client
+                    .prepare_cached(queries::admin_api_keys::SELECT_BY_HASH)
                     .await?;
+                let row = db_client.query_opt(&stmt, &[&key_hash]).await?;
                 let mapped = row.as_ref().map(row::admin_api_key_from_row).transpose()?;
                 Ok::<_, anyhow::Error>(mapped)
             })

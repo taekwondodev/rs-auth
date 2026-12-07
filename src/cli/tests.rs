@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::{CliCommand, parse_args};
 
 #[test]
@@ -27,9 +25,9 @@ fn migrate_subcommand_parses_with_and_without_baseline() {
 fn backup_and_restore_subcommands_parse() {
     assert_eq!(parse_args(["rs-auth", "backup"]), Ok(CliCommand::Backup));
     assert_eq!(
-        parse_args(["rs-auth", "restore", "/var/backups/rs-auth/snap.pgdump.enc"]),
+        parse_args(["rs-auth", "restore", "backups/snap.pgdump.enc"]),
         Ok(CliCommand::Restore {
-            backup_file: PathBuf::from("/var/backups/rs-auth/snap.pgdump.enc"),
+            backup_key: "backups/snap.pgdump.enc".to_owned(),
         })
     );
 }

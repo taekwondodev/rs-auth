@@ -6,7 +6,7 @@ Production Kubernetes deployment, TLS certificate management, and monitoring for
 
 Manifests live under [`deploy/k8s/`](../deploy/k8s/):
 
-- `deploy/k8s/base/`: `Namespace` (`pod-security.kubernetes.io/enforce: restricted`), `ConfigMap`, `postgres:18-alpine` `StatefulSet` (mounting `/var/lib/postgresql` per PG 18 layout and bootstrapping `server_app` from secret env vars), `redis:8-alpine` `StatefulSet`, `rs-auth` `Deployment` (`migrate` `initContainer`, `/healthz` probes on `9091`, `prometheus.io/*` scrape annotations), `rs-auth-backup` `CronJob`, `backup-data` `PVC`, and `NetworkPolicy` isolating Postgres, Redis, and `INTERNAL_PORT`.
+- `deploy/k8s/base/`: `Namespace` (`pod-security.kubernetes.io/enforce: restricted`), `ConfigMap`, `postgres:18-alpine` `StatefulSet` (mounting `/var/lib/postgresql` per PG 18 layout and bootstrapping `server_app` from secret env vars), `redis:8-alpine` `StatefulSet` (`--maxmemory-policy noeviction`), `dxflrs/garage` S3-compatible `StatefulSet`, stateless `rs-auth` `Deployment` (`migrate` `initContainer`, `RollingUpdate` with `maxUnavailable: 0`, `/healthz` probes on `9091`, `prometheus.io/*` scrape annotations), `rs-auth-backup` `CronJob`, and `NetworkPolicy` isolating Postgres, Redis, Garage, and `INTERNAL_PORT`.
 - `deploy/k8s/overlays/dev/`: Local/OrbStack overlay exposing `rs-auth` on `localhost:8080` (`Service type: LoadBalancer`) and seeding the `demo` OAuth client.
 - `deploy/k8s/overlays/prod/`: Production overlay adding Kubernetes Gateway API (`Gateway` + `HTTPRoute` with HTTP→HTTPS `301` redirect) and a `cert-manager` Let's Encrypt `ClusterIssuer`.
 - `deploy/k8s/jobs/restore-job.yaml`: Declarative one-shot `Job` template for encrypted backup restore with automatic GDPR erasure replay (not included in Kustomize overlays so normal deploys never run a restore).
@@ -24,6 +24,9 @@ Create `rs-auth-secrets` in the `rs-auth` namespace (never commit secrets to Git
 | `JWT_SECRET_KEY` | `Secret` | Root secret for all signing keys, at least 32 bytes. |
 | `JWT_PREVIOUS_SECRET_KEYS` | `Secret` (optional) | Comma-separated retired secrets kept verifiable during rotation. |
 | `BACKUP_ENCRYPTION_KEY` | `Secret` | Independent >= 32-byte key for AES-256-GCM backups (must differ from `JWT_SECRET_KEY`). |
+| `GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN` | `Secret` | Internal RPC secret (`openssl rand -hex 32`) and admin token for the local Garage S3 `StatefulSet`. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `Secret` | S3 credentials (`GK` + 24 hex chars and 64 hex chars for Garage) shared by `rs-auth` and backup/restore jobs. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE` | `ConfigMap` | Standard S3-compatible endpoint (defaults to in-cluster `http://garage:3900`, bucket `rs-auth-backups`). |
 | `POSTGRES_SUPERUSER_PASSWORD` | `Secret` | Superuser password used by `postgres`, `migrate`, and `backup`/`restore`. |
 | `POSTGRES_PASSWORD` | `Secret` | Application role (`server_app`) password used by `rs-auth`. |
 | `REDIS_PASSWORD` | `Secret` | Password for Redis session/challenge storage. |
@@ -50,12 +53,19 @@ Configure every Gateway/reverse proxy in front of `rs-auth` and downstream resou
 - **NGINX**: `large_client_header_buffers 4 16k;` and `client_header_buffer_size 16k;`
 - **AWS ALB / Cloudflare**: verify single-header and total-header limits are >= 16 KB
 
-## Storage and scaling (`backup-data` PVC)
+## Storage and statelessness (local S3 via Garage)
 
-Both `rs-auth` (appending `erasure-ledger.ndjson`) and `rs-auth-backup` (writing/pruning `.pgdump.enc` and compacting the ledger) mount the `backup-data` PVC at `/var/backups/rs-auth`:
+`rs-auth` mounts zero persistent volumes and deploys with `strategy: RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`). Both the zero-PII GDPR erasure ledger (`erasure-ledger/<user_id>.json`) and encrypted backups (`backups/rs-auth-backup-<ts>.pgdump.enc`) live in the in-cluster Garage S3 `StatefulSet` (or any S3-compatible endpoint configured via `S3_ENDPOINT`), isolated from PostgreSQL's PVC and restricted by `NetworkPolicy/allow-garage-ingress`.
 
-- **Single replica (default):** `ReadWriteOnce` (`RWO`) works on single-node and multi-node clusters; `rs-auth-backup` uses `podAffinity` to co-locate on the same node as `rs-auth`, and `Deployment/rs-auth` uses `strategy: Recreate`.
-- **Multiple replicas (`replicas > 1`) across nodes:** Switch `backup-data` to a `ReadWriteMany` (`RWX`) StorageClass (e.g. NFS, EFS, Longhorn) before increasing `replicas` or switching to `RollingUpdate`.
+Because `rs-auth` has no local disk state, scaling `replicas` or rolling out updates requires no shared PVC (`RWX`) or backup `podAffinity`.
+
+### Migrating existing `erasure-ledger.ndjson` from `backup-data` PVC
+
+Before removing a legacy `backup-data` PVC on an existing deployment, migrate every NDJSON line into its per-user S3 object (`erasure-ledger/<user_id>.json`) in the target bucket while `rs-auth` is scaled to 0:
+
+1. Deploy Garage (`deploy/k8s/base/garage.yaml`) and confirm the bucket (`S3_BUCKET`) is reachable.
+2. For each line `{"user_id":"<UUID>","deleted_at":"<RFC3339>"}` in `/var/backups/rs-auth/erasure-ledger.ndjson`, upload the JSON object to `erasure-ledger/<UUID>.json` (keeping the latest `deleted_at` if a UUID appears multiple times), and copy any surviving `rs-auth-backup-*.pgdump.enc` archives into `backups/`.
+3. Apply the updated stateless `rs-auth` manifest and retire the old `backup-data` PVC once `rs-auth backup` succeeds against S3.
 
 ## Migrations
 
@@ -116,7 +126,7 @@ Filter in Loki:
 
 ## Health checks
 
-Available on `INTERNAL_PORT` (`9091`) at `/healthz` (wired into the Kubernetes readiness probe; liveness uses a TCP probe on `9091` so transient database or Redis restarts remove pods from Service endpoints without crash-looping):
+Available on `INTERNAL_PORT` (`9091`) at `/healthz` (wired into the Kubernetes readiness probe; liveness uses a TCP probe on `9091` so transient database or Redis restarts remove pods from Service endpoints without crash-looping). Critical auth-plane checks (`database`, `redis`) gate HTTP `200`/`503` readiness, while cold-path `erasure_ledger` health is reported in the payload without pulling login, refresh, or JWKS out of service:
 ```json
 {
   "timestamp": "2026-12-04T12:00:00Z",
@@ -133,7 +143,7 @@ Available on `INTERNAL_PORT` (`9091`) at `/healthz` (wired into the Kubernetes r
     },
     "erasure_ledger": {
       "status": "healthy",
-      "message": "Writable",
+      "message": "S3 bucket reachable",
       "response_time_ms": 1
     }
   }

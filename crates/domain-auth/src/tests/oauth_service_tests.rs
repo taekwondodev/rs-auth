@@ -514,6 +514,7 @@ async fn cross_client_refresh_and_restricted_revocation_and_revoke_and_logout() 
             nonce: None,
             include_id_token: true,
         })
+        .await
         .unwrap()
         .id_token
         .expect("authorization-code mint produces id_token");

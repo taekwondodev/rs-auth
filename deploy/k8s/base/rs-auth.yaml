@@ -1,18 +1,4 @@
 apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: backup-data
-  namespace: rs-auth
-  labels:
-    app.kubernetes.io/part-of: rs-auth
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 10Gi
----
-apiVersion: v1
 kind: Service
 metadata:
   name: rs-auth
@@ -57,7 +43,10 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: rs-auth
@@ -72,6 +61,7 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -147,6 +137,16 @@ spec:
                   name: rs-auth-secrets
                   key: ADMIN_BOOTSTRAP_API_KEY
                   optional: true
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: S3_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rs-auth-secrets
+                  key: S3_SECRET_ACCESS_KEY
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -161,23 +161,22 @@ spec:
             limits:
               cpu: "1"
               memory: 512Mi
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sleep
+                  - "5"
           readinessProbe:
             httpGet:
               path: /healthz
               port: internal
             initialDelaySeconds: 3
-            periodSeconds: 5
-            timeoutSeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 7
           livenessProbe:
             tcpSocket:
               port: internal
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 3
-          volumeMounts:
-            - name: backup-data
-              mountPath: /var/backups/rs-auth
-      volumes:
-        - name: backup-data
-          persistentVolumeClaim:
-            claimName: backup-data

@@ -45,7 +45,7 @@ impl fmt::Debug for SeedOAuthClientEntry {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StartupSeedConfig {
     pub bootstrap_admin_api_key: Option<String>,
     pub oauth_clients: Vec<SeedOAuthClientCommand>,

@@ -6,6 +6,7 @@ resources:
   - configmap.yaml
   - postgres.yaml
   - redis.yaml
+  - garage.yaml
   - rs-auth.yaml
   - backup-cronjob.yaml
   - networkpolicy.yaml

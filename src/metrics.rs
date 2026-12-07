@@ -85,6 +85,7 @@ pub fn update_circuit_breaker_state(service: &str, state: CircuitBreakerState) {
     let value = match state {
         CircuitBreakerState::Closed => 0.0,
         CircuitBreakerState::Open => 1.0,
+        CircuitBreakerState::HalfOpen => 2.0,
     };
     CIRCUIT_BREAKER_STATE
         .with_label_values(&[service])
@@ -146,6 +147,10 @@ where
 {
     fn name(&self) -> &'static str {
         self.inner.name()
+    }
+
+    fn is_critical(&self) -> bool {
+        self.inner.is_critical()
     }
 
     fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>> {

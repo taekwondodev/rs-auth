@@ -1,371 +1,176 @@
-use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
 use std::future::Future;
-use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use domain_auth::{DomainError, ErasureLedger};
 use domain_shared::UserId;
 use jiff::Timestamp;
 use resilience::{HealthIndicator, HealthStatus, ServiceHealth};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use uuid::Uuid;
 
-pub const ERASURE_LEDGER_PATH_ENV: &str = "ERASURE_LEDGER_PATH";
-pub const DEFAULT_ERASURE_LEDGER_PATH: &str = "/var/backups/rs-auth/erasure-ledger.ndjson";
+use crate::s3::{DEFAULT_S3_REQUEST_TIMEOUT, S3Client, S3Config};
 
-/// Configuration for the file-backed zero-PII erasure ledger.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErasureLedgerConfig {
-    pub path: PathBuf,
-}
+pub const ERASURE_LEDGER_PREFIX: &str = "erasure-ledger/";
+pub const LEDGER_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
-impl ErasureLedgerConfig {
-    pub fn from_env() -> anyhow::Result<Self> {
-        Self::from_lookup(|key| std::env::var(key).ok())
-    }
-
-    pub(crate) fn from_lookup<F>(get: F) -> anyhow::Result<Self>
-    where
-        F: Fn(&str) -> Option<String>,
-    {
-        let raw =
-            get(ERASURE_LEDGER_PATH_ENV).unwrap_or_else(|| DEFAULT_ERASURE_LEDGER_PATH.to_owned());
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(anyhow::anyhow!(
-                "{ERASURE_LEDGER_PATH_ENV} must not be empty"
-            ));
-        }
-        Ok(Self {
-            path: PathBuf::from(trimmed),
-        })
-    }
-}
-
-/// Single zero-PII record persisted in the append-only erasure ledger.
+/// Single zero-PII record persisted in the S3-backed erasure ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErasureRecord {
     pub user_id: UserId,
     pub deleted_at: Timestamp,
 }
 
-/// Append-only, fsynced NDJSON erasure ledger stored outside PostgreSQL so
-/// backup restores replay GDPR Art. 17 deletions without resurrecting erased
-/// users.
-pub struct FileErasureLedger {
-    path: PathBuf,
-    write_lock: Arc<Mutex<()>>,
+/// Stateless, idempotent per-user GDPR erasure ledger backed by a standard
+/// S3-compatible object store (`erasure-ledger/<user_id>.json`).
+#[derive(Debug, Clone)]
+pub struct S3ErasureLedger {
+    s3: S3Client,
 }
 
-impl FileErasureLedger {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            write_lock: Arc::new(Mutex::new(())),
-        }
+impl S3ErasureLedger {
+    pub fn new(s3: S3Client) -> Self {
+        Self { s3 }
     }
 
-    pub fn from_config(config: &ErasureLedgerConfig) -> Self {
-        Self::new(config.path.clone())
+    pub fn from_config(config: &S3Config) -> anyhow::Result<Self> {
+        Ok(Self::new(S3Client::new(config.clone())?))
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn s3(&self) -> &S3Client {
+        &self.s3
     }
 
-    /// Reads all active erasure records, deduplicating by `user_id` while
-    /// keeping the latest `deleted_at` timestamp. Fails closed on corrupt lines.
+    /// Formats the deterministic S3 object key for a tombstoned `UserId`.
+    pub fn object_key(user_id: UserId) -> String {
+        format!("{ERASURE_LEDGER_PREFIX}{}.json", user_id.into_inner())
+    }
+
+    /// Lists and parses all active erasure records from S3. Fails closed if any
+    /// object under `erasure-ledger/` is unreadable, malformed, or mismatched.
     pub async fn read_records(&self) -> anyhow::Result<Vec<ErasureRecord>> {
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || read_records_sync(&path))
+        let keys = self
+            .s3
+            .list_objects(ERASURE_LEDGER_PREFIX, DEFAULT_S3_REQUEST_TIMEOUT)
             .await
-            .context("erasure ledger reader task panicked")?
+            .context("failed to list erasure ledger objects in S3")?;
+
+        let mut records = Vec::new();
+        for key in keys {
+            if key.ends_with('/') {
+                continue;
+            }
+            let expected_id = parse_record_key_user_id(&key)?;
+            let raw = self
+                .s3
+                .get_object(&key, DEFAULT_S3_REQUEST_TIMEOUT)
+                .await
+                .with_context(|| format!("failed to fetch erasure ledger object '{key}'"))?;
+            let record: ErasureRecord = serde_json::from_slice(&raw)
+                .with_context(|| format!("malformed erasure ledger object '{key}'"))?;
+            if record.user_id != expected_id {
+                bail!(
+                    "erasure ledger object '{key}' user_id mismatch: payload has {}",
+                    record.user_id.into_inner()
+                );
+            }
+            records.push(record);
+        }
+
+        records.sort_by_key(|r| (r.deleted_at, r.user_id.into_inner()));
+        Ok(records)
     }
 
-    /// Atomically compacts the erasure ledger under a cross-process advisory
-    /// file lock, removing only entries strictly older than `cutoff`.
+    /// Deletes ledger objects strictly older than `cutoff`, returning the
+    /// number of removed entries.
     pub async fn prune_before(&self, cutoff: Timestamp) -> anyhow::Result<usize> {
-        let _guard = self.write_lock.lock().await;
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || prune_before_sync(&path, cutoff))
-            .await
-            .context("erasure ledger prune task panicked")?
-    }
-}
-
-fn ledger_lock_path(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".lock");
-    PathBuf::from(os)
-}
-
-fn ledger_temp_path(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".tmp");
-    PathBuf::from(os)
-}
-
-fn ensure_parent_dir(path: &Path) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).with_context(|| {
-            format!(
-                "failed to create erasure ledger directory '{}'",
-                parent.display()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn sync_parent_dir(path: &Path) {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Ok(dir) = fs::File::open(parent)
-    {
-        let _ = dir.sync_all();
-    }
-}
-
-fn acquire_exclusive_lock(path: &Path) -> anyhow::Result<fs::File> {
-    ensure_parent_dir(path)?;
-    let lock_path = ledger_lock_path(path);
-    let mut options = OpenOptions::new();
-    options.create(true).read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let lock_file = options.open(&lock_path).with_context(|| {
-        format!(
-            "failed to open erasure ledger lock '{}'",
-            lock_path.display()
-        )
-    })?;
-    lock_file
-        .lock()
-        .with_context(|| format!("failed to lock erasure ledger '{}'", lock_path.display()))?;
-    Ok(lock_file)
-}
-
-fn try_acquire_shared_lock(path: &Path) -> anyhow::Result<Option<fs::File>> {
-    let lock_path = ledger_lock_path(path);
-    let file = match fs::File::open(&lock_path) {
-        Ok(f) => f,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => {
-            return Err(err).with_context(|| {
-                format!(
-                    "failed to open erasure ledger lock '{}'",
-                    lock_path.display()
-                )
-            });
+        let records = self.read_records().await?;
+        let mut pruned = 0usize;
+        for record in records {
+            if record.deleted_at < cutoff {
+                let key = Self::object_key(record.user_id);
+                self.s3
+                    .delete_object(&key, DEFAULT_S3_REQUEST_TIMEOUT)
+                    .await
+                    .with_context(|| format!("failed to prune erasure ledger object '{key}'"))?;
+                pruned += 1;
+            }
         }
+        Ok(pruned)
+    }
+}
+
+fn parse_record_key_user_id(key: &str) -> anyhow::Result<UserId> {
+    let Some(stem) = key
+        .strip_prefix(ERASURE_LEDGER_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".json"))
+    else {
+        bail!("unexpected object key under erasure ledger prefix: '{key}'");
     };
-    file.lock_shared()
-        .with_context(|| format!("failed to shared-lock '{}'", lock_path.display()))?;
-    Ok(Some(file))
+    let uuid = Uuid::parse_str(stem)
+        .with_context(|| format!("invalid UUID in erasure ledger key '{key}'"))?;
+    Ok(UserId::new(uuid))
 }
 
-fn open_append_file(path: &Path) -> anyhow::Result<fs::File> {
-    ensure_parent_dir(path)?;
-
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(path)
-        .with_context(|| format!("failed to open erasure ledger '{}'", path.display()))
-}
-
-fn append_record_sync(path: &Path, record: &ErasureRecord) -> anyhow::Result<()> {
-    let _file_lock = acquire_exclusive_lock(path)?;
-    let existed = path.exists();
-    let mut line = serde_json::to_string(record).context("failed to serialize erasure record")?;
-    line.push('\n');
-
-    let mut file = open_append_file(path)?;
-    file.write_all(line.as_bytes())
-        .with_context(|| format!("failed to append to erasure ledger '{}'", path.display()))?;
-    file.sync_data()
-        .with_context(|| format!("failed to fsync erasure ledger '{}'", path.display()))?;
-
-    if !existed {
-        sync_parent_dir(path);
-    }
-    Ok(())
-}
-
-fn read_records_unlocked(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("failed to open erasure ledger '{}'", path.display()));
-        }
-    };
-
-    let reader = BufReader::new(file);
-    let mut latest_by_user: HashMap<UserId, Timestamp> = HashMap::new();
-    for (idx, line_result) in reader.lines().enumerate() {
-        let line = line_result.with_context(|| {
-            format!(
-                "failed to read line {} of erasure ledger '{}'",
-                idx + 1,
-                path.display()
-            )
-        })?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let record: ErasureRecord = serde_json::from_str(trimmed).with_context(|| {
-            format!(
-                "corrupt JSON on line {} of erasure ledger '{}'",
-                idx + 1,
-                path.display()
-            )
-        })?;
-        latest_by_user
-            .entry(record.user_id)
-            .and_modify(|existing| {
-                if record.deleted_at > *existing {
-                    *existing = record.deleted_at;
-                }
-            })
-            .or_insert(record.deleted_at);
-    }
-
-    let mut records: Vec<ErasureRecord> = latest_by_user
-        .into_iter()
-        .map(|(user_id, deleted_at)| ErasureRecord {
-            user_id,
-            deleted_at,
-        })
-        .collect();
-    records.sort_by_key(|r| (r.deleted_at, r.user_id.into_inner()));
-    Ok(records)
-}
-
-fn read_records_sync(path: &Path) -> anyhow::Result<Vec<ErasureRecord>> {
-    let _shared_lock = try_acquire_shared_lock(path)?;
-    read_records_unlocked(path)
-}
-
-fn prune_before_sync(path: &Path, cutoff: Timestamp) -> anyhow::Result<usize> {
-    if !path.exists() {
-        return Ok(0);
-    }
-    let _file_lock = acquire_exclusive_lock(path)?;
-    let records = read_records_unlocked(path)?;
-    let original_len = records.len();
-    let kept: Vec<ErasureRecord> = records
-        .into_iter()
-        .filter(|r| r.deleted_at >= cutoff)
-        .collect();
-    let pruned = original_len - kept.len();
-    if pruned == 0 {
-        return Ok(0);
-    }
-
-    let tmp_path = ledger_temp_path(path);
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut tmp_file = options
-        .open(&tmp_path)
-        .with_context(|| format!("failed to open temp ledger '{}'", tmp_path.display()))?;
-    for record in &kept {
-        let mut line =
-            serde_json::to_string(record).context("failed to serialize erasure record")?;
-        line.push('\n');
-        tmp_file
-            .write_all(line.as_bytes())
-            .with_context(|| format!("failed to write temp ledger '{}'", tmp_path.display()))?;
-    }
-    tmp_file
-        .sync_all()
-        .with_context(|| format!("failed to sync temp ledger '{}'", tmp_path.display()))?;
-    drop(tmp_file);
-
-    fs::rename(&tmp_path, path).with_context(|| {
-        format!(
-            "failed to replace erasure ledger '{}' from '{}'",
-            path.display(),
-            tmp_path.display()
-        )
-    })?;
-    sync_parent_dir(path);
-    Ok(pruned)
-}
-
-impl ErasureLedger for FileErasureLedger {
+impl ErasureLedger for S3ErasureLedger {
     async fn record_erasure(
         &self,
         user_id: UserId,
         deleted_at: Timestamp,
     ) -> Result<(), DomainError> {
-        let _guard = self.write_lock.lock().await;
-        let path = self.path.clone();
         let record = ErasureRecord {
             user_id,
             deleted_at,
         };
-
-        let result = tokio::task::spawn_blocking(move || append_record_sync(&path, &record))
+        let payload = serde_json::to_vec(&record)
+            .map_err(|err| DomainError::Internal(anyhow::Error::new(err)))?;
+        let key = Self::object_key(user_id);
+        self.s3
+            .put_object(
+                &key,
+                payload,
+                "application/json",
+                DEFAULT_S3_REQUEST_TIMEOUT,
+            )
             .await
             .map_err(|err| {
-                DomainError::Internal(anyhow::anyhow!(
-                    "erasure ledger writer task panicked: {err}"
-                ))
-            })?;
-
-        result.map_err(DomainError::Internal)
+                tracing::error!(
+                    user_id = %user_id.into_inner(),
+                    error = %err,
+                    "erasure_ledger.write_failed"
+                );
+                DomainError::ServiceUnavailable("erasure ledger unavailable".to_owned())
+            })
     }
 }
 
-impl HealthIndicator for FileErasureLedger {
+impl HealthIndicator for S3ErasureLedger {
     fn name(&self) -> &'static str {
         "erasure_ledger"
     }
 
-    fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>> {
-        let path = self.path.clone();
-        Box::pin(async move {
-            let started = Instant::now();
-            let probe = tokio::task::spawn_blocking(move || open_append_file(&path).map(|_| ()))
-                .await
-                .map_err(|err| anyhow::anyhow!("erasure ledger health task panicked: {err}"))
-                .and_then(|res| res);
-            let elapsed_ms = started.elapsed().as_millis() as u64;
+    fn is_critical(&self) -> bool {
+        false
+    }
 
-            match probe {
+    fn check(&self) -> Pin<Box<dyn Future<Output = ServiceHealth> + Send + '_>> {
+        Box::pin(async move {
+            let start = Instant::now();
+            let result = self.s3.head_bucket(LEDGER_HEALTH_TIMEOUT).await;
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+
+            match result {
                 Ok(()) => ServiceHealth {
                     status: HealthStatus::Healthy,
-                    message: "Writable".into(),
+                    message: "S3 bucket reachable".into(),
                     response_time_ms: Some(elapsed_ms),
                 },
                 Err(err) => {
                     tracing::error!(error = %err, "erasure_ledger.health_check_failed");
                     ServiceHealth {
                         status: HealthStatus::Unhealthy,
-                        message: "Erasure ledger is not writable".into(),
+                        message: "S3 erasure ledger unreachable".into(),
                         response_time_ms: Some(elapsed_ms),
                     }
                 }
@@ -376,92 +181,14 @@ impl HealthIndicator for FileErasureLedger {
 
 #[cfg(test)]
 mod tests {
-    use jiff::SignedDuration;
-    use uuid::Uuid;
-
     use super::*;
 
-    fn unique_temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("rs-auth-infra-backup-{name}-{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[tokio::test]
-    async fn missing_ledger_reads_as_empty_and_appends_reload_deduplicated() {
-        let dir = unique_temp_dir("dedup");
-        let ledger_path = dir.join("nested").join("erasure-ledger.ndjson");
-        let ledger = FileErasureLedger::new(&ledger_path);
-
-        assert!(ledger.read_records().await.unwrap().is_empty());
-
-        let u1 = UserId::new(Uuid::new_v4());
-        let u2 = UserId::new(Uuid::new_v4());
-        let t1 = Timestamp::now();
-        let t2 = t1 + SignedDuration::from_secs(5);
-        let t3 = t1 + SignedDuration::from_secs(10);
-
-        ledger.record_erasure(u1, t1).await.unwrap();
-        ledger.record_erasure(u2, t2).await.unwrap();
-        ledger.record_erasure(u1, t3).await.unwrap();
-
-        let records = ledger.read_records().await.unwrap();
-        assert_eq!(
-            records,
-            vec![
-                ErasureRecord {
-                    user_id: u2,
-                    deleted_at: t2,
-                },
-                ErasureRecord {
-                    user_id: u1,
-                    deleted_at: t3,
-                },
-            ],
-            "duplicate user_ids must deduplicate keeping the latest deleted_at"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn corrupt_ledger_line_fails_closed() {
-        let dir = unique_temp_dir("corrupt");
-        let ledger_path = dir.join("erasure-ledger.ndjson");
-        fs::write(&ledger_path, "not-valid-json\n").unwrap();
-
-        let ledger = FileErasureLedger::new(&ledger_path);
-        let err = ledger.read_records().await.unwrap_err();
-        assert!(
-            err.to_string().contains("corrupt JSON on line 1"),
-            "unexpected error: {err}"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn unwritable_path_returns_error_and_unhealthy_check() {
-        let dir = unique_temp_dir("unwritable");
-        let blocking_file = dir.join("not-a-dir");
-        fs::write(&blocking_file, b"file").unwrap();
-        let impossible_path = blocking_file.join("erasure-ledger.ndjson");
-
-        let ledger = FileErasureLedger::new(&impossible_path);
-        let err = ledger
-            .record_erasure(UserId::new(Uuid::new_v4()), Timestamp::now())
-            .await
-            .unwrap_err();
-        assert!(matches!(err, DomainError::Internal(_)));
-
-        let health = ledger.check().await;
-        assert_eq!(health.status, HealthStatus::Unhealthy);
-
-        let writable_ledger = FileErasureLedger::new(dir.join("ok.ndjson"));
-        let ok_health = writable_ledger.check().await;
-        assert_eq!(ok_health.status, HealthStatus::Healthy);
-
-        let _ = fs::remove_dir_all(&dir);
+    #[test]
+    fn record_key_round_trips_user_id_and_rejects_malformed_keys() {
+        let uid = UserId::new(Uuid::new_v4());
+        let key = S3ErasureLedger::object_key(uid);
+        assert_eq!(parse_record_key_user_id(&key).unwrap(), uid);
+        assert!(parse_record_key_user_id("erasure-ledger/not-a-uuid.json").is_err());
+        assert!(parse_record_key_user_id("other/file.json").is_err());
     }
 }

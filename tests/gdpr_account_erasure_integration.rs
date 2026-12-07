@@ -1,17 +1,20 @@
 //! End-to-end composition-root integration tests for GDPR Art. 15/20 data
 //! export, Art. 17 passkey-confirmed account deletion (with a real cryptographic
-//! ES256 WebAuthn assertion), durable `FileErasureLedger` persistence, and
+//! ES256 WebAuthn assertion), stateless `S3ErasureLedger` persistence, and
 //! `/healthz` reporting of the erasure ledger indicator.
 
-use std::fs;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use aws_lc_rs::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
-use axum::body::Body;
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
 use axum::http::{Method, Request, StatusCode, header};
+use axum::routing::{get, head};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use domain_auth::test_support::{InMemoryRepo, InMemorySessionStore};
 use domain_auth::{AuthService, SessionAudience, TokenSigner, UserStore};
@@ -19,12 +22,14 @@ use http::{
     AppState, AuthHostConfig, CookieService, UiBrandingConfig, create_internal_router,
     create_router,
 };
-use infra_backup::FileErasureLedger;
+use infra_backup::{S3Config, S3ErasureLedger};
 use infra_jwt::{JwtConfig, JwtCrypto};
 use resilience::HealthIndicator;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use tokio::net::TcpListener;
 use tower::Service;
-use uuid::Uuid;
+use url::Url;
 
 const SECRET: &str = "gdpr-integration-secret-at-least-32-bytes!!";
 const PUBLIC_URL: &str = "https://auth.example.com";
@@ -33,6 +38,79 @@ const AUDIENCE: &str = "https://api.example.com";
 const UP_UV_AT_FLAGS: u8 = 0x45;
 const UP_UV_FLAGS: u8 = 0x05;
 const ZERO_AAGUID: [u8; 16] = [0; 16];
+
+#[derive(Clone, Default)]
+struct MockS3 {
+    objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+#[derive(Deserialize)]
+struct ListParams {
+    prefix: Option<String>,
+}
+
+async fn spawn_mock_s3() -> S3Config {
+    let state = MockS3::default();
+    let app = Router::new()
+        .route(
+            "/{bucket}",
+            head(|| async { StatusCode::OK }).get(
+                |State(s): State<MockS3>, Query(q): Query<ListParams>| async move {
+                    let prefix = q.prefix.unwrap_or_default();
+                    let objs = s.objects.lock().unwrap();
+                    let mut xml = String::from(
+                        r#"<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated>"#,
+                    );
+                    for k in objs.keys() {
+                        if k.starts_with(&prefix) {
+                            xml.push_str("<Contents><Key>");
+                            xml.push_str(k);
+                            xml.push_str("</Key></Contents>");
+                        }
+                    }
+                    xml.push_str("</ListBucketResult>");
+                    xml
+                },
+            ),
+        )
+        .route(
+            "/{bucket}/{*key}",
+            get(
+                |State(s): State<MockS3>, Path((_, key)): Path<(String, String)>| async move {
+                    s.objects
+                        .lock()
+                        .unwrap()
+                        .get(&key)
+                        .cloned()
+                        .map(Bytes::from)
+                        .ok_or(StatusCode::NOT_FOUND)
+                },
+            )
+            .put(
+                |State(s): State<MockS3>, Path((_, key)): Path<(String, String)>, body: Bytes| async move {
+                    s.objects.lock().unwrap().insert(key, body.to_vec());
+                    StatusCode::OK
+                },
+            ),
+        )
+        .with_state(state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    S3Config {
+        endpoint: Url::parse(&format!("http://{addr}")).unwrap(),
+        region: "garage".to_owned(),
+        bucket: "rs-auth-backups".to_owned(),
+        access_key_id: "GK0123456789abcdef01234567".to_owned(),
+        secret_access_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .to_owned(),
+        force_path_style: true,
+    }
+}
 
 fn build_es256_registration(
     key_pair: &EcdsaKeyPair,
@@ -131,18 +209,17 @@ fn build_es256_assertion(
     })
 }
 
-async fn send(router: &mut axum::Router, req: Request<Body>) -> axum::response::Response {
-    std::future::poll_fn(|cx| <axum::Router as Service<Request<Body>>>::poll_ready(router, cx))
+async fn send(router: &mut Router, req: Request<Body>) -> axum::response::Response {
+    std::future::poll_fn(|cx| <Router as Service<Request<Body>>>::poll_ready(router, cx))
         .await
         .expect("router ready");
     router.call(req).await.expect("infallible router response")
 }
 
 #[tokio::test]
-async fn passkey_step_up_account_deletion_writes_file_ledger_clears_cookie_and_healthz_reports_ledger()
+async fn passkey_step_up_account_deletion_writes_s3_ledger_clears_cookie_and_healthz_reports_ledger()
  {
-    let temp_dir = std::env::temp_dir().join(format!("rs-auth-gdpr-e2e-{}", Uuid::new_v4()));
-    let ledger_path = temp_dir.join("erasure-ledger.ndjson");
+    let s3_cfg = spawn_mock_s3().await;
 
     let auth_host = Arc::new(AuthHostConfig::new(PUBLIC_URL, RP_ID).unwrap());
     let webauthn = webauthn_rs::WebauthnBuilder::new(auth_host.rp_id(), auth_host.rp_origin())
@@ -154,7 +231,7 @@ async fn passkey_step_up_account_deletion_writes_file_ledger_clears_cookie_and_h
     let cfg = JwtConfig::new(SECRET, Vec::new(), auth_host.issuer(), AUDIENCE).unwrap();
     let signer = Arc::new(JwtCrypto::from_config(&cfg).unwrap());
     let sessions = Arc::new(InMemorySessionStore::default());
-    let ledger = Arc::new(FileErasureLedger::new(&ledger_path));
+    let ledger = Arc::new(S3ErasureLedger::from_config(&s3_cfg).unwrap());
     let auth_service = Arc::new(AuthService::new(
         webauthn,
         Arc::clone(&repo),
@@ -164,7 +241,7 @@ async fn passkey_step_up_account_deletion_writes_file_ledger_clears_cookie_and_h
     ));
     let cookie_service = Arc::new(CookieService::new(&auth_host));
     let health_indicators: Vec<Arc<dyn HealthIndicator>> =
-        vec![Arc::<FileErasureLedger>::clone(&ledger)];
+        vec![Arc::<S3ErasureLedger>::clone(&ledger)];
 
     let state = AppState::new(
         auth_service,
@@ -331,6 +408,4 @@ async fn passkey_step_up_account_deletion_writes_file_ledger_clears_cookie_and_h
     )
     .unwrap();
     assert_eq!(health_json["checks"]["erasure_ledger"]["status"], "healthy");
-
-    let _ = fs::remove_dir_all(&temp_dir);
 }

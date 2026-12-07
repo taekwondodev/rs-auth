@@ -1169,3 +1169,83 @@ mod axum_tests {
         assert_eq!(body.as_ref(), b"alice");
     }
 }
+
+#[tokio::test]
+async fn stale_if_error_serves_cached_keys_until_max_stale_and_honors_zero_opt_out() {
+    static CALLBACK_ERRORS: AtomicUsize = AtomicUsize::new(0);
+    fn count_error(_err: &VerifierError) {
+        CALLBACK_ERRORS.fetch_add(1, Ordering::SeqCst);
+    }
+    CALLBACK_ERRORS.store(0, Ordering::SeqCst);
+
+    let key = TestEdKey::from_seed(0x42);
+    let clock = Arc::new(FakeClock::new(BASE_NOW));
+    let jwks = Jwks {
+        keys: vec![key.public_jwk.clone()],
+    };
+    let fetcher = FakeFetcher::sequence(vec![
+        Ok(jwks.clone()),
+        Err(VerifierError::JwksFetch("auth restarting".to_owned())),
+        Err(VerifierError::JwksFetch("still restarting".to_owned())),
+        Ok(jwks.clone()),
+    ]);
+
+    let config = VerifierConfig::new(ISSUER, AUDIENCE)
+        .unwrap()
+        .with_cache_ttl(Duration::from_secs(60))
+        .with_max_stale(Duration::from_secs(600))
+        .with_refresh_cooldown(Duration::from_secs(30))
+        .with_on_fetch_error(count_error);
+    let verifier =
+        JwksVerifier::with_fetcher_and_clock(config, Arc::clone(&fetcher), Arc::clone(&clock));
+
+    let token_at = |t: u64| {
+        let claims = TestClaims::valid(t);
+        key.sign(&claims, Some("at+jwt"), Some(&key.kid))
+    };
+
+    assert!(verifier.verify(&token_at(BASE_NOW)).await.is_ok());
+    assert_eq!(fetcher.fetch_count(), 1);
+    assert_eq!(CALLBACK_ERRORS.load(Ordering::SeqCst), 0);
+    assert!(verifier.last_fetch_failure().is_none());
+
+    clock.advance(61);
+    assert!(verifier.verify(&token_at(BASE_NOW + 61)).await.is_ok());
+    assert_eq!(fetcher.fetch_count(), 2);
+    assert_eq!(CALLBACK_ERRORS.load(Ordering::SeqCst), 1);
+    assert!(verifier.last_fetch_failure().is_some());
+
+    clock.advance(10);
+    assert!(verifier.verify(&token_at(BASE_NOW + 71)).await.is_ok());
+    assert_eq!(fetcher.fetch_count(), 2);
+    assert_eq!(CALLBACK_ERRORS.load(Ordering::SeqCst), 1);
+
+    clock.advance(600);
+    let expired_stale = verifier.verify(&token_at(BASE_NOW + 671)).await;
+    assert!(matches!(expired_stale, Err(VerifierError::JwksFetch(_))));
+    assert_eq!(fetcher.fetch_count(), 3);
+    assert_eq!(CALLBACK_ERRORS.load(Ordering::SeqCst), 2);
+
+    clock.advance(31);
+    assert!(verifier.verify(&token_at(BASE_NOW + 702)).await.is_ok());
+    assert_eq!(fetcher.fetch_count(), 4);
+    assert!(verifier.last_fetch_failure().is_none());
+
+    let strict_clock = Arc::new(FakeClock::new(BASE_NOW));
+    let strict_fetcher = FakeFetcher::sequence(vec![
+        Ok(jwks),
+        Err(VerifierError::JwksFetch("upstream down".to_owned())),
+    ]);
+    let strict_cfg = VerifierConfig::new(ISSUER, AUDIENCE)
+        .unwrap()
+        .with_cache_ttl(Duration::from_secs(60))
+        .with_max_stale(Duration::ZERO);
+    let strict_verifier =
+        JwksVerifier::with_fetcher_and_clock(strict_cfg, strict_fetcher, Arc::clone(&strict_clock));
+    assert!(strict_verifier.verify(&token_at(BASE_NOW)).await.is_ok());
+    strict_clock.advance(61);
+    assert!(matches!(
+        strict_verifier.verify(&token_at(BASE_NOW + 61)).await,
+        Err(VerifierError::JwksFetch(_))
+    ));
+}

@@ -309,15 +309,18 @@ where
             ));
         }
 
-        let tokens = self.token_signer.mint_oauth_tokens(&OAuthTokenParams {
-            user_id: user.id,
-            username: &user.username,
-            client_id: &oauth_client.client_id,
-            signing_alg: oauth_client.signing_alg,
-            family_id: &family_id,
-            nonce: record.nonce.as_deref(),
-            include_id_token: true,
-        })?;
+        let tokens = self
+            .token_signer
+            .mint_oauth_tokens(&OAuthTokenParams {
+                user_id: user.id,
+                username: &user.username,
+                client_id: &oauth_client.client_id,
+                signing_alg: oauth_client.signing_alg,
+                family_id: &family_id,
+                nonce: record.nonce.as_deref(),
+                include_id_token: true,
+            })
+            .await?;
 
         self.session_store
             .store_session(
@@ -460,15 +463,18 @@ where
             ));
         }
 
-        let tokens = self.token_signer.mint_oauth_tokens(&OAuthTokenParams {
-            user_id: user.id,
-            username: &user.username,
-            client_id: &oauth_client.client_id,
-            signing_alg: oauth_client.signing_alg,
-            family_id: claims.family_id(),
-            nonce: None,
-            include_id_token: false,
-        })?;
+        let tokens = self
+            .token_signer
+            .mint_oauth_tokens(&OAuthTokenParams {
+                user_id: user.id,
+                username: &user.username,
+                client_id: &oauth_client.client_id,
+                signing_alg: oauth_client.signing_alg,
+                family_id: claims.family_id(),
+                nonce: None,
+                include_id_token: false,
+            })
+            .await?;
 
         self.session_store
             .rotate_session(
@@ -594,6 +600,7 @@ where
             let claims = self
                 .token_signer
                 .decode_id_token_hint(hint)
+                .await
                 .map_err(|_| DomainError::BadRequest("Invalid id_token_hint".into()))?;
             if let Some(cid) = cmd.client_id.as_deref()
                 && cid != claims.aud

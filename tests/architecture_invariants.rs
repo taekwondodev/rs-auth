@@ -11,6 +11,9 @@
 //! - Flat, left-aligned, semicolon-terminated externalized SQL and `LazyLock`-cached
 //!   Redis Lua scripts
 //! - Consistent, `ClusterIP`-only, `NetworkPolicy`-restricted Kubernetes `INTERNAL_PORT`
+//! - Kubernetes reliability invariants (`RollingUpdate`, stateless `rs-auth`, Redis
+//!   `noeviction`, and probe `timeoutSeconds < periodSeconds`)
+//! - No unconditional trust on client-spoofable `X-Forwarded-For` / `X-Real-IP` headers
 //! - PII-free `tracing::` calls (never log `username`)
 //! - Valid relative Markdown links and heading anchors across all docs
 
@@ -915,6 +918,217 @@ fn k8s_internal_port_is_consistent_and_restricted() {
     assert!(
         internal_rules[0].contains("from:"),
         "INTERNAL_PORT ({internal_port}) ingress rule must be restricted with a `from:` selector"
+    );
+}
+
+fn production_slice(source: &str) -> &str {
+    source.split("#[cfg(test)]").next().unwrap_or(source)
+}
+
+#[test]
+fn forwarded_ip_headers_are_never_trusted_unconditionally() {
+    let root = workspace_root();
+    let allowed_file = Path::new("crates/http/src/middleware/rate_limit.rs");
+    let mut violations = Vec::new();
+    let mut saw_gated_rate_limit_lookup = false;
+
+    for dir in ["src", "crates"] {
+        for path in files_under(&root.join(dir), "rs")
+            .into_iter()
+            .filter(|file| !is_test_source(file))
+        {
+            let source = fs::read_to_string(&path).expect("source readable");
+            let prod = production_slice(&source);
+            let tokens = code_tokens(prod);
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+
+            for (idx, token) in tokens.iter().enumerate() {
+                if !matches!(token.kind, TokenKind::Literal { .. }) {
+                    continue;
+                }
+                let lower = token.text.to_ascii_lowercase();
+                if lower.contains("x-real-ip") {
+                    let line = line_number_at(prod, token.offset);
+                    violations.push(format!(
+                        "{}:{line}: production code must never read spoofable `X-Real-IP` header",
+                        relative.display()
+                    ));
+                } else if lower.contains("x-forwarded-for") {
+                    if relative != allowed_file {
+                        let line = line_number_at(prod, token.offset);
+                        violations.push(format!(
+                            "{}:{line}: production code outside `{}` must not read `X-Forwarded-For` directly",
+                            relative.display(),
+                            allowed_file.display()
+                        ));
+                    } else {
+                        let preceding = &tokens[idx.saturating_sub(16)..idx];
+                        let has_hop_guard = preceding.windows(3).any(|w| {
+                            w[0].kind == TokenKind::Ident
+                                && w[0].text == "trusted_proxy_hops"
+                                && w[1].kind == TokenKind::Gt
+                                && w[2].text == "0"
+                        });
+                        if !has_hop_guard {
+                            let line = line_number_at(prod, token.offset);
+                            violations.push(format!(
+                                "{}:{line}: `X-Forwarded-For` lookup must be guarded by `trusted_proxy_hops > 0`",
+                                relative.display()
+                            ));
+                        }
+                        if !prod.contains("trusted_proxy_hops: 0") {
+                            violations.push(format!(
+                                "{}: `HttpLimitsConfig::default` must default `trusted_proxy_hops` to `0`",
+                                relative.display()
+                            ));
+                        }
+                        saw_gated_rate_limit_lookup = true;
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        saw_gated_rate_limit_lookup,
+        "expected gated `x-forwarded-for` lookup in `{}`",
+        allowed_file.display()
+    );
+    assert!(
+        violations.is_empty(),
+        "forwarded-header trust violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn k8s_reliability_invariants_hold() {
+    let root = workspace_root();
+    let rs_auth_yaml =
+        fs::read_to_string(root.join("deploy/k8s/base/rs-auth.yaml")).expect("rs-auth.yaml");
+    let redis_yaml =
+        fs::read_to_string(root.join("deploy/k8s/base/redis.yaml")).expect("redis.yaml");
+
+    let rs_auth_docs: Vec<&str> = rs_auth_yaml.split("\n---\n").collect();
+    let deployment = rs_auth_docs
+        .iter()
+        .find(|doc| doc.contains("kind: Deployment") && doc.contains("name: rs-auth\n"))
+        .expect("rs-auth Deployment must exist");
+
+    assert!(
+        deployment.contains("type: RollingUpdate"),
+        "Deployment/rs-auth must use RollingUpdate strategy"
+    );
+    assert!(
+        !deployment.contains("type: Recreate"),
+        "Deployment/rs-auth must not use Recreate strategy"
+    );
+    assert!(
+        deployment.contains("maxUnavailable: 0"),
+        "Deployment/rs-auth RollingUpdate must set maxUnavailable: 0"
+    );
+    assert!(
+        deployment.contains("maxSurge: 1"),
+        "Deployment/rs-auth RollingUpdate must set maxSurge: 1"
+    );
+    assert!(
+        !deployment.contains("persistentVolumeClaim") && !deployment.contains("volumeMounts:"),
+        "Deployment/rs-auth must remain 100% stateless with zero mounted PVCs"
+    );
+    assert!(
+        deployment.contains("preStop:") && deployment.contains("terminationGracePeriodSeconds:"),
+        "Deployment/rs-auth must configure graceful shutdown preStop and terminationGracePeriodSeconds"
+    );
+
+    assert!(
+        redis_yaml.contains("--maxmemory-policy noeviction"),
+        "Redis StatefulSet must enforce `--maxmemory-policy noeviction` so sessions and revocation tombstones are never evicted"
+    );
+    assert!(
+        !redis_yaml.contains("allkeys-lru") && !redis_yaml.contains("volatile-lru"),
+        "Redis StatefulSet must not use LRU eviction"
+    );
+
+    let mut violations = Vec::new();
+    let mut checked_probes = 0usize;
+    let mut checked_rs_auth_readiness = false;
+
+    for path in files_under(&root.join("deploy/k8s"), "yaml") {
+        let content = fs::read_to_string(&path).expect("k8s yaml readable");
+        let relative = path.strip_prefix(root).unwrap_or(&path).display();
+        let lines: Vec<&str> = content.lines().collect();
+
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if !matches!(
+                trimmed,
+                "readinessProbe:" | "livenessProbe:" | "startupProbe:"
+            ) {
+                continue;
+            }
+            let probe_indent = line.len() - line.trim_start().len();
+            let mut period_secs: Option<u64> = None;
+            let mut timeout_secs: Option<u64> = None;
+
+            for next_line in &lines[idx + 1..] {
+                let next_trimmed = next_line.trim();
+                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
+                    continue;
+                }
+                let next_indent = next_line.len() - next_line.trim_start().len();
+                if next_indent <= probe_indent {
+                    break;
+                }
+                if let Some(val) = next_trimmed.strip_prefix("periodSeconds:") {
+                    period_secs = val.trim().parse::<u64>().ok();
+                } else if let Some(val) = next_trimmed.strip_prefix("timeoutSeconds:") {
+                    timeout_secs = val.trim().parse::<u64>().ok();
+                }
+            }
+
+            checked_probes += 1;
+            match (period_secs, timeout_secs) {
+                (Some(period), Some(timeout)) => {
+                    if timeout >= period {
+                        violations.push(format!(
+                            "{relative}:{}: `{trimmed}` timeoutSeconds ({timeout}) must be strictly less than periodSeconds ({period})",
+                            idx + 1
+                        ));
+                    }
+                    if relative.to_string().ends_with("base/rs-auth.yaml")
+                        && trimmed == "readinessProbe:"
+                    {
+                        checked_rs_auth_readiness = true;
+                        if timeout <= 5 {
+                            violations.push(format!(
+                                "{relative}:{}: rs-auth readinessProbe timeoutSeconds ({timeout}) must exceed the 5s internal health check timeout",
+                                idx + 1
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    violations.push(format!(
+                        "{relative}:{}: `{trimmed}` must explicitly set both periodSeconds and timeoutSeconds",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        checked_probes >= 6,
+        "expected to validate at least 6 Kubernetes probes, found {checked_probes}"
+    );
+    assert!(
+        checked_rs_auth_readiness,
+        "expected to validate rs-auth readinessProbe in deploy/k8s/base/rs-auth.yaml"
+    );
+    assert!(
+        violations.is_empty(),
+        "Kubernetes reliability invariant violations:\n{}",
+        violations.join("\n")
     );
 }
 

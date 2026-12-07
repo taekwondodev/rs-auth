@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub enum CircuitBreakerState {
     Closed,
     Open,
+    HalfOpen,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -195,18 +196,10 @@ impl CircuitBreaker {
                 if now < opened_until {
                     CircuitBreakerState::Open
                 } else {
-                    CircuitBreakerState::Closed
+                    CircuitBreakerState::HalfOpen
                 }
             }
-            State::HalfOpen {
-                probe_in_flight, ..
-            } => {
-                if probe_in_flight {
-                    CircuitBreakerState::Open
-                } else {
-                    CircuitBreakerState::Closed
-                }
-            }
+            State::HalfOpen { .. } => CircuitBreakerState::HalfOpen,
         }
     }
 
@@ -495,7 +488,7 @@ mod tests {
         assert_eq!(h.cb.state(), CircuitBreakerState::Open);
 
         h.advance(Duration::from_millis(501));
-        assert_eq!(h.cb.state(), CircuitBreakerState::Closed);
+        assert_eq!(h.cb.state(), CircuitBreakerState::HalfOpen);
     }
 
     #[tokio::test]
@@ -520,7 +513,7 @@ mod tests {
         assert_eq!(h.cb.state(), CircuitBreakerState::Open);
 
         h.advance(Duration::from_secs(10));
-        assert_eq!(h.cb.state(), CircuitBreakerState::Closed);
+        assert_eq!(h.cb.state(), CircuitBreakerState::HalfOpen);
         assert!(matches!(*h.cb.state.lock().unwrap(), State::Open { .. }));
     }
 
@@ -566,7 +559,7 @@ mod tests {
         });
 
         entered.notified().await;
-        assert_eq!(h.cb.state(), CircuitBreakerState::Open);
+        assert_eq!(h.cb.state(), CircuitBreakerState::HalfOpen);
         assert_eq!(
             succeed(&h.cb).await,
             Err(TestError::Open(
@@ -608,7 +601,7 @@ mod tests {
         handle.abort();
         let _ = handle.await;
 
-        assert_eq!(h.cb.state(), CircuitBreakerState::Closed);
+        assert_eq!(h.cb.state(), CircuitBreakerState::HalfOpen);
         succeed(&h.cb).await.unwrap();
         assert_eq!(h.cb.state(), CircuitBreakerState::Closed);
     }
@@ -627,7 +620,7 @@ mod tests {
         assert_eq!(h.cb.state(), CircuitBreakerState::Open);
 
         h.advance(Duration::from_secs(11));
-        assert_eq!(h.cb.state(), CircuitBreakerState::Closed);
+        assert_eq!(h.cb.state(), CircuitBreakerState::HalfOpen);
     }
 
     #[tokio::test]

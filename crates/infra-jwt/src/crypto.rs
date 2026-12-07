@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use aws_lc_rs::hmac::{self, HMAC_SHA256};
@@ -48,14 +49,14 @@ pub(crate) const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
 
 enum AccessSigningKey {
     EdDsa(Ed25519KeyPair),
-    MlDsa44(PqdsaKeyPair),
-    MlDsa65(PqdsaKeyPair),
+    MlDsa44(Arc<PqdsaKeyPair>),
+    MlDsa65(Arc<PqdsaKeyPair>),
 }
 
 enum AccessVerificationKey {
     EdDsa([u8; ED25519_PUBLIC_KEY_LEN]),
-    MlDsa44(ParsedPublicKey),
-    MlDsa65(ParsedPublicKey),
+    MlDsa44(Arc<ParsedPublicKey>),
+    MlDsa65(Arc<ParsedPublicKey>),
 }
 
 struct ActiveAccessKey {
@@ -435,6 +436,70 @@ impl JwtCrypto {
         decode_jws_payload(payload_b64)
     }
 
+    async fn verify_and_decode_jws_async<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        required_typ: Option<&str>,
+    ) -> Result<T, DomainError> {
+        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
+
+        if let Some(expected_typ) = required_typ
+            && header.typ.as_deref() != Some(expected_typ)
+        {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+
+        let alg = SigningAlg::try_from(header.alg.as_str())
+            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
+        let kid = header
+            .kid
+            .as_deref()
+            .filter(|k| !k.is_empty())
+            .ok_or(DomainError::Unauthorized("Invalid token"))?;
+
+        let verification_key = self
+            .access_verification_keys
+            .get(&alg)
+            .and_then(|keys| keys.get(kid))
+            .ok_or(DomainError::Unauthorized("Invalid token"))?;
+
+        match (alg, verification_key) {
+            (SigningAlg::EdDsa, AccessVerificationKey::EdDsa(pub_key)) => {
+                verify_ed25519_signature(pub_key, signing_input.as_bytes(), sig_b64)?;
+            }
+            (SigningAlg::MlDsa44, AccessVerificationKey::MlDsa44(pub_key)) => {
+                let pub_key = Arc::clone(pub_key);
+                let input = signing_input.as_bytes().to_vec();
+                let sig = sig_b64.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_44_SIGNATURE_LEN)
+                })
+                .await
+                .map_err(|err| {
+                    DomainError::Internal(anyhow::anyhow!(
+                        "ML-DSA-44 verification worker panicked: {err}"
+                    ))
+                })??;
+            }
+            (SigningAlg::MlDsa65, AccessVerificationKey::MlDsa65(pub_key)) => {
+                let pub_key = Arc::clone(pub_key);
+                let input = signing_input.as_bytes().to_vec();
+                let sig = sig_b64.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_65_SIGNATURE_LEN)
+                })
+                .await
+                .map_err(|err| {
+                    DomainError::Internal(anyhow::anyhow!(
+                        "ML-DSA-65 verification worker panicked: {err}"
+                    ))
+                })??;
+            }
+            _ => return Err(DomainError::Unauthorized("Invalid token")),
+        }
+        decode_jws_payload(payload_b64)
+    }
+
     pub fn encode_refresh(&self, claims: &RefreshTokenClaims) -> String {
         encode_jws(
             claims,
@@ -565,15 +630,94 @@ impl TokenSigner for JwtCrypto {
         self.build_sso_token_pair(user_id, username, family_id)
     }
 
-    fn mint_oauth_tokens(
+    async fn mint_oauth_tokens(
         &self,
         params: &OAuthTokenParams<'_>,
     ) -> Result<OAuthTokenSet, DomainError> {
-        self.build_oauth_tokens(params)
+        match params.signing_alg {
+            SigningAlg::EdDsa => self.build_oauth_tokens(params),
+            SigningAlg::MlDsa44 | SigningAlg::MlDsa65 => {
+                let active = self
+                    .active_access_keys
+                    .get(&params.signing_alg)
+                    .ok_or_else(|| {
+                        DomainError::Internal(anyhow::anyhow!(
+                            "no active signing key configured for algorithm {}",
+                            params.signing_alg
+                        ))
+                    })?;
+                let (key_pair, sig_len) = match &active.key {
+                    AccessSigningKey::MlDsa44(kp) => (Arc::clone(kp), ML_DSA_44_SIGNATURE_LEN),
+                    AccessSigningKey::MlDsa65(kp) => (Arc::clone(kp), ML_DSA_65_SIGNATURE_LEN),
+                    AccessSigningKey::EdDsa(_) => unreachable!(),
+                };
+                let kid = active.kid.clone();
+                let alg = params.signing_alg;
+                let access_claims = AccessTokenClaims::new(
+                    params.user_id,
+                    params.username.to_owned(),
+                    &self.issuer,
+                    params.client_id,
+                    self.access_token_duration,
+                );
+                let id_claims = params.include_id_token.then(|| {
+                    IdTokenClaims::new(
+                        params.user_id,
+                        params.username.to_owned(),
+                        &self.issuer,
+                        params.client_id,
+                        self.access_token_duration,
+                        params.nonce.map(str::to_owned),
+                    )
+                });
+                let refresh_claims = RefreshTokenClaims::new(
+                    params.user_id,
+                    params.username.to_owned(),
+                    Some(params.family_id.to_owned()),
+                    &self.issuer,
+                    params.client_id,
+                    self.refresh_token_duration,
+                );
+                let refresh_token = self.encode_refresh(&refresh_claims);
+                let expires_in = self.access_token_duration.as_secs();
+
+                let (access_token, id_token) = tokio::task::spawn_blocking(move || {
+                    let at =
+                        encode_ml_dsa_jws(&access_claims, alg, "at+jwt", &kid, &key_pair, sig_len)?;
+                    let idt = id_claims
+                        .as_ref()
+                        .map(|c| encode_ml_dsa_jws(c, alg, "JWT", &kid, &key_pair, sig_len))
+                        .transpose()?;
+                    Ok::<_, DomainError>((at, idt))
+                })
+                .await
+                .map_err(|err| {
+                    DomainError::Internal(anyhow::anyhow!("ML-DSA signing worker panicked: {err}"))
+                })??;
+
+                Ok(OAuthTokenSet {
+                    access_token,
+                    id_token,
+                    refresh_token,
+                    expires_in,
+                    refresh_jti: refresh_claims.jti,
+                    refresh_family_id: refresh_claims.family_id,
+                    refresh_exp: refresh_claims.exp,
+                })
+            }
+        }
     }
 
-    fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
-        self.decode_access(token)
+    async fn verify_access(&self, token: &str) -> Result<AccessTokenClaims, DomainError> {
+        let claims: AccessTokenClaims =
+            self.verify_and_decode_jws_async(token, Some("JWT")).await?;
+        if claims.iss != self.issuer || claims.aud != self.audience {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        if is_expired(claims.exp) {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        Ok(claims)
     }
 
     fn decode_refresh(
@@ -584,8 +728,12 @@ impl TokenSigner for JwtCrypto {
         self.decode_refresh_unchecked_any_aud(token, validate_exp)
     }
 
-    fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
-        self.decode_id_token_hint(token)
+    async fn decode_id_token_hint(&self, token: &str) -> Result<IdTokenClaims, DomainError> {
+        let claims: IdTokenClaims = self.verify_and_decode_jws_async(token, Some("JWT")).await?;
+        if claims.iss != self.issuer {
+            return Err(DomainError::Unauthorized("Invalid token"));
+        }
+        Ok(claims)
     }
 
     fn sso_audience(&self) -> &str {
@@ -919,19 +1067,19 @@ fn derive_ml_dsa_key(
     };
 
     let verification_key = match alg {
-        SigningAlg::MlDsa44 => AccessVerificationKey::MlDsa44(
+        SigningAlg::MlDsa44 => AccessVerificationKey::MlDsa44(Arc::new(
             ParsedPublicKey::new(&ML_DSA_44, pub_bytes)
                 .expect("valid derived ML-DSA-44 public key"),
-        ),
-        SigningAlg::MlDsa65 => AccessVerificationKey::MlDsa65(
+        )),
+        SigningAlg::MlDsa65 => AccessVerificationKey::MlDsa65(Arc::new(
             ParsedPublicKey::new(&ML_DSA_65, pub_bytes)
                 .expect("valid derived ML-DSA-65 public key"),
-        ),
+        )),
         SigningAlg::EdDsa => unreachable!("derive_ml_dsa_key called with EdDSA"),
     };
     let signing_key = match alg {
-        SigningAlg::MlDsa44 => AccessSigningKey::MlDsa44(key_pair),
-        SigningAlg::MlDsa65 => AccessSigningKey::MlDsa65(key_pair),
+        SigningAlg::MlDsa44 => AccessSigningKey::MlDsa44(Arc::new(key_pair)),
+        SigningAlg::MlDsa65 => AccessSigningKey::MlDsa65(Arc::new(key_pair)),
         SigningAlg::EdDsa => unreachable!("derive_ml_dsa_key called with EdDSA"),
     };
 

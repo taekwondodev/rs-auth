@@ -50,7 +50,7 @@ spec:
           command:
             - sh
             - -c
-            - exec redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+            - exec redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
           ports:
             - name: redis
               containerPort: 6379

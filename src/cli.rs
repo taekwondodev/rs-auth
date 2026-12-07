@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 pub const USAGE: &str = "\
 Usage: rs-auth [COMMAND]
 
@@ -7,7 +5,7 @@ Commands:
   (none)                          Start the public and internal HTTP servers
   migrate [--baseline <VERSION>]  Apply pending SQL migrations (optionally adopting V1..VERSION)
   backup                          Create an encrypted PostgreSQL backup and prune expired archives
-  restore <BACKUP_FILE>           Decrypt, restore a backup, and replay the GDPR erasure ledger
+  restore <BACKUP_KEY>            Decrypt, restore an S3 backup, and replay the GDPR erasure ledger
   help                            Show this usage message";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +13,7 @@ pub enum CliCommand {
     Serve,
     Migrate { baseline: Option<i32> },
     Backup,
-    Restore { backup_file: PathBuf },
+    Restore { backup_key: String },
     Help,
 }
 
@@ -65,12 +63,12 @@ where
     S: AsRef<str>,
 {
     let Some(file) = rest.next() else {
-        return Err(format!("Missing <BACKUP_FILE> for restore.\n\n{USAGE}"));
+        return Err(format!("Missing <BACKUP_KEY> for restore.\n\n{USAGE}"));
     };
     let raw = file.as_ref().trim();
     if raw.is_empty() || raw.starts_with('-') {
         return Err(format!(
-            "Invalid backup file argument '{}'.\n\n{USAGE}",
+            "Invalid backup key argument '{}'.\n\n{USAGE}",
             file.as_ref()
         ));
     }
@@ -78,7 +76,7 @@ where
         return Err(format!("Unexpected extra arguments.\n\n{USAGE}"));
     }
     Ok(CliCommand::Restore {
-        backup_file: PathBuf::from(raw),
+        backup_key: raw.to_owned(),
     })
 }
 

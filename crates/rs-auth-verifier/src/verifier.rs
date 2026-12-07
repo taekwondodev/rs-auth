@@ -14,6 +14,7 @@ use crate::jwks::{
 };
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
+const DEFAULT_MAX_STALE: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 const DEFAULT_LEEWAY_SECS: u64 = 30;
 /// Defensive bounds applied before base64/JSON decoding so non-HTTP callers
@@ -59,9 +60,11 @@ pub struct VerifierConfig {
     issuer: String,
     audience: String,
     cache_ttl: Duration,
+    max_stale: Duration,
     refresh_cooldown: Duration,
     leeway_secs: u64,
     accepted_typs: Vec<String>,
+    on_fetch_error: Option<fn(&VerifierError)>,
 }
 
 impl VerifierConfig {
@@ -80,14 +83,35 @@ impl VerifierConfig {
             issuer: issuer.to_owned(),
             audience: audience.to_owned(),
             cache_ttl: DEFAULT_CACHE_TTL,
+            max_stale: DEFAULT_MAX_STALE,
             refresh_cooldown: DEFAULT_REFRESH_COOLDOWN,
             leeway_secs: DEFAULT_LEEWAY_SECS,
             accepted_typs: vec!["at+jwt".to_owned()],
+            on_fetch_error: None,
         })
     }
 
     pub fn with_cache_ttl(mut self, ttl: Duration) -> Self {
         self.cache_ttl = ttl;
+        self
+    }
+
+    /// Configures how long previously fetched JWKS keys may still verify tokens
+    /// after `cache_ttl` expires if refreshing JWKS fails (`stale-if-error`).
+    /// Setting `Duration::ZERO` disables stale fallback (strict fail-closed).
+    pub fn with_max_stale(mut self, max_stale: Duration) -> Self {
+        self.max_stale = max_stale;
+        self
+    }
+
+    pub fn max_stale(&self) -> Duration {
+        self.max_stale
+    }
+
+    /// Registers a callback invoked whenever a JWKS fetch or parse fails
+    /// (including degraded `stale-if-error` fallbacks).
+    pub fn with_on_fetch_error(mut self, callback: fn(&VerifierError)) -> Self {
+        self.on_fetch_error = Some(callback);
         self
     }
 
@@ -166,6 +190,17 @@ impl CacheState {
             return false;
         };
         now.saturating_sub(fetched_at) < ttl.as_secs()
+    }
+
+    fn is_within_stale_window(&self, now: u64, ttl: Duration, max_stale: Duration) -> bool {
+        if max_stale.is_zero() {
+            return false;
+        }
+        let Some(fetched_at) = self.fetched_at else {
+            return false;
+        };
+        let hard_expiry = ttl.saturating_add(max_stale).as_secs();
+        now.saturating_sub(fetched_at) < hard_expiry
     }
 
     fn can_force_refresh(&self, now: u64, cooldown: Duration) -> bool {
@@ -261,6 +296,16 @@ where
         &self.config
     }
 
+    /// Returns the most recent JWKS refresh failure `(unix_secs, reason)` while
+    /// the cache is degraded, or `None` when the latest fetch succeeded.
+    pub fn last_fetch_failure(&self) -> Option<(u64, String)> {
+        self.cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last_fetch_failure
+            .clone()
+    }
+
     /// Forces an immediate JWKS fetch to warm or refresh the key cache.
     pub async fn refresh(&self) -> Result<(), VerifierError> {
         let _guard = self.refresh_lock.lock().await;
@@ -315,6 +360,7 @@ where
         let verification_key = self.resolve_key(alg, kid).await?;
         let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
         self.decode_and_validate(signing_input, payload_b64, sig_b64, alg, &verification_key)
+            .await
     }
 
     fn is_accepted_typ(&self, raw_typ: &str) -> bool {
@@ -346,6 +392,11 @@ where
                 && let Some(reason) =
                     state.active_failure_cooldown(now, self.config.refresh_cooldown)
             {
+                if state.is_within_stale_window(now, self.config.cache_ttl, self.config.max_stale)
+                    && let Some(key) = state.get_key(alg, kid)
+                {
+                    return Ok(key);
+                }
                 return Err(VerifierError::JwksFetch(reason.to_owned()));
             }
             (
@@ -371,13 +422,31 @@ where
                     && let Some(reason) =
                         state.active_failure_cooldown(now, self.config.refresh_cooldown)
                 {
+                    if state.is_within_stale_window(
+                        now,
+                        self.config.cache_ttl,
+                        self.config.max_stale,
+                    ) && let Some(key) = state.get_key(alg, kid)
+                    {
+                        return Ok(key);
+                    }
                     return Err(VerifierError::JwksFetch(reason.to_owned()));
                 }
                 !fresh || state.can_force_refresh(now, self.config.refresh_cooldown)
             };
 
-            if should_fetch {
-                self.fetch_and_store().await?;
+            if should_fetch && let Err(err) = self.fetch_and_store().await {
+                let now = self.clock.now_unix_secs();
+                let state = self
+                    .cache
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if state.is_within_stale_window(now, self.config.cache_ttl, self.config.max_stale)
+                    && let Some(key) = state.get_key(alg, kid)
+                {
+                    return Ok(key);
+                }
+                return Err(err);
             }
         }
 
@@ -406,6 +475,14 @@ where
         {
             Ok(indexed) => indexed,
             Err(err) => {
+                tracing::warn!(
+                    issuer = %self.config.issuer,
+                    error = %err,
+                    "jwks.refresh_failed"
+                );
+                if let Some(cb) = self.config.on_fetch_error {
+                    cb(&err);
+                }
                 let failed_at = self.clock.now_unix_secs();
                 let mut state = self
                     .cache
@@ -429,7 +506,7 @@ where
         Ok(())
     }
 
-    fn decode_and_validate(
+    async fn decode_and_validate(
         &self,
         signing_input: &str,
         payload_b64: &str,
@@ -442,20 +519,24 @@ where
                 verify_ed25519_signature(pub_key_bytes, signing_input.as_bytes(), sig_b64)?;
             }
             (SupportedAlg::MlDsa44, VerificationKey::MlDsa44(pub_key)) => {
-                verify_ml_dsa_signature(
-                    pub_key,
-                    signing_input.as_bytes(),
-                    sig_b64,
-                    ML_DSA_44_SIGNATURE_LEN,
-                )?;
+                let pub_key = Arc::clone(pub_key);
+                let input = signing_input.as_bytes().to_vec();
+                let sig = sig_b64.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_44_SIGNATURE_LEN)
+                })
+                .await
+                .map_err(|_| VerifierError::InvalidSignature)??;
             }
             (SupportedAlg::MlDsa65, VerificationKey::MlDsa65(pub_key)) => {
-                verify_ml_dsa_signature(
-                    pub_key,
-                    signing_input.as_bytes(),
-                    sig_b64,
-                    ML_DSA_65_SIGNATURE_LEN,
-                )?;
+                let pub_key = Arc::clone(pub_key);
+                let input = signing_input.as_bytes().to_vec();
+                let sig = sig_b64.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_65_SIGNATURE_LEN)
+                })
+                .await
+                .map_err(|_| VerifierError::InvalidSignature)??;
             }
             _ => return Err(VerifierError::UnsupportedAlgorithm),
         }

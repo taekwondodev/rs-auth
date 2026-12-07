@@ -135,6 +135,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             nonce: None,
             include_id_token: true,
         })
+        .await
         .unwrap();
     store
         .store_session(
@@ -189,6 +190,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             nonce: None,
             include_id_token: true,
         })
+        .await
         .unwrap();
     store
         .store_session(
@@ -211,6 +213,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             nonce: None,
             include_id_token: false,
         })
+        .await
         .unwrap();
     let next_b = crypto
         .mint_oauth_tokens(&OAuthTokenParams {
@@ -222,6 +225,7 @@ async fn client_bound_sessions_cross_client_reuse_and_concurrent_rotation_never_
             nonce: None,
             include_id_token: false,
         })
+        .await
         .unwrap();
 
     let params_a = RotateSessionParams {

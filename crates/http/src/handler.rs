@@ -705,10 +705,10 @@ where
     E: ErasureLedger + 'static,
 {
     let report = resilience::check_all(&state.health_indicators).await;
-    let healthy = report.is_healthy();
-    metrics::track_health_check(healthy);
+    let ready = report.is_ready();
+    metrics::track_health_check(ready);
 
-    let status = if healthy {
+    let status = if ready {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE

@@ -72,7 +72,11 @@ kubectl -n rs-auth create secret generic rs-auth-secrets \
   --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 24)" \
   --from-literal=REDIS_PASSWORD="$(openssl rand -base64 24)" \
   --from-literal=JWT_SECRET_KEY="$(openssl rand -base64 32)" \
-  --from-literal=BACKUP_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+  --from-literal=BACKUP_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+  --from-literal=GARAGE_RPC_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=GARAGE_ADMIN_TOKEN="$(openssl rand -base64 32)" \
+  --from-literal=S3_ACCESS_KEY_ID="GK$(openssl rand -hex 12)" \
+  --from-literal=S3_SECRET_ACCESS_KEY="$(openssl rand -hex 32)"
 kubectl apply -k deploy/k8s/overlays/dev
 kubectl -n rs-auth rollout status deployment/rs-auth
 
@@ -145,7 +149,7 @@ Scheduled AES-256-GCM PostgreSQL backups run daily via the `rs-auth-backup` `Cro
 kubectl -n rs-auth create job --from=cronjob/rs-auth-backup manual-backup
 kubectl -n rs-auth wait --for=condition=complete job/manual-backup --timeout=120s
 
-# Restore (scale server to 0 while restoring, then scale back up):
+# Restore from S3 (scale server to 0 while restoring, then scale back up):
 kubectl -n rs-auth scale deployment/rs-auth --replicas=0
 sed 's|<BACKUP_FILE>|rs-auth-backup-YYYYMMDDTHHMMSSZ.pgdump.enc|' deploy/k8s/jobs/restore-job.yaml | kubectl apply -f -
 kubectl -n rs-auth wait --for=condition=complete job/rs-auth-restore --timeout=300s

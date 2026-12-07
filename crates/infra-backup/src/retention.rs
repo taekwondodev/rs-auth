@@ -1,11 +1,10 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use anyhow::Context;
 use jiff::{SignedDuration, Timestamp, civil::DateTime as CivilDateTime, tz::Offset};
 
-use crate::ledger::FileErasureLedger;
+use crate::ledger::S3ErasureLedger;
+use crate::s3::{DEFAULT_S3_REQUEST_TIMEOUT, S3Client};
 
+pub const BACKUPS_PREFIX: &str = "backups/";
 const BACKUP_FILE_PREFIX: &str = "rs-auth-backup-";
 const BACKUP_FILE_SUFFIX: &str = ".pgdump.enc";
 const BACKUP_TS_FORMAT: &str = "%Y%m%dT%H%M%SZ";
@@ -29,8 +28,24 @@ pub fn format_backup_filename(timestamp: Timestamp) -> String {
     )
 }
 
+pub fn format_backup_object_key(timestamp: Timestamp) -> String {
+    format!("{BACKUPS_PREFIX}{}", format_backup_filename(timestamp))
+}
+
+/// Normalizes a user-supplied backup key or bare archive filename into its S3
+/// object key under `backups/`.
+pub fn normalize_backup_object_key(input: &str) -> String {
+    let trimmed = input.trim().trim_start_matches('/');
+    if trimmed.starts_with(BACKUPS_PREFIX) {
+        trimmed.to_owned()
+    } else {
+        format!("{BACKUPS_PREFIX}{trimmed}")
+    }
+}
+
 pub fn parse_backup_filename_timestamp(file_name: &str) -> Option<Timestamp> {
-    let ts_part = file_name
+    let bare = file_name.strip_prefix(BACKUPS_PREFIX).unwrap_or(file_name);
+    let ts_part = bare
         .strip_prefix(BACKUP_FILE_PREFIX)?
         .strip_suffix(BACKUP_FILE_SUFFIX)?;
     let civil = CivilDateTime::strptime(BACKUP_TS_FORMAT, ts_part).ok()?;
@@ -53,24 +68,45 @@ pub fn compute_ledger_prune_cutoff(
     anchor - SignedDuration::from_hours(LEDGER_PRUNE_SAFETY_MARGIN_HOURS)
 }
 
-/// Enforces the ADR-0010 pruning invariant:
-/// 1. Delete expired encrypted backup files strictly older than `now - retention_days`.
+/// Enforces the ADR-0010 pruning invariant in S3:
+/// 1. Delete expired encrypted backup objects under `backups/` strictly older
+///    than `now - retention_days`.
 /// 2. Compute the oldest surviving backup timestamp (if any).
-/// 3. Prune erasure ledger entries strictly older than
+/// 3. Prune erasure ledger objects strictly older than
 ///    `min(oldest_surviving_backup, now - retention_days) - 1h`.
 pub async fn prune_backups_and_ledger(
-    backup_dir: &Path,
-    ledger: &FileErasureLedger,
+    s3: &S3Client,
+    ledger: &S3ErasureLedger,
     retention_days: u64,
     now: Timestamp,
 ) -> anyhow::Result<PruneReport> {
-    let dir = backup_dir.to_path_buf();
     let retention_cutoff = now - SignedDuration::from_hours(retention_days as i64 * HOURS_PER_DAY);
+    let keys = s3
+        .list_objects(BACKUPS_PREFIX, DEFAULT_S3_REQUEST_TIMEOUT)
+        .await
+        .context("failed to list backup objects in S3")?;
 
-    let (pruned_backups, surviving_backups, oldest_surviving) =
-        tokio::task::spawn_blocking(move || prune_backup_files_sync(&dir, retention_cutoff))
-            .await
-            .context("backup pruning task panicked")??;
+    let mut pruned_backups = 0usize;
+    let mut surviving_backups = 0usize;
+    let mut oldest_surviving: Option<Timestamp> = None;
+
+    for key in keys {
+        let Some(ts) = parse_backup_filename_timestamp(&key) else {
+            continue;
+        };
+        if ts < retention_cutoff {
+            s3.delete_object(&key, DEFAULT_S3_REQUEST_TIMEOUT)
+                .await
+                .with_context(|| format!("failed to delete expired backup object '{key}'"))?;
+            pruned_backups += 1;
+        } else {
+            surviving_backups += 1;
+            oldest_surviving = Some(match oldest_surviving {
+                Some(current) if current <= ts => current,
+                _ => ts,
+            });
+        }
+    }
 
     let ledger_cutoff = compute_ledger_prune_cutoff(now, retention_days, oldest_surviving);
     let pruned_ledger_entries = ledger.prune_before(ledger_cutoff).await?;
@@ -82,151 +118,30 @@ pub async fn prune_backups_and_ledger(
     })
 }
 
-fn prune_backup_files_sync(
-    backup_dir: &Path,
-    retention_cutoff: Timestamp,
-) -> anyhow::Result<(usize, usize, Option<Timestamp>)> {
-    let entries = match fs::read_dir(backup_dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0, None)),
-        Err(err) => {
-            return Err(err).with_context(|| {
-                format!("failed to list backup directory '{}'", backup_dir.display())
-            });
-        }
-    };
-
-    let mut backups: Vec<(PathBuf, Timestamp)> = Vec::new();
-    for entry in entries {
-        let entry = entry.with_context(|| {
-            format!(
-                "failed reading entry in backup directory '{}'",
-                backup_dir.display()
-            )
-        })?;
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if let Some(ts) = parse_backup_filename_timestamp(name) {
-            backups.push((path, ts));
-        }
-    }
-
-    let mut pruned = 0usize;
-    let mut surviving = 0usize;
-    let mut oldest_surviving: Option<Timestamp> = None;
-
-    for (path, ts) in backups {
-        if ts < retention_cutoff {
-            fs::remove_file(&path)
-                .with_context(|| format!("failed to delete expired backup '{}'", path.display()))?;
-            pruned += 1;
-        } else {
-            surviving += 1;
-            oldest_surviving = Some(match oldest_surviving {
-                Some(current) if current <= ts => current,
-                _ => ts,
-            });
-        }
-    }
-
-    Ok((pruned, surviving, oldest_surviving))
-}
-
 #[cfg(test)]
 mod tests {
-    use domain_auth::ErasureLedger;
-    use domain_shared::UserId;
-    use uuid::Uuid;
-
     use super::*;
 
     #[test]
-    fn backup_filename_timestamp_round_trips_and_ignores_other_files() {
+    fn backup_filename_and_key_round_trip_and_ignore_other_objects() {
         let ts: Timestamp = "2026-12-03T02:15:30Z".parse().unwrap();
         let name = format_backup_filename(ts);
+        let key = format_backup_object_key(ts);
         assert_eq!(name, "rs-auth-backup-20261203T021530Z.pgdump.enc");
+        assert_eq!(key, "backups/rs-auth-backup-20261203T021530Z.pgdump.enc");
         assert_eq!(parse_backup_filename_timestamp(&name), Some(ts));
+        assert_eq!(parse_backup_filename_timestamp(&key), Some(ts));
+        assert_eq!(normalize_backup_object_key(&name), key);
+        assert_eq!(normalize_backup_object_key(&key), key);
 
         assert_eq!(
-            parse_backup_filename_timestamp("erasure-ledger.ndjson"),
+            parse_backup_filename_timestamp("erasure-ledger/abc.json"),
             None
         );
         assert_eq!(
-            parse_backup_filename_timestamp(".rs-auth-backup-20261203T021530Z.pgdump.enc.tmp"),
+            parse_backup_filename_timestamp("backups/rs-auth-backup-badts.pgdump.enc"),
             None
         );
-        assert_eq!(
-            parse_backup_filename_timestamp("rs-auth-backup-badts.pgdump.enc"),
-            None
-        );
-    }
-
-    #[tokio::test]
-    async fn prune_deletes_expired_backups_first_and_preserves_tombstones_within_safety_margin() {
-        let dir = std::env::temp_dir().join(format!("rs-auth-prune-test-{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-
-        let now: Timestamp = "2026-12-31T12:00:00Z".parse().unwrap();
-        let expired_backup_ts = now - SignedDuration::from_hours(35 * HOURS_PER_DAY);
-        let surviving_backup_ts = now - SignedDuration::from_hours(10 * HOURS_PER_DAY);
-
-        let expired_path = dir.join(format_backup_filename(expired_backup_ts));
-        let surviving_path = dir.join(format_backup_filename(surviving_backup_ts));
-        fs::write(&expired_path, b"old").unwrap();
-        fs::write(&surviving_path, b"fresh").unwrap();
-
-        let ledger = FileErasureLedger::new(dir.join("erasure-ledger.ndjson"));
-        let ancient_user = UserId::new(Uuid::new_v4());
-        let safety_margin_user = UserId::new(Uuid::new_v4());
-        let recent_user = UserId::new(Uuid::new_v4());
-
-        ledger
-            .record_erasure(
-                ancient_user,
-                now - SignedDuration::from_hours(31 * HOURS_PER_DAY),
-            )
-            .await
-            .unwrap();
-        ledger
-            .record_erasure(
-                safety_margin_user,
-                now - SignedDuration::from_hours(30 * HOURS_PER_DAY)
-                    - SignedDuration::from_mins(30),
-            )
-            .await
-            .unwrap();
-        ledger
-            .record_erasure(
-                recent_user,
-                now - SignedDuration::from_hours(5 * HOURS_PER_DAY),
-            )
-            .await
-            .unwrap();
-
-        let report = prune_backups_and_ledger(&dir, &ledger, 30, now)
-            .await
-            .unwrap();
-        assert_eq!(report.pruned_backups, 1);
-        assert_eq!(report.surviving_backups, 1);
-        assert_eq!(report.pruned_ledger_entries, 1);
-        assert!(!expired_path.exists());
-        assert!(surviving_path.exists());
-
-        let remaining_ids: Vec<UserId> = ledger
-            .read_records()
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|r| r.user_id)
-            .collect();
-        assert_eq!(remaining_ids, vec![safety_margin_user, recent_user]);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

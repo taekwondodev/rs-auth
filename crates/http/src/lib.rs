@@ -15,7 +15,11 @@ pub mod validation;
 pub use config::{AuthHostConfig, UiBrandingConfig};
 pub use cookie::CookieService;
 pub use error::{ErrorResponse, HttpError};
-pub use router::{create_internal_router, create_router};
+pub use middleware::rate_limit::HttpLimitsConfig;
+pub use router::{
+    create_internal_router, create_internal_router_with_limits, create_router,
+    create_router_with_limits,
+};
 pub use state::AppState;
 
 #[cfg(test)]
