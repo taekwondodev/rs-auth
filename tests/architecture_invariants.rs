@@ -494,6 +494,65 @@ fn resolve_path_leaf_ident<'a>(tokens: &[CodeToken<'a>]) -> Option<&'a str> {
     last_ident
 }
 
+fn collect_domain_error_enums(src_dir: &Path) -> Vec<String> {
+    let mut error_enums = Vec::new();
+    for file in files_under(src_dir, "rs")
+        .into_iter()
+        .filter(|file| !is_test_source(file))
+    {
+        let source = fs::read_to_string(&file).expect("source readable");
+        let tokens = code_tokens(&source);
+        for window in tokens.windows(2) {
+            if window[0].kind == TokenKind::Ident
+                && window[0].text == "enum"
+                && window[1].kind == TokenKind::Ident
+                && window[1].text.ends_with("Error")
+            {
+                error_enums.push(window[1].text.to_string());
+            }
+        }
+    }
+    error_enums
+}
+
+fn find_error_into_response_target<'a>(tokens: &[CodeToken<'a>]) -> Option<&'a str> {
+    let into_pos = tokens
+        .iter()
+        .position(|t| t.kind == TokenKind::Ident && t.text == "IntoResponse")?;
+    if !tokens
+        .get(into_pos + 1)
+        .is_some_and(|t| t.kind == TokenKind::Ident && t.text == "for")
+    {
+        return None;
+    }
+    let target = tokens.get(into_pos + 2)?;
+    if target.kind == TokenKind::Ident && target.text.ends_with("Error") {
+        Some(target.text)
+    } else {
+        None
+    }
+}
+
+fn collect_http_error_into_responses(src_dir: &Path) -> Vec<String> {
+    let mut error_into_responses = Vec::new();
+    for file in files_under(src_dir, "rs")
+        .into_iter()
+        .filter(|file| !is_test_source(file))
+    {
+        let source = fs::read_to_string(&file).expect("source readable");
+        let tokens = code_tokens(&source);
+        for idx in 0..tokens.len() {
+            if tokens[idx].kind == TokenKind::Ident && tokens[idx].text == "impl" {
+                let slice = &tokens[idx + 1..tokens.len().min(idx + 16)];
+                if let Some(target) = find_error_into_response_target(slice) {
+                    error_into_responses.push(target.to_string());
+                }
+            }
+        }
+    }
+    error_into_responses
+}
+
 #[test]
 fn single_domain_error_and_single_http_error_into_response() {
     let root = workspace_root();
@@ -512,23 +571,7 @@ fn single_domain_error_and_single_http_error_into_response() {
         if !name.starts_with("domain-") || name == "domain-shared" {
             continue;
         }
-        let mut error_enums = Vec::new();
-        for file in files_under(&path.join("src"), "rs")
-            .into_iter()
-            .filter(|file| !is_test_source(file))
-        {
-            let source = fs::read_to_string(&file).expect("source readable");
-            let tokens = code_tokens(&source);
-            for window in tokens.windows(2) {
-                if window[0].kind == TokenKind::Ident
-                    && window[0].text == "enum"
-                    && window[1].kind == TokenKind::Ident
-                    && window[1].text.ends_with("Error")
-                {
-                    error_enums.push(window[1].text.to_string());
-                }
-            }
-        }
+        let error_enums = collect_domain_error_enums(&path.join("src"));
         if error_enums != ["DomainError"] {
             violations.push(format!(
                 "{name} must define exactly one `*Error` enum named `DomainError`, found {error_enums:?}"
@@ -536,31 +579,7 @@ fn single_domain_error_and_single_http_error_into_response() {
         }
     }
 
-    let mut error_into_responses = Vec::new();
-    for file in files_under(&root.join("crates/http/src"), "rs")
-        .into_iter()
-        .filter(|file| !is_test_source(file))
-    {
-        let source = fs::read_to_string(&file).expect("source readable");
-        let tokens = code_tokens(&source);
-        for idx in 0..tokens.len() {
-            if tokens[idx].kind == TokenKind::Ident && tokens[idx].text == "impl" {
-                let slice = &tokens[idx + 1..tokens.len().min(idx + 16)];
-                if let Some(into_pos) = slice
-                    .iter()
-                    .position(|t| t.kind == TokenKind::Ident && t.text == "IntoResponse")
-                    && slice
-                        .get(into_pos + 1)
-                        .is_some_and(|t| t.kind == TokenKind::Ident && t.text == "for")
-                    && let Some(target) = slice.get(into_pos + 2)
-                    && target.kind == TokenKind::Ident
-                    && target.text.ends_with("Error")
-                {
-                    error_into_responses.push(target.text.to_string());
-                }
-            }
-        }
-    }
+    let error_into_responses = collect_http_error_into_responses(&root.join("crates/http/src"));
     if error_into_responses != ["HttpError"] {
         violations.push(format!(
             "crates/http must implement IntoResponse for only one `*Error` type (`HttpError`), found {error_into_responses:?}"
@@ -1341,6 +1360,45 @@ fn markdown_relative_links_and_anchors_resolve() {
     );
 }
 
+fn find_balanced_link_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut end = start;
+    let mut paren_depth = 1usize;
+    while end < bytes.len() && paren_depth > 0 {
+        match bytes[end] {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth -= 1,
+            _ => {}
+        }
+        if paren_depth > 0 {
+            end += 1;
+        }
+    }
+    (paren_depth == 0).then_some(end)
+}
+
+fn extract_line_markdown_links(line: &str, line_num: usize, links: &mut Vec<(usize, String)>) {
+    let bytes = line.as_bytes();
+    let mut cursor = 0;
+    let mut in_inline_code = false;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'`' {
+            in_inline_code = !in_inline_code;
+            cursor += 1;
+            continue;
+        }
+        if !in_inline_code
+            && bytes[cursor] == b']'
+            && bytes.get(cursor + 1) == Some(&b'(')
+            && let Some(end) = find_balanced_link_end(bytes, cursor + 2)
+        {
+            links.push((line_num, line[cursor + 2..end].to_string()));
+            cursor = end + 1;
+            continue;
+        }
+        cursor += 1;
+    }
+}
+
 fn extract_markdown_link_targets(content: &str) -> Vec<(usize, String)> {
     let mut links = Vec::new();
     let mut in_fence = false;
@@ -1351,44 +1409,8 @@ fn extract_markdown_link_targets(content: &str) -> Vec<(usize, String)> {
             in_fence = !in_fence;
             continue;
         }
-        if in_fence {
-            continue;
-        }
-
-        let bytes = line.as_bytes();
-        let mut cursor = 0;
-        let mut in_inline_code = false;
-        while cursor < bytes.len() {
-            if bytes[cursor] == b'`' {
-                in_inline_code = !in_inline_code;
-                cursor += 1;
-                continue;
-            }
-            if in_inline_code {
-                cursor += 1;
-                continue;
-            }
-            if bytes[cursor] == b']' && bytes.get(cursor + 1) == Some(&b'(') {
-                let start = cursor + 2;
-                let mut end = start;
-                let mut paren_depth = 1usize;
-                while end < bytes.len() && paren_depth > 0 {
-                    match bytes[end] {
-                        b'(' => paren_depth += 1,
-                        b')' => paren_depth -= 1,
-                        _ => {}
-                    }
-                    if paren_depth > 0 {
-                        end += 1;
-                    }
-                }
-                if paren_depth == 0 {
-                    links.push((line_idx + 1, line[start..end].to_string()));
-                    cursor = end + 1;
-                    continue;
-                }
-            }
-            cursor += 1;
+        if !in_fence {
+            extract_line_markdown_links(line, line_idx + 1, &mut links);
         }
     }
     links

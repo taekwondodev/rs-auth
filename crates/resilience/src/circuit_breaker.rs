@@ -169,7 +169,7 @@ impl CircuitBreaker {
         Fut: Future<Output = Result<T, E>>,
         E: From<CircuitOpen>,
     {
-        let mut guard = self.try_acquire().map_err(E::from)?;
+        let mut guard = self.try_acquire()?;
         match f().await {
             Ok(value) => {
                 guard.record_success();
