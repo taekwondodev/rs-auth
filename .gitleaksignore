@@ -4,9 +4,11 @@ cd9da1f26135acf6cf4ca58f2d6ea5e26fb3634e:crates/rs-auth-verifier/tests/verifier_
 981414eb51bb2730a41b0ba4e6d663502b96d4cb:crates/infra-jwt/src/crypto.rs:private-key:123
 c9471ba8680b01f41b3a45d9e29417ac00bff6e3:src/utils/jwt/jwt.rs:private-key:88
 
-# Dummy hex keys in infra-backup config unit tests.
+# Dummy hex keys in infra-backup config unit tests and S3 mock integration tests.
 e57bdd79c7370cea2aa0f889a70f9ef11d7d63c9:crates/infra-backup/src/config.rs:generic-api-key:238
 e57bdd79c7370cea2aa0f889a70f9ef11d7d63c9:crates/infra-backup/src/config.rs:generic-api-key:287
+7310ba10146b7ff04e07aa5782360f992affd558:crates/infra-backup/tests/backup_restore_replay_integration.rs:generic-api-key:169
+7310ba10146b7ff04e07aa5782360f992affd558:tests/gdpr_account_erasure_integration.rs:generic-api-key:109
 
 # Sample JWT_SECRET_KEY in a historical .env.example, blanked in c9471ba; never a deployed secret.
 80685717a0296c0c6f1cbba274394a42344fea18:.env.example:generic-api-key:17
