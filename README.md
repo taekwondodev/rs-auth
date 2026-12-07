@@ -30,7 +30,7 @@ A self-hosted, passwordless login service for Kubernetes, shared by all your app
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.svg">
-  <img src="docs/assets/overview-light.svg" width="100%" alt="Apps sign in at rs-auth through Kubernetes Gateway API (with cert-manager TLS) using a passkey, receive tokens, and call your backends, which verify tokens offline with cached public keys. Inside Kubernetes, rs-auth stores users in PostgreSQL 18, sessions in Redis 8, and runs scheduled encrypted backups via a CronJob.">
+  <img src="docs/assets/overview-light.svg" width="100%" alt="Apps sign in at rs-auth through Kubernetes Gateway API (with cert-manager TLS) using a passkey, receive tokens, and call your backends, which verify tokens offline with cached public keys. Inside Kubernetes, stateless rs-auth stores users in PostgreSQL 18, sessions in Redis 8, and encrypted backups plus the GDPR erasure ledger in self-hosted Garage S3.">
 </picture>
 </p>
 
@@ -50,8 +50,8 @@ Standard OAuth 2.1 with PKCE and OpenID Connect, so any OIDC client library work
 | Hosted UI | Login, registration, recovery, passkeys, and GDPR data export / account deletion (`/account`) |
 | OAuth / OIDC | `/oauth/*`, OpenID discovery, JWKS (`EdDSA` and post-quantum `ML-DSA`) |
 | Admin API | Apps, access grants, account disable/delete, session revocation (`ClusterIP`-only internal port) |
-| Kubernetes IaC | Kustomize `base`, `dev`, and `prod` overlays with Gateway API, `cert-manager` TLS, and `NetworkPolicy` |
-| Encrypted backups | Daily `CronJob` AES-256-GCM PostgreSQL 18 dumps, retention pruning, and erasure-replaying restore `Job` |
+| Kubernetes IaC | Stateless `RollingUpdate` deployment, Kustomize `base`/`dev`/`prod`, Gateway API, `cert-manager` TLS, and `NetworkPolicy` |
+| Encrypted backups | Daily `CronJob` AES-256-GCM PostgreSQL 18 dumps to self-hosted Garage S3, retention pruning, and atomic erasure-replaying restore `Job` |
 | [TypeScript SDK](sdk/ts/README.md) | Browser sign-in flow and passkey ceremonies |
 | [Rust verifier](crates/rs-auth-verifier/README.md) | Token verification for Rust backends, with an Axum extractor |
 

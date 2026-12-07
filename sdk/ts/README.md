@@ -2,7 +2,7 @@
 
 Thin, zero-runtime-dependency TypeScript browser SDK for `rs-auth`:
 
-- **OAuth 2.1 + PKCE (`S256`)**: cryptographically random `code_verifier`, SHA-256 `code_challenge`, `state`/`nonce` helpers, `/oauth/authorize` URL builder, callback `state` validation, `/oauth/token` code exchange & refresh, `/oauth/revoke`, and `/oauth/logout` URL builder.
+- **OAuth 2.1 + PKCE (`S256`)**: cryptographically random `code_verifier`, SHA-256 `code_challenge`, `state`/`nonce` helpers, `/oauth/authorize` URL builder, callback `state` validation, `/oauth/token` code exchange & single-flight deduplicated refresh, `/oauth/revoke`, and `/oauth/logout` URL builder.
 - **Same-origin WebAuthn passkeys (`/v1/auth/*`)**: `base64url` <-> `ArrayBuffer` conversion helpers and `PasskeyClient` wrappers for registration, login, add/list/remove passkeys, and account recovery ceremonies.
 
 ## Drop-in Frontend Setup (OAuth 2.1 PKCE)
@@ -42,6 +42,9 @@ export async function completeLogin() {
 }
 
 // 3. Refresh & logout
+// Concurrent calls to `oauth.refreshToken(...)` with the same refresh token
+// coalesce into a single in-flight `/oauth/token` request so parallel tabs or
+// API retries never trip server-side refresh token reuse detection.
 export async function refresh(refreshToken: string) {
   return oauth.refreshToken(refreshToken);
 }
