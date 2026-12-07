@@ -53,7 +53,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: sdk/ts
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Lint, typecheck, and test
         working-directory: sdk/ts
