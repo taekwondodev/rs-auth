@@ -17,6 +17,9 @@ pub const DEFAULT_AUTH_RATE_LIMIT_REFILL_PER_SEC: u32 = 5;
 pub const DEFAULT_AUTH_MAX_CONCURRENT: usize = 64;
 
 const MAX_TRACKED_IPS: usize = 10_000;
+/// Slots freed per sweep once the table is full, so the O(n) sweep runs once
+/// per batch of new client IPs instead of on every new IP.
+const EVICTION_BATCH: usize = MAX_TRACKED_IPS / 10;
 const STALE_BUCKET_SECS: u64 = 300;
 
 /// Per-instance HTTP timeout, concurrency, and rate-limit parameters.
@@ -133,18 +136,7 @@ impl AuthRouteGuard {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         if map.len() >= MAX_TRACKED_IPS && !map.contains_key(&ip) {
-            let stale_cutoff = Duration::from_secs(STALE_BUCKET_SECS);
-            map.retain(|_, bucket| {
-                now.saturating_duration_since(bucket.last_refill) < stale_cutoff
-            });
-            if map.len() >= MAX_TRACKED_IPS
-                && let Some(oldest_key) = map
-                    .iter()
-                    .min_by_key(|(_, b)| b.last_refill)
-                    .map(|(k, _)| *k)
-            {
-                map.remove(&oldest_key);
-            }
+            evict_buckets(&mut map, now);
         }
 
         let bucket = map.entry(ip).or_insert_with(|| TokenBucket {
@@ -166,6 +158,26 @@ impl AuthRouteGuard {
             let wait_secs = (deficit / self.refill_per_sec).ceil().max(1.0) as u64;
             Err(wait_secs)
         }
+    }
+}
+
+/// Drops stale buckets, then the least recently refilled ones until
+/// `EVICTION_BATCH` slots are free.
+fn evict_buckets(map: &mut HashMap<IpAddr, TokenBucket>, now: Instant) {
+    let stale_cutoff = Duration::from_secs(STALE_BUCKET_SECS);
+    map.retain(|_, bucket| now.saturating_duration_since(bucket.last_refill) < stale_cutoff);
+
+    let excess = map.len().saturating_sub(MAX_TRACKED_IPS - EVICTION_BATCH);
+    if excess == 0 {
+        return;
+    }
+    let mut by_age: Vec<(Instant, IpAddr)> = map
+        .iter()
+        .map(|(ip, bucket)| (bucket.last_refill, *ip))
+        .collect();
+    by_age.select_nth_unstable(excess - 1);
+    for (_, ip) in &by_age[..excess] {
+        map.remove(ip);
     }
 }
 
@@ -278,6 +290,69 @@ mod tests {
         assert_eq!(
             resolve_client_ip(&proxy_headers, None, 0),
             IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+    }
+
+    fn table_ip(i: usize) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + u32::try_from(i).unwrap()))
+    }
+
+    /// Fills the table with `stale_count` buckets older than the stale cutoff,
+    /// then fresh ones refilled in index order, and returns a time just after.
+    fn full_table_with_stale_prefix(guard: &AuthRouteGuard, stale_count: usize) -> Instant {
+        let t0 = Instant::now();
+        let fresh_start = t0 + Duration::from_secs(STALE_BUCKET_SECS + 1);
+        for i in 0..MAX_TRACKED_IPS {
+            let seen_at = if i < stale_count {
+                t0
+            } else {
+                fresh_start + Duration::from_millis(u64::try_from(i).unwrap())
+            };
+            assert_eq!(guard.take_token(table_ip(i), seen_at), Ok(()));
+        }
+        fresh_start + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn full_table_evicts_stale_then_oldest_buckets_in_one_batch() {
+        let guard = AuthRouteGuard::new(HttpLimitsConfig::default());
+        let now = full_table_with_stale_prefix(&guard, 100);
+        let newcomer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+
+        assert_eq!(guard.take_token(newcomer, now), Ok(()));
+
+        let map = guard.buckets.lock().unwrap();
+        assert_eq!(map.len(), MAX_TRACKED_IPS - EVICTION_BATCH + 1);
+        assert!(map.contains_key(&newcomer));
+        assert!(
+            (0..EVICTION_BATCH).all(|i| !map.contains_key(&table_ip(i))),
+            "stale buckets and then the oldest fresh ones must be evicted"
+        );
+        assert!(
+            (EVICTION_BATCH..MAX_TRACKED_IPS).all(|i| map.contains_key(&table_ip(i))),
+            "buckets newer than the evicted batch must keep their state"
+        );
+    }
+
+    #[test]
+    fn full_table_drops_every_stale_bucket_and_keeps_all_fresh_ones() {
+        let guard = AuthRouteGuard::new(HttpLimitsConfig::default());
+        let stale_count = EVICTION_BATCH + EVICTION_BATCH / 2;
+        let now = full_table_with_stale_prefix(&guard, stale_count);
+        let newcomer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+
+        assert_eq!(guard.take_token(newcomer, now), Ok(()));
+
+        let map = guard.buckets.lock().unwrap();
+        assert_eq!(map.len(), MAX_TRACKED_IPS - stale_count + 1);
+        assert!(map.contains_key(&newcomer));
+        assert!(
+            (0..stale_count).all(|i| !map.contains_key(&table_ip(i))),
+            "every stale bucket must be dropped"
+        );
+        assert!(
+            (stale_count..MAX_TRACKED_IPS).all(|i| map.contains_key(&table_ip(i))),
+            "no fresh bucket may be evicted when stale ones free enough slots"
         );
     }
 

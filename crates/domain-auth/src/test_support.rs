@@ -292,7 +292,7 @@ impl UserStore for InMemoryRepo {
             .entry(user_id)
             .or_default()
             .push(Credential {
-                id: passkey.cred_id().as_slice().to_vec(),
+                id: passkey.cred_id().clone(),
                 name: name.map(str::to_owned),
                 created_at: Timestamp::now(),
                 last_used_at: None,
