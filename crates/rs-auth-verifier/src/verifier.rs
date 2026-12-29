@@ -1,9 +1,13 @@
+use std::borrow::Cow;
+use std::fmt;
+use std::ops::Deref;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::signature::{ED25519, ParsedPublicKey, UnparsedPublicKey};
 use base64::{DecodeSliceError, Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::Deserialize;
+use serde::de::{self, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use tokio::sync::Mutex;
 
 use crate::claims::{UserId, VerifiedClaims};
@@ -227,17 +231,59 @@ fn normalize_typ(raw_typ: &str) -> &str {
         .map_or(raw_typ, |(_, sub)| sub)
 }
 
+/// Header fields borrow from the caller's decoded header buffer: they only
+/// route the `(alg, kid)` key lookup and never outlive `verify`.
 #[derive(Debug, Deserialize)]
-struct RawJwsHeader {
-    alg: Option<String>,
-    #[serde(default)]
-    typ: Option<String>,
-    #[serde(default)]
-    kid: Option<String>,
+struct RawJwsHeader<'a> {
+    #[serde(borrow)]
+    alg: Option<JsonStr<'a>>,
+    #[serde(default, borrow)]
+    typ: Option<JsonStr<'a>>,
+    #[serde(default, borrow)]
+    kid: Option<JsonStr<'a>>,
     /// RFC 7515 §4.1.11: no critical extensions are supported and an empty list
     /// is invalid, so a token carrying any `crit` header is rejected.
     #[serde(default)]
-    crit: Option<Vec<String>>,
+    crit: Option<IgnoredAny>,
+}
+
+/// JSON string that borrows from the input unless it contains escapes, which
+/// fall back to an owned copy so escaped header values stay accepted.
+/// `Option<Cow<str>>` with `#[serde(borrow)]` would always allocate
+/// (serde-rs/serde#1497).
+#[derive(Debug)]
+struct JsonStr<'a>(Cow<'a, str>);
+
+impl Deref for JsonStr<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for JsonStr<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct JsonStrVisitor;
+
+        impl<'de> de::Visitor<'de> for JsonStrVisitor {
+            type Value = JsonStr<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(JsonStr(Cow::Borrowed(v)))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(JsonStr(Cow::Owned(v.to_owned())))
+            }
+        }
+
+        deserializer.deserialize_str(JsonStrVisitor)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,7 +379,7 @@ where
         let header_len = URL_SAFE_NO_PAD
             .decode_slice(header_b64, &mut header_buf)
             .map_err(|_| VerifierError::MalformedToken)?;
-        let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
+        let header: RawJwsHeader<'_> = serde_json::from_slice(&header_buf[..header_len])
             .map_err(|_| VerifierError::MalformedToken)?;
 
         if header.crit.is_some() {

@@ -1,4 +1,7 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +18,8 @@ use domain_auth::{
 };
 use hkdf::Hkdf;
 use jiff::Timestamp;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::JwtConfig;
@@ -76,17 +79,68 @@ struct JwsProtectedHeader<'a> {
     kid: &'a str,
 }
 
+/// Header fields borrow from the caller's decoded header buffer: they only
+/// route the `(alg, kid)` key lookup and never outlive verification.
 #[derive(Deserialize)]
-struct RawJwsHeader {
-    alg: String,
-    #[serde(default)]
-    typ: Option<String>,
-    #[serde(default)]
-    kid: Option<String>,
+struct RawJwsHeader<'a> {
+    #[serde(borrow)]
+    alg: JsonStr<'a>,
+    #[serde(default, borrow)]
+    typ: Option<JsonStr<'a>>,
+    #[serde(default, borrow)]
+    kid: Option<JsonStr<'a>>,
     /// RFC 7515 §4.1.11: no critical extensions are supported and an empty list
     /// is invalid, so a token carrying any `crit` header is rejected.
     #[serde(default)]
-    crit: Option<Vec<String>>,
+    crit: Option<IgnoredAny>,
+}
+
+/// JSON string that borrows from the input unless it contains escapes, which
+/// fall back to an owned copy so escaped header values stay accepted.
+/// `Option<Cow<str>>` with `#[serde(borrow)]` would always allocate
+/// (serde-rs/serde#1497).
+struct JsonStr<'a>(Cow<'a, str>);
+
+impl Deref for JsonStr<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for JsonStr<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct JsonStrVisitor;
+
+        impl<'de> de::Visitor<'de> for JsonStrVisitor {
+            type Value = JsonStr<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(JsonStr(Cow::Borrowed(v)))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(JsonStr(Cow::Owned(v.to_owned())))
+            }
+        }
+
+        deserializer.deserialize_str(JsonStrVisitor)
+    }
+}
+
+/// Signature-verification inputs of an access-class JWS whose `(alg, kid)`
+/// resolved to a key in the ring.
+struct ResolvedAccessJws<'a> {
+    alg: SigningAlg,
+    key: &'a AccessVerificationKey,
+    signing_input: &'a str,
+    payload_b64: &'a str,
+    sig_b64: &'a str,
 }
 
 /// Crypto-agile JWT signing and verification key ring keyed by `(kid, alg)`.
@@ -384,12 +438,17 @@ impl JwtCrypto {
         Ok(claims)
     }
 
-    fn verify_and_decode_jws<T: DeserializeOwned>(
-        &self,
-        token: &str,
+    /// Parses the header, enforces `typ`, and resolves `(alg, kid)` to an
+    /// access verification key. Kept synchronous so the header decode buffer
+    /// stays in this stack frame instead of the async verification future.
+    fn resolve_access_jws<'a>(
+        &'a self,
+        token: &'a str,
         required_typ: Option<&str>,
-    ) -> Result<T, DomainError> {
-        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
+    ) -> Result<ResolvedAccessJws<'a>, DomainError> {
+        let mut header_buf = [0u8; MAX_JWS_HEADER_DECODED_LEN];
+        let (header, signing_input, payload_b64, sig_b64) =
+            parse_jws_parts_and_header(token, &mut header_buf)?;
 
         if let Some(expected_typ) = required_typ
             && header.typ.as_deref() != Some(expected_typ)
@@ -397,7 +456,7 @@ impl JwtCrypto {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
 
-        let alg = SigningAlg::try_from(header.alg.as_str())
+        let alg = SigningAlg::try_from(&*header.alg)
             .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
         let kid = header
             .kid
@@ -405,35 +464,51 @@ impl JwtCrypto {
             .filter(|k| !k.is_empty())
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
 
-        let verification_key = self
+        let key = self
             .access_verification_keys
             .get(&alg)
             .and_then(|keys| keys.get(kid))
             .ok_or(DomainError::Unauthorized("Invalid token"))?;
 
-        match (alg, verification_key) {
+        Ok(ResolvedAccessJws {
+            alg,
+            key,
+            signing_input,
+            payload_b64,
+            sig_b64,
+        })
+    }
+
+    fn verify_and_decode_jws<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        required_typ: Option<&str>,
+    ) -> Result<T, DomainError> {
+        let jws = self.resolve_access_jws(token, required_typ)?;
+
+        match (jws.alg, jws.key) {
             (SigningAlg::EdDsa, AccessVerificationKey::EdDsa(pub_key)) => {
-                verify_ed25519_signature(pub_key, signing_input.as_bytes(), sig_b64)?;
+                verify_ed25519_signature(pub_key, jws.signing_input.as_bytes(), jws.sig_b64)?;
             }
             (SigningAlg::MlDsa44, AccessVerificationKey::MlDsa44(pub_key)) => {
                 verify_ml_dsa_signature(
                     pub_key,
-                    signing_input.as_bytes(),
-                    sig_b64,
+                    jws.signing_input.as_bytes(),
+                    jws.sig_b64,
                     ML_DSA_44_SIGNATURE_LEN,
                 )?;
             }
             (SigningAlg::MlDsa65, AccessVerificationKey::MlDsa65(pub_key)) => {
                 verify_ml_dsa_signature(
                     pub_key,
-                    signing_input.as_bytes(),
-                    sig_b64,
+                    jws.signing_input.as_bytes(),
+                    jws.sig_b64,
                     ML_DSA_65_SIGNATURE_LEN,
                 )?;
             }
             _ => return Err(DomainError::Unauthorized("Invalid token")),
         }
-        decode_jws_payload(payload_b64)
+        decode_jws_payload(jws.payload_b64)
     }
 
     async fn verify_and_decode_jws_async<T: DeserializeOwned>(
@@ -441,36 +516,16 @@ impl JwtCrypto {
         token: &str,
         required_typ: Option<&str>,
     ) -> Result<T, DomainError> {
-        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
+        let jws = self.resolve_access_jws(token, required_typ)?;
 
-        if let Some(expected_typ) = required_typ
-            && header.typ.as_deref() != Some(expected_typ)
-        {
-            return Err(DomainError::Unauthorized("Invalid token"));
-        }
-
-        let alg = SigningAlg::try_from(header.alg.as_str())
-            .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-        let kid = header
-            .kid
-            .as_deref()
-            .filter(|k| !k.is_empty())
-            .ok_or(DomainError::Unauthorized("Invalid token"))?;
-
-        let verification_key = self
-            .access_verification_keys
-            .get(&alg)
-            .and_then(|keys| keys.get(kid))
-            .ok_or(DomainError::Unauthorized("Invalid token"))?;
-
-        match (alg, verification_key) {
+        match (jws.alg, jws.key) {
             (SigningAlg::EdDsa, AccessVerificationKey::EdDsa(pub_key)) => {
-                verify_ed25519_signature(pub_key, signing_input.as_bytes(), sig_b64)?;
+                verify_ed25519_signature(pub_key, jws.signing_input.as_bytes(), jws.sig_b64)?;
             }
             (SigningAlg::MlDsa44, AccessVerificationKey::MlDsa44(pub_key)) => {
                 let pub_key = Arc::clone(pub_key);
-                let input = signing_input.as_bytes().to_vec();
-                let sig = sig_b64.to_owned();
+                let input = jws.signing_input.as_bytes().to_vec();
+                let sig = jws.sig_b64.to_owned();
                 tokio::task::spawn_blocking(move || {
                     verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_44_SIGNATURE_LEN)
                 })
@@ -483,8 +538,8 @@ impl JwtCrypto {
             }
             (SigningAlg::MlDsa65, AccessVerificationKey::MlDsa65(pub_key)) => {
                 let pub_key = Arc::clone(pub_key);
-                let input = signing_input.as_bytes().to_vec();
-                let sig = sig_b64.to_owned();
+                let input = jws.signing_input.as_bytes().to_vec();
+                let sig = jws.sig_b64.to_owned();
                 tokio::task::spawn_blocking(move || {
                     verify_ml_dsa_signature(&pub_key, &input, &sig, ML_DSA_65_SIGNATURE_LEN)
                 })
@@ -497,7 +552,7 @@ impl JwtCrypto {
             }
             _ => return Err(DomainError::Unauthorized("Invalid token")),
         }
-        decode_jws_payload(payload_b64)
+        decode_jws_payload(jws.payload_b64)
     }
 
     pub fn encode_refresh(&self, claims: &RefreshTokenClaims) -> String {
@@ -533,8 +588,10 @@ impl JwtCrypto {
         token: &str,
         validate_exp: bool,
     ) -> Result<RefreshTokenClaims, DomainError> {
-        let (header, signing_input, payload_b64, sig_b64) = parse_jws_parts_and_header(token)?;
-        if header.alg != "HS256" {
+        let mut header_buf = [0u8; MAX_JWS_HEADER_DECODED_LEN];
+        let (header, signing_input, payload_b64, sig_b64) =
+            parse_jws_parts_and_header(token, &mut header_buf)?;
+        if &*header.alg != "HS256" {
             return Err(DomainError::Unauthorized("Invalid token"));
         }
         let kid = header
@@ -754,9 +811,10 @@ fn is_expired(exp: i64) -> bool {
     now >= exp.saturating_add(EXP_LEEWAY_SECS)
 }
 
-fn parse_jws_parts_and_header(
-    token: &str,
-) -> Result<(RawJwsHeader, &str, &str, &str), DomainError> {
+fn parse_jws_parts_and_header<'t, 'b>(
+    token: &'t str,
+    header_buf: &'b mut [u8; MAX_JWS_HEADER_DECODED_LEN],
+) -> Result<(RawJwsHeader<'b>, &'t str, &'t str, &'t str), DomainError> {
     if token.len() > MAX_JWT_LEN {
         return Err(DomainError::Unauthorized("Invalid token"));
     }
@@ -771,11 +829,10 @@ fn parse_jws_parts_and_header(
         return Err(DomainError::Unauthorized("Invalid token"));
     }
 
-    let mut header_buf = [0u8; MAX_JWS_HEADER_DECODED_LEN];
     let header_len = BASE64_URL_SAFE_NO_PAD
-        .decode_slice(header_b64, &mut header_buf)
+        .decode_slice(header_b64, header_buf)
         .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
-    let header: RawJwsHeader = serde_json::from_slice(&header_buf[..header_len])
+    let header: RawJwsHeader<'b> = serde_json::from_slice(&header_buf[..header_len])
         .map_err(|_| DomainError::Unauthorized("Invalid token"))?;
 
     if header.crit.is_some() {

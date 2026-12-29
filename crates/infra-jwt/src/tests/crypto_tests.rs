@@ -819,3 +819,55 @@ fn decode_id_token_hint_rejects_at_jwt_and_jws_rejects_empty_crit_and_oversized_
         "token over 16 KiB must be rejected before decode"
     );
 }
+
+/// RFC 8259 escapes in protected-header values decode to the same `typ`,
+/// `alg`, and `kid` as their plain form, and any non-null `crit` value is rejected.
+#[test]
+fn decode_access_accepts_json_escaped_header_values_and_rejects_any_crit_value() {
+    use ed25519_dalek::Signer;
+
+    let (id, username) = user();
+    let c = crypto();
+    let PublicJwk::Okp { kid: ed_kid, .. } = &c.public_jwks()[0] else {
+        panic!("expected Ed25519 OKP key");
+    };
+    let hk = Hkdf::<Sha256>::new(None, ACTIVE_SECRET);
+    let mut ed_seed = [0u8; 32];
+    hk.expand(b"access-token", &mut ed_seed).unwrap();
+    let ed_signing_key = SigningKey::from_bytes(&ed_seed);
+    let payload_b64 = BASE64_URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&sample_access_claims(id, username)).unwrap());
+    let sign = |header_json: &str| {
+        let signing_input = format!(
+            "{}.{payload_b64}",
+            BASE64_URL_SAFE_NO_PAD.encode(header_json)
+        );
+        let sig = ed_signing_key.sign(signing_input.as_bytes());
+        format!(
+            "{signing_input}.{}",
+            BASE64_URL_SAFE_NO_PAD.encode(sig.to_bytes())
+        )
+    };
+
+    let escaped_kid: String = ed_kid
+        .chars()
+        .map(|ch| format!("\\u{:04x}", u32::from(ch)))
+        .collect();
+    let escaped_hdr = format!(r#"{{"typ":"J\u0057T","alg":"Ed\u0044SA","kid":"{escaped_kid}"}}"#);
+    let decoded = c
+        .decode_access(&sign(&escaped_hdr))
+        .expect("escaped typ/alg/kid must verify like their unescaped form");
+    assert_eq!(decoded.sub, id);
+    assert_eq!(decoded.username, username);
+
+    for crit in [r#"["exp"]"#, r#""exp""#, "{}"] {
+        let crit_hdr = format!(r#"{{"typ":"JWT","alg":"EdDSA","kid":"{ed_kid}","crit":{crit}}}"#);
+        assert!(
+            matches!(
+                c.decode_access(&sign(&crit_hdr)),
+                Err(domain_auth::DomainError::Unauthorized(_))
+            ),
+            "RFC 7515 §4.1.11: `crit: {crit}` must be rejected as Unauthorized"
+        );
+    }
+}

@@ -678,8 +678,13 @@ impl TestMlDsaKey {
         if let Some(k) = kid_override {
             header.insert("kid".to_owned(), serde_json::Value::String(k.to_owned()));
         }
-        let header_b64 =
-            BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).expect("header json"));
+        self.sign_raw_header(&serde_json::to_vec(&header).expect("header json"), claims)
+    }
+
+    /// Signs a verbatim protected-header JSON so tests can exercise wire forms
+    /// (e.g. RFC 8259 escapes) that `serde_json` never emits.
+    fn sign_raw_header(&self, header_json: &[u8], claims: &TestClaims) -> String {
+        let header_b64 = BASE64_URL_SAFE_NO_PAD.encode(header_json);
         let payload_b64 =
             BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).expect("claims json"));
         let signing_input = format!("{header_b64}.{payload_b64}");
@@ -910,6 +915,51 @@ async fn verifies_ml_dsa_44_and_65_against_akp_jwks_and_rejects_tampering_and_al
         ),
         "ML-DSA token must be expired at exp"
     );
+}
+
+/// RFC 8259 escapes in protected-header values decode to the same `alg`,
+/// `typ`, and `kid` as their plain form, and any non-null `crit` value is rejected.
+#[tokio::test]
+async fn accepts_json_escaped_header_values_and_rejects_any_crit_value() {
+    let key = TestMlDsaKey::from_seed("ML-DSA-44", 53);
+    let verifier = JwksVerifier::with_fetcher_and_clock(
+        default_config(),
+        FakeFetcher::static_jwks(Jwks {
+            keys: vec![key.public_jwk.clone()],
+        }),
+        Arc::new(FakeClock::new(BASE_NOW)),
+    );
+    let claims_in = TestClaims::valid(BASE_NOW);
+    let escaped_kid: String = key
+        .kid
+        .chars()
+        .map(|ch| format!("\\u{:04x}", u32::from(ch)))
+        .collect();
+
+    let escaped_hdr =
+        format!(r#"{{"alg":"ML-DSA-\u0034\u0034","typ":"at\u002bjwt","kid":"{escaped_kid}"}}"#);
+    let verified = verifier
+        .verify(&key.sign_raw_header(escaped_hdr.as_bytes(), &claims_in))
+        .await
+        .expect("escaped alg/typ/kid must verify like their unescaped form");
+    assert_eq!(verified.sub, claims_in.sub);
+    assert_eq!(verified.username(), "alice");
+
+    for crit in [r#"["exp"]"#, r#""exp""#, "{}"] {
+        let crit_hdr = format!(
+            r#"{{"alg":"ML-DSA-44","typ":"at+jwt","kid":"{}","crit":{crit}}}"#,
+            key.kid
+        );
+        assert!(
+            matches!(
+                verifier
+                    .verify(&key.sign_raw_header(crit_hdr.as_bytes(), &claims_in))
+                    .await,
+                Err(VerifierError::MalformedToken)
+            ),
+            "RFC 7515 §4.1.11: `crit: {crit}` must be rejected as MalformedToken"
+        );
+    }
 }
 
 #[tokio::test]
