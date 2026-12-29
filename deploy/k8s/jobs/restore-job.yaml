@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: restore
-          image: ghcr.io/taekwondodev/rs-auth:2.0.0
+          image: ghcr.io/taekwondodev/rs-auth:2.0.1
           imagePullPolicy: IfNotPresent
           command:
             - /bin/server

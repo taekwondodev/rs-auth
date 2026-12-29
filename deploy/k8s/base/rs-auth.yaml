@@ -71,7 +71,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: migrate
-          image: ghcr.io/taekwondodev/rs-auth:2.0.0
+          image: ghcr.io/taekwondodev/rs-auth:2.0.1
           imagePullPolicy: IfNotPresent
           command: ["/bin/server", "migrate"]
           envFrom:
@@ -99,7 +99,7 @@ spec:
               memory: 256Mi
       containers:
         - name: server
-          image: ghcr.io/taekwondodev/rs-auth:2.0.0
+          image: ghcr.io/taekwondodev/rs-auth:2.0.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
