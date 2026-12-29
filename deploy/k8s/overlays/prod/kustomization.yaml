@@ -21,3 +21,24 @@ patches:
       - op: replace
         path: /data/JWT_AUDIENCE
         value: "https://auth.example.com"
+      - op: add
+        path: /data/TRUSTED_PROXY_HOPS
+        value: "1"
+  - target:
+      kind: NetworkPolicy
+      name: allow-rs-auth-ingress
+      namespace: rs-auth
+    patch: |-
+      - op: test
+        path: /spec/ingress/0/ports/0/port
+        value: 8080
+      - op: add
+        path: /spec/ingress/0/from
+        value:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: envoy-gateway-system
+            podSelector:
+              matchLabels:
+                gateway.envoyproxy.io/owning-gateway-name: rs-auth-gateway
+                gateway.envoyproxy.io/owning-gateway-namespace: rs-auth

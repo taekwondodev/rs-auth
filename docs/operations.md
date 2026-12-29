@@ -33,14 +33,33 @@ Create `rs-auth-secrets` in the `rs-auth` namespace (never commit secrets to Git
 | `ADMIN_BOOTSTRAP_API_KEY` | `Secret` (optional) | First Admin API key, at least 32 bytes. |
 | `OAUTH_SEED_CLIENTS` / `OAUTH_SEED_CLIENTS_FILE` | `ConfigMap` (optional) | Declarative OAuth clients created at startup. |
 | `UI_SERVICE_NAME`, `UI_LOGO_URL`, `UI_PRIMARY_COLOR` | `ConfigMap` (optional) | Hosted UI branding. |
+| `TRUSTED_PROXY_HOPS` | `ConfigMap` (optional) | Number of trusted proxies that append to `X-Forwarded-For` in front of `rs-auth` (default `0`: key auth rate limits by TCP peer). The prod overlay sets `1` for the Gateway. |
 
 ## TLS certificate management and Gateway API
 
 `deploy/k8s/overlays/prod/` uses the Kubernetes **Gateway API** (`gateway.networking.k8s.io/v1`) and **cert-manager** (`cert-manager.io/v1`):
 
-1. Install a Gateway API controller in your cluster (e.g. Envoy Gateway, Cilium, or Traefik) and `cert-manager` with Gateway API support enabled (`--enable-gateway-api`).
+1. Install a Gateway API controller in your cluster and `cert-manager` with Gateway API support enabled (`--enable-gateway-api`). The overlay targets Envoy Gateway in its default `envoy-gateway-system` namespace; other controllers (Cilium, Traefik) also need the `NetworkPolicy` change described in [Client IP for auth rate limits](#client-ip-for-auth-rate-limits), or port `8080` stays blocked.
 2. Update `admin@example.com`, `auth.example.com`, and `gatewayClassName` in `deploy/k8s/overlays/prod/`.
 3. Apply with `kubectl apply -k deploy/k8s/overlays/prod`. `cert-manager` watches `Gateway/rs-auth-gateway` (`cert-manager.io/cluster-issuer: letsencrypt-prod`), solves Let's Encrypt HTTP-01 challenges via `gatewayHTTPRoute`, and populates `Secret/rs-auth-tls` automatically.
+
+### Client IP for auth rate limits
+
+Auth routes are rate limited per client IP. Behind the Gateway the TCP peer is the proxy pod, so with the default `TRUSTED_PROXY_HOPS=0` every client would share one bucket. The prod overlay sets `TRUSTED_PROXY_HOPS=1`: `rs-auth` takes the right-most `X-Forwarded-For` entry, which Envoy Gateway appends from its downstream peer. For that entry to be the real client:
+
+- The proxy `Service` keeps Envoy Gateway's default `externalTrafficPolicy: Local`.
+- The cloud load balancer in front preserves the client source IP (for example, AWS NLB target groups of type `ip` disable client IP preservation by default for TCP/TLS). Otherwise enable PROXY protocol on the load balancer and accept it in Envoy Gateway's `ClientTrafficPolicy` (`proxyProtocol`).
+- Envoy keeps appending to `X-Forwarded-For`: do not set `clientIPDetection.xForwardedFor.disableXForwardedForAppend`.
+
+Because a direct caller could forge that header, the prod overlay also limits ingress on port `8080` to the proxy pods of `Gateway/rs-auth-gateway` in the `envoy-gateway-system` namespace (labels `gateway.envoyproxy.io/owning-gateway-name` and `gateway.envoyproxy.io/owning-gateway-namespace`). `TRUSTED_PROXY_HOPS` comes from the `ConfigMap`, so run `kubectl -n rs-auth rollout restart deployment/rs-auth` after changing it; the `NetworkPolicy` applies immediately.
+
+Adjust both settings if you change the topology:
+
+- **Extra L7 proxy or CDN in front of the Gateway** (for example Cloudflare or an AWS ALB): first make the Gateway accept traffic only from that proxy (its IP ranges, or a private load balancer). Then raise `TRUSTED_PROXY_HOPS` by one per proxy that appends to `X-Forwarded-For`. If clients can still reach the Gateway directly, any value above `1` lets them choose their rate-limit key. Envoy Gateway's `clientIPDetection` changes only the client IP Envoy itself uses; `rs-auth` still reads `X-Forwarded-For`.
+- **Envoy proxies outside `envoy-gateway-system`**: update the `NetworkPolicy` `namespaceSelector`. In `GatewayNamespace` deploy mode the proxies run in `rs-auth`, where `default-deny-ingress` applies, so also add a `NetworkPolicy` admitting client traffic to the proxy pods' listener ports.
+- **Traefik**: replace the `NetworkPolicy` peer with the Traefik pods' namespace and labels, and confirm Traefik appends to `X-Forwarded-For`.
+- **Cilium**: Gateway traffic goes through a per-node Envoy with the reserved `ingress` identity, so a pod selector cannot match it. Replace the prod `NetworkPolicy` patch with a `CiliumNetworkPolicy` allowing port `8080` from `fromEntities: [ingress]`.
+- **No proxy** (direct `LoadBalancer`, as in the dev overlay): keep `TRUSTED_PROXY_HOPS=0`.
 
 ### Reverse-proxy header limits for ML-DSA tokens
 

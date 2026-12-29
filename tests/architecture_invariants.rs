@@ -974,6 +974,83 @@ fn k8s_internal_port_is_consistent_and_restricted() {
     );
 }
 
+#[test]
+fn prod_overlay_trusts_forwarded_for_only_from_its_gateway() {
+    let root = workspace_root();
+    let overlay = root.join("deploy/k8s/overlays/prod");
+    let kustomization =
+        fs::read_to_string(overlay.join("kustomization.yaml")).expect("prod kustomization.yaml");
+    let gateway_yaml = fs::read_to_string(overlay.join("gateway.yaml")).expect("gateway.yaml");
+    let configmap =
+        fs::read_to_string(root.join("deploy/k8s/base/configmap.yaml")).expect("configmap.yaml");
+    let dev_kustomization =
+        fs::read_to_string(root.join("deploy/k8s/overlays/dev/kustomization.yaml"))
+            .expect("dev kustomization.yaml");
+
+    assert!(
+        !configmap.contains("TRUSTED_PROXY_HOPS")
+            && !dev_kustomization.contains("TRUSTED_PROXY_HOPS"),
+        "base and dev must keep the TRUSTED_PROXY_HOPS default of 0 (no proxy in front)"
+    );
+    assert!(
+        kustomization.contains(concat!(
+            "      - op: add\n",
+            "        path: /data/TRUSTED_PROXY_HOPS\n",
+            "        value: \"1\"\n"
+        )),
+        "prod must set TRUSTED_PROXY_HOPS to 1 so auth rate limits key on the client IP Envoy appends"
+    );
+
+    let gateway_name = gateway_yaml
+        .split("\n---\n")
+        .find(|doc| doc.contains("kind: Gateway\n"))
+        .and_then(|doc| {
+            doc.lines()
+                .find_map(|line| line.trim().strip_prefix("name: ").map(str::to_owned))
+        })
+        .expect("prod overlay must define a Gateway");
+    let server_port = configmap
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("SERVER_PORT:")
+                .map(|v| v.trim().trim_matches('"').to_string())
+        })
+        .expect("ConfigMap must define SERVER_PORT");
+
+    let netpol_patch = kustomization
+        .split("  - target:\n")
+        .find(|patch| patch.contains("kind: NetworkPolicy\n"))
+        .expect("TRUSTED_PROXY_HOPS in prod requires a patch restricting allow-rs-auth-ingress");
+    let expected = format!(
+        concat!(
+            "      kind: NetworkPolicy\n",
+            "      name: allow-rs-auth-ingress\n",
+            "      namespace: rs-auth\n",
+            "    patch: |-\n",
+            "      - op: test\n",
+            "        path: /spec/ingress/0/ports/0/port\n",
+            "        value: {port}\n",
+            "      - op: add\n",
+            "        path: /spec/ingress/0/from\n",
+            "        value:\n",
+            "          - namespaceSelector:\n",
+            "              matchLabels:\n",
+            "                kubernetes.io/metadata.name: envoy-gateway-system\n",
+            "            podSelector:\n",
+            "              matchLabels:\n",
+            "                gateway.envoyproxy.io/owning-gateway-name: {gateway}\n",
+            "                gateway.envoyproxy.io/owning-gateway-namespace: rs-auth\n"
+        ),
+        port = server_port,
+        gateway = gateway_name
+    );
+    assert_eq!(
+        netpol_patch, expected,
+        "SERVER_PORT ingress must admit exactly one peer: pods of Gateway `{gateway_name}` in envoy-gateway-system (namespace AND pod selector), or direct callers could spoof X-Forwarded-For"
+    );
+}
+
 fn production_slice(source: &str) -> &str {
     source.split("#[cfg(test)]").next().unwrap_or(source)
 }
